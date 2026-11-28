@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>0007</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #E3E3E3; }
+  #sky { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+
+<canvas id="sky"></canvas>
+
+<script>
+// The cloud.
+const Cloud = (function () {
+  // ---------- Settings ----------
+  // The basic form: soft round masses. One compact body, wider than tall, flatter underneath,
+  // several domes on top. The left side is a little fuller and the right trails lower.
+  // Each line is one mass: across, up, toward the viewer, size, which line it is tied to (counting
+  // from 0, -1 for none), and whether it is one of the domes along the top.
+  const FORM = [
+    [-0.05, 0.38,  0.00, 0.55, -1, 0],   // 0 the body
+    [-0.58, 0.36,  0.05, 0.46,  0, 0],   // 1 left shoulder, the fuller side
+    [ 0.52, 0.30, -0.04, 0.42,  0, 0],   // 2 right shoulder
+    [-0.95, 0.20,  0.00, 0.27,  1, 0],   // 3 left end
+    [ 0.86, 0.16,  0.04, 0.26,  2, 0],   // 4 right end, trailing low
+    [-0.38, 0.85,  0.02, 0.32,  0, 1],   // 5 highest dome, left of the middle
+    [ 0.12, 0.78,  0.08, 0.31,  0, 1],   // 6 second dome
+    [ 0.52, 0.63, -0.02, 0.28,  2, 1],   // 7 third dome, lower
+    [-0.72, 0.50, -0.05, 0.25,  1, 1],   // 8 fourth dome, far left
+    [ 0.02, 0.48,  0.34, 0.32,  0, 0]    // 9 a swell toward the viewer
+  ];
+  const TIE            = 0.66;   // a tied mass never drifts further from its neighbour than this share of their two sizes
+  const LEAN_MOST      = 0.18;   // the top outline never slopes more than this from one side to the other
+  const PEAK_MOST      = 0.10;   // the highest dome never stands more than this above the next highest
+  // The skies. Only real ones: the settings blend from each to its neighbour, never anywhere else.
+  // Time of day, from 0 to 1. Each: sky overhead, sky low down, sunlight colour, sunlight strength,
+  // daylight, and how high the sun (or moon) stands, in degrees above level.
+  // Morning, midday and afternoon have no sky colours of their own: theirs come from the sky blue setting.
+  const TIMES = [
+    ['night',       '#0A0F24', '#1A2440', '#93A6D8', 0.36, 0.14, 50],
+    ['before dawn', '#1C2B55', '#7C6186', '#B5A6CF', 0.50, 0.34, 24],
+    ['first light', '#3A5688', '#F0B58E', '#FFC29A', 0.80, 0.60, 12],
+    ['morning',     null,      null,      '#FFF4E4', 1.00, 1.00, 40],
+    ['midday',      null,      null,      '#FFFBF5', 1.00, 1.00, 44],
+    ['afternoon',   null,      null,      '#FFF3DF', 1.00, 1.00, 42],
+    ['golden hour', '#6C90C2', '#F5C88C', '#FFD49C', 0.95, 0.95, 18],
+    ['sunset',      '#55689F', '#F08A50', '#FFA268', 0.85, 0.80,  8],
+    ['dusk',        '#28325F', '#C06F8A', '#D99AA6', 0.58, 0.42, 14],
+    ['night',       '#0A0F24', '#1A2440', '#93A6D8', 0.36, 0.14, 50]
+  ];
+  // Sky blue, from 0 to 1, palest to deepest. Each: sky overhead, sky low down.
+  // The first half runs from milky to high altitude blue; the second half goes on deeper from there.
+  const BLUES = [
+    ['milky blue',         '#8DB9E2', '#DCE9F2'],
+    ['pale blue',          '#79B2EA', '#D2E6F6'],
+    ['powder blue',        '#68A6E6', '#C2DCF3'],
+    ['soft turquoise',     '#4FA9DF', '#BFE3EE'],
+    ['sky blue',           '#4C9AE8', '#BCDDF6'],
+    ['bright blue',        '#2F8CEB', '#A6D2F7'],
+    ['cobalt blue',        '#2670D6', '#8FBDEE'],
+    ['deep blue',          '#1C5BBE', '#7FADE4'],
+    ['high altitude blue', '#183F9E', '#6399DD'],
+    ['ultramarine',        '#153BA0', '#5C93DC'],   // from here on, each a step deeper and a little darker
+    ['royal blue',         '#1236A0', '#558CD8'],
+    ['sapphire',           '#0F319E', '#4E84D4'],
+    ['lapis blue',         '#0D2C98', '#477CCE'],
+    ['stratosphere blue',  '#0C288E', '#4074C8'],
+    ['ink blue',           '#0B2482', '#3A6CC0'],
+    ['indigo blue',        '#0A2076', '#3464B8'],
+    ['deep indigo',        '#091C6A', '#2E5CB0']
+  ];
+  // Weather, from 0 to 1. Each: veil overhead, veil low down, how much it covers the sky, sunlight left.
+  // The veil is as bright as the daylight allows, so the white page is white by day and dark at night.
+  const WEATHERS = [
+    ['clear',      '#FFFFFF', '#FFFFFF', 0.00, 1.00],
+    ['hazy',       '#E6EDF3', '#F3F1EC', 0.55, 0.94],
+    ['white page', '#FFFFFF', '#FFFFFF', 1.00, 0.97],
+    ['grey page',  '#E3E3E3', '#E3E3E3', 1.00, 0.95],
+    ['overcast',   '#B7BCC3', '#C8CBCE', 1.00, 0.72],
+    ['storm',      '#4B535D', '#6F777E', 1.00, 0.42]
+  ];
+  const WANDER_LEAST   = [0.03, 0.05];  // shape shifting at 0: masses drift this far, swell this much
+  const WANDER_MOST    = [0.20, 0.28];  // and at 1
+  const MASS_SMALLEST  = 0.78;   // size of the basic form with mass at 0
+  const MASS_LARGEST   = 1.25;   // and at 1
+  const SPEED_FASTEST  = 6.0;    // how fast inner movement and shape speed run at 1 (natural speed counts as 1)
+  const SPEED_NATURAL_AT = 0.35; // the setting at which they run at natural speed (at 0 they are still)
+  const SUN_AROUND     = [55, 150]; // light direction: degrees round from straight in front, at 0 and at 1
+  const NOISE_SIZE     = 96;     // the detail pattern is a 96 x 96 x 96 block
+  const START_SHARPNESS = 2.0;   // picture points per screen point (lowered by itself on slow devices)
+  const SLOW_FRAME_MS  = 28;     // slower than this, the picture is made coarser
+  const PAUSE_MS       = 250;    // one gap this long by itself is a pause (another tab, a locked phone), not a slow device
+  const STEADY_FOR     = 12;     // after this many smooth stretches of ten pictures, the picture is made finer again
+  // The ten settings, and where each sits until it is changed. Each runs from 0 to 1.
+  const STARTING = { time: 0.36, weather: 0, blue: 0.265, crisp: 0.7, dark: 0.4, mass: 0.5, speed: 0.35, shift: 0.35, pace: 0.35, light: 0 };
+  // ------------------------------
+
+  // ---------- From the settings to a sky ----------
+  const mix = (a, b, t) => a + (b - a) * t;
+
+  // Sky: find the two named skies either side of each setting's position and blend them
+  const colour = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  for (const row of [...TIMES, ...BLUES, ...WEATHERS]) for (let k = 1; k < row.length; k++) if (typeof row[k] === 'string') row[k] = colour(row[k]);
+  const blend = (a, b, t) => a.map((v, k) => mix(v, b[k], t));
+  function between(list, position) {
+    const at = position * (list.length - 1), i = Math.min(list.length - 2, Math.floor(at));
+    return [list[i], list[i + 1], at - i];
+  }
+  function skyFrom(time, weather, blue) {
+    const [t0, t1, t] = between(TIMES, time), [w0, w1, w] = between(WEATHERS, weather), [b0, b1, b] = between(BLUES, blue);
+    const daylight = mix(t0[5], t1[5], t), veil = mix(w0[3], w1[3], w);
+    const skyAt = k => blend(t0[k] || blend(b0[k], b1[k], b), t1[k] || blend(b0[k], b1[k], b), t);   // by day, the chosen blue
+    const top    = blend(skyAt(1), blend(w0[1], w1[1], w).map(v => v * daylight), veil);
+    const bottom = blend(skyAt(2), blend(w0[2], w1[2], w).map(v => v * daylight), veil);
+    const near = t < 0.5 ? t0 : t1;
+    // The sunlight's colour is written as a screen colour, so it is converted for the light sums like the sky
+    // colours are. Its brightness is held, so only the colour deepens.
+    const brightness = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    const written = blend(t0[3], t1[3], t), converted = written.map(v => Math.pow(v, 2.2));
+    let sun = converted.map(v => v * brightness(written) / brightness(converted));
+    const grey = (sun[0] + sun[1] + sun[2]) / 3;
+    sun = sun.map(v => mix(v, grey, veil * 0.7) * mix(t0[4], t1[4], t) * mix(w0[4], w1[4], w));   // flatter under a veil
+    return { top, bottom, sun, height: mix(t0[6], t1[6], t), name: near[0] + ', ' + (w < 0.5 ? w0 : w1)[0] + (near[1] || veil === 1 ? '' : ', ' + (b < 0.5 ? b0 : b1)[0]) };
+  }
+  // The light a sky of that colour throws into the cloud's shade: its tint, dimmer under a dark sky
+  function skyLightFrom(colour) {
+    const linear = colour.map(c => Math.pow(c, 2.2));
+    const top = Math.max(...linear);
+    let tint = top < 0.0005 ? [1, 1, 1] : linear.map(c => c / top);
+    const weight = 0.3 * tint[0] + 0.5 * tint[1] + 0.2 * tint[2];
+    tint = tint.map(c => Math.min(1.6, c / mix(1, weight, 0.5)));
+    const level = mix(0.4, 1.0, Math.sqrt(Math.max(...colour)));
+    return tint.map(c => mix(1, c, 0.8) * level);
+  }
+  const speedFrom = v => v <= SPEED_NATURAL_AT ? v / SPEED_NATURAL_AT
+                                               : 1 + (SPEED_FASTEST - 1) * (v - SPEED_NATURAL_AT) / (1 - SPEED_NATURAL_AT);
+  const pageFor = sky => 'rgb(' + blend(sky.top, sky.bottom, 0.5).map(c => Math.round(c * 255)).join(',') + ')';   // the page behind the picture
+
+  // ---------- Starting a cloud ----------
+  // Draws the cloud on a canvas, and keeps it moving. `settings` is asked for the ten settings before every picture.
+  // `report`, if given, is told the sky's name, the speed and the picture's size when they change, or why the cloud could not start.
+  function start(canvas, settings, report) {
+    report = report || (() => {});
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+
+    // Without the cloud, the page still takes the sky's colour
+    function stop(text) {
+      const v = settings();
+      canvas.style.display = 'none';
+      document.body.style.background = pageFor(skyFrom(v.time, v.weather, v.blue));
+      report({ failed: text });
+    }
+    if (!gl) { stop('This browser could not start the drawing system the cloud needs (WebGL 2).'); return; }
+
+    // One shape is drawn: a triangle that covers the whole frame. The cloud is worked out per point.
+    const COVER = `#version 300 es
+      in vec2 corner;
+      void main() { gl_Position = vec4(corner, 0.0, 1.0); }`;
+
+    function program(fragmentSource) {
+      const p = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, COVER], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      gl.bindAttribLocation(p, 0, 'corner');
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    // ---------- The detail pattern ----------
+    // Made once at the start: a block of repeating natural-looking irregularity.
+    // Four kinds are stored together: large billows, medium billows, fine billows, wisps.
+    const PATTERN = `#version 300 es
+      precision highp float; precision highp int;
+      uniform float slice;
+      out vec4 result;
+
+      vec3 scatter(ivec3 cell, int repeat) {
+        cell = (cell + repeat * 4) % repeat;
+        uvec3 x = uvec3(cell) + uint(repeat) * 7919u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        return vec3(x) * (1.0 / 4294967295.0);
+      }
+      // Round bumps packed together, like cauliflower
+      float bumps(vec3 p, int repeat) {
+        p *= float(repeat);
+        ivec3 cell = ivec3(floor(p)); vec3 f = fract(p);
+        float nearest = 1.0;
+        for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec3 r = vec3(i, j, k) + scatter(cell + ivec3(i, j, k), repeat) - f;
+          nearest = min(nearest, dot(r, r));
+        }
+        return clamp(1.0 - nearest, 0.0, 1.0);   // rounded crowns, sharp folds between them
+      }
+      // Smooth rolling variation
+      float rolling(vec3 p, int repeat) {
+        p *= float(repeat);
+        ivec3 c = ivec3(floor(p)); vec3 f = fract(p);
+        vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        float n[8];
+        for (int k = 0; k < 2; k++) for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++)
+          n[i + 2 * j + 4 * k] = dot(scatter(c + ivec3(i, j, k), repeat) * 2.0 - 1.0, f - vec3(i, j, k));
+        return mix(mix(mix(n[0], n[1], u.x), mix(n[2], n[3], u.x), u.y),
+                   mix(mix(n[4], n[5], u.x), mix(n[6], n[7], u.x), u.y), u.z);
+      }
+      float bumpLayers(vec3 p, int repeat) {
+        return bumps(p, repeat) * 0.625 + bumps(p, repeat * 2) * 0.25 + bumps(p, repeat * 4) * 0.125;
+      }
+      float rollingLayers(vec3 p, int repeat) {
+        return rolling(p, repeat) + rolling(p, repeat * 2) * 0.5 + rolling(p, repeat * 4) * 0.25;
+      }
+      void main() {
+        vec3 p = vec3(gl_FragCoord.xy / float(${NOISE_SIZE}), slice);
+        float large  = bumpLayers(p, 3);
+        float swell  = abs(rollingLayers(p, 3));
+        result.r = large + swell * (1.0 - large);                 // large billows
+        result.g = bumpLayers(p, 7);                              // medium billows
+        result.b = bumps(p, 14) * 0.65 + bumps(p, 28) * 0.35;     // fine billows
+        result.a = rollingLayers(p, 6) * 0.5 + 0.5;               // wisps
+      }`;
+
+    function makePattern() {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_3D, tex);
+      gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, wrap, gl.REPEAT);
+
+      const prog = program(PATTERN);
+      const frame = gl.createFramebuffer();
+      gl.useProgram(prog);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+      gl.viewport(0, 0, NOISE_SIZE, NOISE_SIZE);
+      for (let z = 0; z < NOISE_SIZE; z++) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, z);
+        if (z === 0 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+        gl.uniform1f(gl.getUniformLocation(prog, 'slice'), (z + 0.5) / NOISE_SIZE);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(frame); gl.deleteProgram(prog);
+      return tex;
+    }
+
+    // ---------- The cloud ----------
+    // Three parts, kept apart: the basic form, the detail laid over it, and the light through it.
+    const CLOUD = `#version 300 es
+      precision highp float; precision highp sampler3D;
+      const int MASSES = ${FORM.length};
+      uniform sampler3D pattern;
+      uniform vec2  frame;            // size of the picture
+      uniform float time;             // seconds of inner movement so far (the billows' own clock)
+      uniform float tick;             // counts pictures drawn
+      uniform vec4  masses[MASSES];   // the basic form at this moment: where each mass is, and its size
+      uniform float mass;             // overall size of the form
+      uniform float crisp;            // 0 soft .. 1 crisp
+      uniform float dark;             // 0 pale base .. 1 dark base
+      uniform vec3  sunFrom;          // direction the sunlight comes from
+      uniform vec3  skyTop;           // sky colour overhead
+      uniform vec3  skyBottom;        // sky colour low down
+      uniform vec3  sunLight;         // colour and strength of the sunlight
+      uniform vec3  skyLight;         // the light the sky throws on the cloud's shaded side
+      out vec4 result;
+
+      // --- Part 1: the basic form ---
+      float blend(float a, float b) {
+        float h = max(0.14 - abs(a - b), 0.0) / 0.14;
+        return min(a, b) - h * h * 0.035;
+      }
+      // How far a point is from the edge of the form (negative = inside)
+      float form(vec3 p) {
+        float d = 1e9;
+        for (int i = 0; i < MASSES; i++) d = blend(d, length(p - masses[i].xyz) - masses[i].w);
+        return d;
+      }
+
+      // --- Part 2: the detail ---
+      // Billows at several sizes push the edge of the form in and out, small ones riding on large ones.
+      // They are carried on a slow current: up through the middle, outward near the top, down the flanks.
+      // Two generations of billows overlap, each fading in as the other fades out, so nothing ever repeats.
+      const float REACH    = 0.38;                    // the furthest a billow can push out
+      const vec4  LEVEL    = vec4(0.75, 0.70, 0.70, 0.50);   // the middle value of each layer of the pattern
+      const float TURNOVER = 44.0;                    // seconds one generation of billows lasts
+
+      vec4 billows(vec3 p) {
+        float up = smoothstep(0.2, 1.0, p.y / mass);
+        float side = min(1.0, p.x * p.x / (mass * mass));
+        vec3 current = vec3(p.x * 0.018 * up, 0.020 * (1.0 - 1.3 * side), p.z * 0.018 * up);
+        vec2 beat = time / TURNOVER + vec2(0.0, 0.5);
+        vec2 age = fract(beat);                                  // 0 newborn .. 1 gone
+        vec2 born = floor(beat) + vec2(0.0, 0.5);                // which generation
+        vec2 weight = 1.0 - abs(age * 2.0 - 1.0);                // fades in, then out
+        vec3 at = p * 0.52;
+        vec4 a = texture(pattern, at - current * 0.52 * TURNOVER * (age.x - 0.5) + fract(born.x * vec3(0.37, 0.61, 0.23)));
+        vec4 b = texture(pattern, at - current * 0.52 * TURNOVER * (age.y - 0.5) + fract(born.y * vec3(0.37, 0.61, 0.23)));
+        return LEVEL + ((a - LEVEL) * weight.x + (b - LEVEL) * weight.y) / length(weight);   // stays as bold while two overlap
+      }
+      // How soft the edge is at one spot: the setting, a little softer on the right flank, a little crisper on top
+      float softnessAt(vec3 p) {
+        float soft = 1.0 - crisp;
+        soft += 0.20 * smoothstep(0.2, 1.2, p.x / mass) - 0.10 * smoothstep(0.3, 1.0, p.y / mass);
+        return clamp(soft, 0.0, 1.0);
+      }
+      // How deep a point sits inside the cloud once the billows are added (negative = outside)
+      // Also hands back the fold: 1 on the crown of a billow, lower in the folds between.
+      float depthFrom(vec3 p, float formEdge, bool fine, out float fold) {
+        float depth = -formEdge;
+        fold = 1.0;
+        if (depth < -REACH) return depth;
+        vec4 big = billows(p);
+        float push = (big.r - LEVEL.r) * 0.72;                           // the largest billows bulge out freely
+        float cut = mix(0.35, 1.0, smoothstep(0.35, 0.80, p.y / mass));  // up among the domes they cut in freely too,
+        depth += mix(push * cut, push, smoothstep(-0.06, 0.06, push));   // but low down, where the joins are, only a little
+        float ride = smoothstep(-0.16, -0.03, depth);                    // smaller ones only where a larger one is
+        depth += ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * ride;
+        fold = mix(0.72, 1.0, smoothstep(0.48, 0.72, big.g)) * mix(0.90, 1.0, smoothstep(0.46, 0.72, big.b));
+        float ragged = 0.0;
+        if (fine && depth > -0.07) {
+          vec4 small = texture(pattern, p * 1.9 + vec3(time * 0.004, -time * 0.018, 0.0));
+          float soft = softnessAt(p);
+          depth += ((small.g - LEVEL.g) * 0.060 + (small.b - LEVEL.b) * 0.028) * (0.7 + 0.3 * crisp);
+          depth += (small.a - 0.5) * 0.40 * soft * soft * (1.0 - smoothstep(0.0, 0.25, depth));   // soft clouds fray into wisps at the edge
+          fold *= mix(0.93, 1.0, smoothstep(0.48, 0.72, small.g));
+          ragged = (small.a - 0.5) * 0.10 + (small.g - LEVEL.g) * 0.05;
+        }
+        float base = p.y + (big.a - 0.5) * 0.14 + ragged;                // flat underneath, slightly ragged
+        return min(depth, base * 1.4);
+      }
+      // How much cloud there is at a point of that depth: 0 none .. 1 solid
+      float amountFrom(vec3 p, float depth) {
+        float soft = softnessAt(p);
+        float edge = mix(0.020, 0.30, soft * soft);
+        edge = mix(max(edge, 0.10), edge, smoothstep(0.05, 0.45, p.y));  // the base is always a little soft
+        float mist = mix(1.0, 0.35, soft * soft);                        // a soft cloud is thin near its edge
+        return smoothstep(0.0, edge, depth) * mix(mist, 1.0, smoothstep(0.08, 0.24, depth));   // and solid at its core
+      }
+      float cloud(vec3 p, bool fine) { float fold; return amountFrom(p, depthFrom(p, form(p), fine, fold)); }
+
+      // --- Part 3: the light ---
+      const float THICKNESS  = 26.0;                                 // how quickly the cloud blocks light
+
+      vec3 lightAt(vec3 p, vec3 sight, float amount, float inFold) {
+        // toward the sun: how much cloud is in the way
+        float blocked = 0.0, reach = 0.0, stride = 0.03;
+        for (int i = 0; i < 6; i++) {
+          reach += stride;
+          blocked += cloud(p + sunFrom * reach, i < 2) * stride;    // the nearest steps see the fine detail
+          stride *= 1.6;
+        }
+        blocked *= THICKNESS * mix(0.6, 1.5, dark);
+        // looking toward the sun through thin cloud, the light comes straight on: a bright rim
+        float toward = dot(sunFrom, sight);
+        float rim = 1.0 + 0.25 * (0.4375 / pow(1.5625 - 1.5 * toward, 1.5) - 0.19);
+        // light that bounces around inside keeps a cloud bright, so it fades in three stages
+        float sun = (exp(-blocked) * rim + 0.5 * exp(-blocked * 0.25) * mix(1.0, rim, 0.4) + 0.25 * exp(-blocked * 0.06)) / 1.75;
+        sun *= 1.0 + 0.30 * (1.0 - amount);                                 // thin edges let light through and glow
+        sun *= mix(1.0, smoothstep(-0.05, 0.80, p.y / mass), dark * 0.9);   // a dark base: the sun reaches less far down
+        // from the open sky above: less under an overhang, less near the base
+        float above = cloud(p + vec3(0.0, 0.09, 0.0), false) * 0.09 + cloud(p + vec3(0.0, 0.30, 0.0), false) * 0.21;
+        float open = exp(-above * THICKNESS * 0.35) * mix(mix(0.80, 0.08, dark), 1.0, smoothstep(0.0, 0.95, p.y / mass));
+        return (sunLight * sun * 1.25 + skyLight * open * 0.50) * inFold;    // folds between billows sit darker
+      }
+
+      // --- Looking at it ---
+      const vec3  EYE        = vec3(0.0, -0.45, 6.0);   // a little below, looking slightly up
+      const vec3  LOOK_AT    = vec3(0.0, 0.52, 0.0);
+      const float VIEW_WIDTH = 0.64;                    // sets the cloud to about 60% of the screen's short side
+      const vec3  ROOM_LOW   = vec3(-2.3, -0.30, -1.7); // the space the cloud lives in
+      const vec3  ROOM_HIGH  = vec3( 2.3,  2.30,  1.7);
+      const float STEP       = 0.018;                   // how finely the cloud is examined along each line of sight
+
+      float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+      void main() {
+        vec2 at = (gl_FragCoord.xy - 0.5 * frame) / min(frame.x, frame.y);
+        vec3 ahead = normalize(LOOK_AT - EYE);
+        vec3 right = normalize(cross(ahead, vec3(0.0, 1.0, 0.0)));
+        vec3 sight = normalize(ahead + (at.x * right + at.y * cross(right, ahead)) * VIEW_WIDTH);
+
+        // the sky behind: one colour low down, another overhead
+        vec3 behind = mix(skyBottom, skyTop, smoothstep(0.0, 1.0, gl_FragCoord.y / frame.y));
+
+        vec3 along = sight + vec3(lessThan(abs(sight), vec3(1e-6))) * 1e-6;   // never divide by exactly nothing
+        vec3 a = (ROOM_LOW - EYE) / along, b = (ROOM_HIGH - EYE) / along;
+        vec3 lo = min(a, b), hi = max(a, b);
+        float near = max(max(lo.x, lo.y), lo.z), far = min(min(hi.x, hi.y), hi.z);
+
+        vec3 seen = vec3(0.0);   // light gathered from the cloud
+        float through = 1.0;     // how much of the sky still shows through
+        if (far > near) {
+          float t = near + STEP * grain(gl_FragCoord.xy + tick * 5.588);
+          for (int i = 0; i < 150 && t < far && through > 0.01; i++) {
+            vec3 p = EYE + sight * t;
+            float formEdge = form(p);
+            if (formEdge - REACH > STEP) { t += formEdge - REACH; continue; }   // empty air: stride across it
+            float inFold;
+            float depth = depthFrom(p, formEdge, true, inFold);
+            if (depth <= 0.0) { t += max(STEP, -depth * 0.3); continue; }       // near the cloud: smaller strides
+            float amount = amountFrom(p, depth);
+            float pass = exp(-amount * THICKNESS * STEP);
+            seen += through * (1.0 - pass) * lightAt(p, sight, amount, inFold);
+            through *= pass;
+            t += STEP;
+          }
+        }
+        seen = seen / pow(1.0 + pow(seen, vec3(3.5)), vec3(1.0 / 3.5));     // a gentle roll-off, so the whites keep their shading
+        vec3 colour = pow(seen + through * pow(behind, vec3(2.2)), vec3(1.0 / 2.2));
+        colour += (grain(gl_FragCoord.yx + tick * 3.3) - 0.5) / 255.0;       // hides banding in smooth tones
+        result = vec4(colour, 1.0);
+      }`;
+
+    // Everything the drawing system holds is made here, so it can be made again if the device takes it away.
+    let pattern, cloud;
+    const send = {};
+    function setUp() {
+      try {
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        pattern = makePattern(); cloud = program(CLOUD);
+      } catch (e) { stop('The cloud could not be set up on this device: ' + e.message); return false; }
+      if (!pattern) { stop('This device could not make the detail pattern the cloud needs.'); return false; }
+      gl.useProgram(cloud);
+      for (const name of ['frame', 'time', 'tick', 'masses', 'mass', 'crisp', 'dark', 'sunFrom', 'skyTop', 'skyBottom', 'sunLight', 'skyLight'])
+        send[name] = gl.getUniformLocation(cloud, name);
+      gl.uniform1i(gl.getUniformLocation(cloud, 'pattern'), 0);
+      return true;
+    }
+    if (!setUp()) return;
+
+    // ---------- Reading the settings ----------
+    function read() {
+      const v = settings();
+      const sky = skyFrom(v.time, v.weather, v.blue);
+      const around = mix(SUN_AROUND[0], SUN_AROUND[1], v.light) * Math.PI / 180;
+      const height = sky.height * Math.PI / 180;
+      return {
+        all:      Object.keys(STARTING).map(k => v[k]).join(),
+        sky:      sky,
+        skyLight: skyLightFrom(blend(sky.top, sky.bottom, 0.3)),
+        crisp:    v.crisp,
+        dark:     v.dark,
+        mass:     mix(MASS_SMALLEST, MASS_LARGEST, v.mass),
+        shift:    v.shift,
+        sunFrom:  [-Math.sin(around) * Math.cos(height), Math.sin(height), Math.cos(around) * Math.cos(height)],
+        speed:    speedFrom(v.speed),   // of the billows
+        pace:     speedFrom(v.pace)     // of the basic form
+      };
+    }
+
+    // ---------- Moving the basic form ----------
+    // Each mass drifts around its place and swells and shrinks, each to its own slow rhythm.
+    const moved = new Float32Array(FORM.length * 4);
+    const topOf = i => moved[i * 4 + 1] + moved[i * 4 + 3];
+    const domes = FORM.map((m, i) => i).filter(i => FORM[i][5]);
+    // A tied mass is pulled back if it has strayed too far from its neighbour
+    function tieBack(m, i) {
+      const n = FORM[i][4] * 4, at = i * 4;
+      if (n < 0) return;
+      const gap = [0, 1, 2].map(k => moved[at + k] - moved[n + k]);
+      const far = Math.hypot(gap[0], gap[1], gap[2]), most = (moved[at + 3] + moved[n + 3]) * TIE;
+      if (far > most) gap.forEach((g, k) => { moved[at + k] = moved[n + k] + g * most / far; });
+    }
+    // How the top outline lies: its slope from one side to the other, measured across the middle three quarters
+    function topLine() {
+      let left = 9, right = -9, sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+      for (let i = 0; i < moved.length; i += 4) { left = Math.min(left, moved[i] - moved[i + 3]); right = Math.max(right, moved[i] + moved[i + 3]); }
+      const span = (right - left) * 0.76, middle = (left + right) / 2, STEPS = 24;
+      for (let k = 0; k <= STEPS; k++) {
+        const x = (k / STEPS - 0.5) * span;
+        let y = 0;
+        for (let i = 0; i < moved.length; i += 4) {
+          const across = x + middle - moved[i], size = moved[i + 3];
+          y = Math.max(y, moved[i + 1] + size - across * across / size);   // each mass as a smooth hump, so nothing jumps
+        }
+        sumX += x; sumY += y; sumXY += x * y; sumXX += x * x;
+      }
+      const slope = (sumXY - sumX * sumY / (STEPS + 1)) / (sumXX - sumX * sumX / (STEPS + 1));
+      return { lean: slope * span, span, middle };
+    }
+    function moveForm(t, mass, shift) {
+      const drift = mix(WANDER_LEAST[0], WANDER_MOST[0], shift), swell = mix(WANDER_LEAST[1], WANDER_MOST[1], shift);
+      const sway = (rate, offset) => 0.62 * (Math.sin(t * rate + offset) + 0.6 * Math.sin(t * rate * 1.618 + offset * 2.3));
+      FORM.forEach((m, i) => {
+        const free = Math.min(1, m[3] / 0.45);   // small masses move less
+        moved.set([m[0] + free * drift * sway(0.050, i * 1.7),
+                   m[1] + free * drift * sway(0.064, i * 2.9) * 0.8,
+                   m[2] + free * drift * sway(0.043, i * 4.1) * 0.5,
+                   m[3] * (1 + free * swell * sway(0.078, i * 2.4))], i * 4);
+        tieBack(m, i);
+      });
+      for (let pass = 0; pass < 3; pass++) {
+        // the highest dome is held down near the next highest, so the top stays a row of domes
+        const byHeight = domes.slice().sort((a, b) => topOf(b) - topOf(a));
+        moved[byHeight[0] * 4 + 1] -= Math.max(0, topOf(byHeight[0]) - topOf(byHeight[1]) - PEAK_MOST);
+        // if the top leans too far, the whole form is tipped back toward level, so it never becomes a wedge
+        const top = topLine(), tip = (Math.max(-LEAN_MOST, Math.min(LEAN_MOST, top.lean)) - top.lean) / top.span;
+        for (let i = 0; i < moved.length; i += 4) moved[i + 1] += tip * (moved[i] - top.middle);
+        FORM.forEach(tieBack);                   // the ties always win
+      }
+      for (let i = 0; i < moved.length; i++) moved[i] *= mass;
+      return moved;
+    }
+
+    // ---------- The loop ----------
+    const asked = new URLSearchParams(location.search).get('sharpness');   // for testing: fixes the sharpness
+    const fullSharpness = Math.min(window.devicePixelRatio || 1, START_SHARPNESS);
+    let sharpness = asked ? +asked : fullSharpness;
+
+    function fit() {
+      const w = Math.max(1, Math.round(canvas.clientWidth * sharpness));
+      const h = Math.max(1, Math.round(canvas.clientHeight * sharpness));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    }
+
+    let last = performance.now(), innerTime = 40, formTime = 40, count = 0, slowSum = 0, slowCount = 0, shown = 0;
+    let steady = 0, patience = STEADY_FOR, raisedAt = -1e9, drawn = '', label = '', page = '', next = 0, wasLong = false;
+    function draw(now) {
+      next = requestAnimationFrame(draw);
+      const passed = now - last; last = now;
+      const d = read();
+      innerTime += Math.min(passed, 100) / 1000 * d.speed;   // a long pause never makes the cloud jump
+      formTime  += Math.min(passed, 100) / 1000 * d.pace;    // the basic form keeps its own clock
+      fit();
+
+      // nothing moving and nothing changed: the picture on screen is already right, so leave it
+      const state = [innerTime, formTime, canvas.width, canvas.height].join() + d.all;
+      if (state === drawn) return;
+      drawn = state;
+      count++;
+
+      // if the device can't keep up, make the picture coarser; if it has room again, finer
+      const long = passed > PAUSE_MS, pause = long && !wasLong;   // one long gap is a pause; one after another is a slow device
+      wasLong = long;
+      if (pause) { slowSum = 0; slowCount = 0; }               // a pause says nothing about the device
+      else if (count > 15) { slowSum += passed; slowCount++; }
+      if (slowCount === 10) {
+        const average = slowSum / slowCount;
+        if (!asked && average > SLOW_FRAME_MS && sharpness > 0.5) {
+          sharpness = Math.max(0.5, sharpness * Math.min(0.9, Math.max(0.5, Math.sqrt(SLOW_FRAME_MS / average))));
+          if (count - raisedAt < 300) patience = Math.min(patience * 2, 2000);   // finer didn't hold: wait longer before trying again
+          steady = 0;
+        } else if (!asked && average < SLOW_FRAME_MS * 0.7 && sharpness < fullSharpness) {
+          if (++steady >= patience) { sharpness = Math.min(fullSharpness, sharpness * 1.15); steady = 0; raisedAt = count; }
+        } else steady = 0;
+        shown = Math.round(1000 / average);
+        slowSum = 0; slowCount = 0;
+      }
+      const text = [d.sky.name, shown, canvas.width, canvas.height].join();
+      if (text !== label) { label = text; report({ sky: d.sky.name, rate: shown, width: canvas.width, height: canvas.height }); }
+      const tone = pageFor(d.sky);
+      if (tone !== page) document.body.style.background = page = tone;
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(send.frame, canvas.width, canvas.height);
+      gl.uniform1f(send.time, innerTime);
+      gl.uniform1f(send.tick, count % 64);
+      gl.uniform4fv(send.masses, moveForm(formTime, d.mass, d.shift));
+      gl.uniform1f(send.mass, d.mass);
+      gl.uniform1f(send.crisp, d.crisp);
+      gl.uniform1f(send.dark, d.dark);
+      gl.uniform3fv(send.sunFrom, d.sunFrom);
+      gl.uniform3fv(send.skyTop, d.sky.top);
+      gl.uniform3fv(send.skyBottom, d.sky.bottom);
+      gl.uniform3fv(send.sunLight, d.sky.sun);
+      gl.uniform3fv(send.skyLight, d.skyLight);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_3D, pattern);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    next = requestAnimationFrame(draw);
+
+    // A phone can take the drawing system away while the page is in the background, and hand it back later.
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); cancelAnimationFrame(next); });
+    canvas.addEventListener('webglcontextrestored', () => {
+      if (!setUp()) return;
+      drawn = ''; last = performance.now();
+      next = requestAnimationFrame(draw);
+    });
+  }
+
+  return { STARTING, start };
+})();
+</script>
+<script>
+(function () {
+  // ---------- Settings ----------
+  const SETTINGS_FILE = '0007.json';   // sits beside this page and holds the ten settings
+  const WAIT_AT_START_S = 3;     // the longest the page waits for that file before showing the cloud without it
+  const LOOK_EVERY_S    = 300;   // how often an open page looks for new settings
+  const GLIDE_S         = 30;    // how long the cloud takes to move over to new settings (the first ones apply at once)
+  // ------------------------------
+
+  const names = Object.keys(Cloud.STARTING);
+  let from = Cloud.STARTING, to = Cloud.STARTING, since = 0, showing = false;
+
+  // The settings at this moment: somewhere on the way from the old ones to the new ones
+  function current() {
+    const t = Math.min(1, (performance.now() - since) / (GLIDE_S * 1000)), part = t * t * (3 - 2 * t);
+    const v = {};
+    for (const k of names) v[k] = from[k] + (to[k] - from[k]) * part;
+    v.time -= Math.floor(v.time);
+    return v;
+  }
+
+  // New settings are taken only if they are ten numbers from 0 to 1. Anything else is left alone.
+  function take(found) {
+    const next = {};
+    for (const k of names) {
+      if (typeof found[k] !== 'number' || !(found[k] >= 0 && found[k] <= 1)) return;
+      next[k] = found[k];
+    }
+    if (names.every(k => next[k] === to[k])) return;
+    from = showing ? current() : Object.assign({}, next);
+    if (Math.abs(next.time - from.time) > 0.5) from.time += next.time > from.time ? 1 : -1;   // time of day goes the short way round, through night
+    to = next; since = performance.now();
+  }
+
+  function look() {
+    return fetch(SETTINGS_FILE, { cache: 'no-store' })
+      .then(answer => answer.ok ? answer.json() : null)
+      .then(found => { if (found) take(found); })
+      .catch(() => {});   // no file, no connection or not readable: the cloud carries on as it is
+  }
+
+  Promise.race([look(), new Promise(done => setTimeout(done, WAIT_AT_START_S * 1000))]).then(() => {
+    showing = true;
+    Cloud.start(document.getElementById('sky'), current);
+  });
+  setInterval(look, LOOK_EVERY_S * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });   // and on coming back to the page
+})();
+</script>
+</body>
+</html>
