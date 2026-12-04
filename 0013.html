@@ -107,7 +107,7 @@ const Storm = (function () {
   const SUN_HEIGHT     = 28;      // degrees above level
   const SUN_AROUND     = 112;     // degrees round from straight in front: from the left, and a little behind
   const DARK           = 0.8;     // how deep the shaded side goes
-  const DARK_BELOW     = 1.0;     // how much of the dark underneath is kept when the page opens: 1 all of it, 0 almost none
+  const DARK_BELOW     = 0.5;     // how much of the dark underneath is kept when the page opens: 1 all of it, 0 almost none
   const SHADE_LIGHT    = 0.6;     // how much light the sky throws into the shade
   const KICK           = 0.7;     // a faint second light from the front and below, so the shaded side keeps its shape
   const CREASE_DARK    = 0.7;     // how dark the bottom of a crevice is (1 = not darkened)
@@ -1626,89 +1626,7 @@ const Turning = (function () {
 })();
 </script>
 <script>
-// A hidden panel of settings.
-// Hold a finger, or the mouse button, still on the surface for half a second and a small panel rises at the bottom
-// edge: one row to a setting, with its name, a slider and its number. A tap on the surface sends the panel away.
-// A finger that moves is neither a hold nor a tap, and is left to whatever else listens on the surface (turning,
-// say), whether the panel is up or not. Nothing shows until the hold.
-// This file knows nothing of what is set. Each setting is given as
-//   { name, from, to, step, read() gives its value now, write(value) sets it }
-// and a new setting is one more entry in the list.
-//
-//   const panel = HoldPanel.start(surface, [{ name: 'dark underneath', from: 0, to: 100, step: 1, read: ..., write: ... }]);
-//   panel.up() says whether it shows;  panel.show();  panel.hide()
-const HoldPanel = (function () {
-  // ---------- Settings ----------
-  const HOLD_MS  = 500;   // how long a finger must rest before the panel comes
-  const SLACK_PX = 10;    // a finger that strays further than this is moving: not a hold, and not a tap
-  const LOOK = `
-    .hold-panel { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); width: min(86vw, 380px); box-sizing: border-box;
-      display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 4px 16px; border-radius: 14px;
-      background: rgba(18, 20, 24, 0.22); color: rgba(255, 255, 255, 0.72); font: 12px/1 -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif;
-      white-space: nowrap; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
-      opacity: 0; visibility: hidden; pointer-events: none; transform: translate(-50%, 8px); transition: opacity 0.2s, transform 0.2s, visibility 0s 0.2s; }
-    .hold-panel.up { opacity: 1; visibility: visible; pointer-events: auto; transform: translate(-50%, 0); transition: opacity 0.2s, transform 0.2s; }
-    .hold-panel input { width: 100%; height: 36px; margin: 0; accent-color: #C9CED6; touch-action: none; }
-    .hold-panel output { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }`;
-  // ------------------------------
-
-  function start(surface, settings) {
-    const style = document.createElement('style'); style.textContent = LOOK; document.head.appendChild(style);
-    const panel = document.createElement('div'); panel.className = 'hold-panel';
-    const rows = settings.map(setting => {
-      const name = document.createElement('span'), slider = document.createElement('input'), number = document.createElement('output');
-      name.textContent = setting.name;
-      slider.type = 'range'; slider.min = setting.from; slider.max = setting.to; slider.step = setting.step || 1; slider.setAttribute('aria-label', setting.name);
-      const show = () => { number.textContent = slider.value; };
-      slider.addEventListener('input', () => { setting.write(+slider.value); show(); });
-      panel.append(name, slider, number);
-      return () => { slider.value = setting.read(); show(); };   // takes the row's value from what is set now
-    });
-    document.body.appendChild(panel);
-
-    let up = false;
-    function show() { rows.forEach(fresh => fresh()); up = true; panel.classList.add('up'); }
-    function hide() { up = false; panel.classList.remove('up'); }
-
-    // One finger down on the surface is watched: at rest long enough it is a hold; lifted sooner, unmoved, it is a tap.
-    const down = new Set();
-    let press = null, timer = 0;
-    function forget() { clearTimeout(timer); press = null; }
-    function pressed(e) {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      down.add(e.pointerId);
-      if (down.size > 1) { forget(); return; }   // two fingers are something else
-      press = { id: e.pointerId, x: e.clientX, y: e.clientY, wasUp: up, held: false };
-      clearTimeout(timer);
-      timer = setTimeout(() => { if (press) { press.held = true; if (!up) show(); } }, HOLD_MS);
-    }
-    function moved(e) {
-      if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > SLACK_PX) forget();
-    }
-    function lifted(e) {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      down.delete(e.pointerId);
-      if (!press || e.pointerId !== press.id) return;
-      const tap = e.type === 'pointerup' && !press.held && press.wasUp;
-      forget();
-      if (tap) hide();
-    }
-    for (const [name, heard] of [['pointerdown', pressed], ['pointermove', moved], ['pointerup', lifted], ['pointercancel', lifted]]) surface.addEventListener(name, heard);
-    surface.addEventListener('contextmenu', e => e.preventDefault());   // a long hold must not call up the device's own menu
-    addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
-
-    return { up: () => up, show, hide };
-  }
-
-  return { start };
-})();
-</script>
-<script>
 const piece = Storm.start(document.getElementById('sky'));
-// The settings, in a panel that a long hold brings up. 100 keeps all the dark underneath, 0 almost none.
-const panel = piece && HoldPanel.start(document.getElementById('sky'), [
-  { name: 'dark underneath', from: 0, to: 100, step: 1, read: () => Math.round(piece.darkBelow() * 100), write: value => piece.darkBelow(value / 100) }
-]);
 </script>
 </body>
 </html>
