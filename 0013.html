@@ -17,55 +17,17 @@
 // The storm cloud.
 const Storm = (function () {
   // ---------- Settings ----------
-  // The body: a small core with a few bold blobs standing on it, melted together where they meet into one lobed
-  // body with deep crevices between.
+  // The cloud is one rounded body in one skin, with spikes. How the body is made is set out further down (The body:
+  // one skin), and so is where the spikes stand (the runs). Here: its middle, and what all spikes share.
   const HEART          = [0.0, 0.62, 0.0];   // the middle of the body
-  const CORE_SIZE      = 0.34;
-  // The blobs, counted from 1. The first is the dominant one, low and toward the viewer; four smaller ones stand
-  // round it, well apart, so each is a mass of its own; the last closes the back.
-  //   way:     which way it lies from the heart (right, up, toward the viewer)
-  //   size:    how big it is across
-  //   out:     how far it stands out of the core: 0 sunk in .. 1 sitting on it; above 1 it stands off, held by its neighbours
-  //   line:    a line of its own through it, and
-  //   drawn:   how far it is drawn out along that line (above 1) or pressed flat across it (below 1)
-  const SHAPES = [
-    { way: [-0.30, -0.55,  0.78], size: 0.52, out: 1.12, line: [ 1.0,  0.2,  0.1], drawn: 1.12 },   // 1 the dominant one: low, toward the viewer
-    { way: [ 0.60,  0.70,  0.40], size: 0.43, out: 1.62, line: [ 0.3,  1.0,  0.0], drawn: 1.10 },   // 2 upper right
-    { way: [-0.85,  0.50,  0.15], size: 0.35, out: 1.72, line: [ 1.0,  0.0,  0.2], drawn: 1.08 },   // 3 upper left
-    { way: [-0.15,  0.85, -0.50], size: 0.39, out: 1.60, line: [ 1.0,  0.3,  0.0], drawn: 1.10 },   // 4 on top, set back
-    { way: [ 0.85, -0.35,  0.10], size: 0.35, out: 1.72, line: [ 0.0,  1.0,  0.3], drawn: 1.10 },   // 5 low on the right
-    { way: [ 0.10, -0.10, -1.00], size: 0.48, out: 1.23, line: [ 0.2,  1.0,  0.0], drawn: 1.05 }    // 6 behind
-  ];
-  const VOLUMES        = SHAPES.length;
-  const TURN           = 0;       // turns the whole arrangement about its upright line, in degrees
-  const LEAN           = [0, 0];  // and tips it sideways and toward the viewer
-  const BLEND          = 0.14;    // how softly the blobs melt into each other
   // The spikes. Each is the body itself drawn out to a point: fat at the foot, where the body flares up into it,
-  // and under the same billows as the body. They stand in runs along the floors of the crevices, a few large ones
-  // with smaller ones beside them, and bare crevice between the runs. A spike is rooted: its place and its aim are
-  // fixed on the body, and it moves by growing and shrinking.
-  //   between: the two blobs whose crevice the run stands in
-  //   near:    which way from the heart the middle of the run lies (it sits where that crevice passes nearest).
-  //            Each is put where the viewer sees its crevice from the side.
-  //   spikes:  how many
-  //   tall:    how tall its tallest stands: 0 .. 1
-  //   jets:    how many jets of vapour it lets go
-  const RUNS = [
-    { between: [1, 2], near: [ 0.76,  0.07,  0.65], spikes: 5, tall: 0.90, jets: 4 },   // in the dark crevice on the face, toward the right
-    { between: [1, 3], near: [-0.97,  0.02,  0.26], spikes: 5, tall: 0.95, jets: 4 },   // in the notch on the left
-    { between: [2, 4], near: [ 0.07,  1.00,  0.07], spikes: 5, tall: 1.00, jets: 4 },   // on top
-    { between: [2, 5], near: [ 0.94,  0.18,  0.30], spikes: 5, tall: 0.95, jets: 4 },   // in the notch on the right
-    { between: [3, 4], near: [-0.42,  0.91,  0.06], spikes: 4, tall: 0.85, jets: 3 }    // upper left
-  ];
+  // and under the same billows as the body.
   const RUN_STEP       = 0.085;   // how far apart the spikes of a run stand (as an angle seen from the heart)
-  const FLOOR_WIDTH    = 0.015;   // how nearly equal its two blobs must be for a place to count as the floor of a crevice
   const SPIKE_LENGTH   = 0.36;    // the tallest spike, fully grown
   const SPIKE_ROOT     = 0.135;   // its thickness at the foot: a fat spire
   const FINE_ROOT      = 0.105;   // one spike in each run is a finer pulled peak, thinner at the foot and smoother
-  const CLEARS         = 1.0;     // a spike is longer by this share of its crevice's depth, so as much of it stands out of a deep crevice as out of a shallow one
   const LOOSE          = 0.22;    // how loosely each leans from the way its crevice opens
   const SPLAY_ALONG    = 0.80;    // how far the spikes of a run lean away from its middle, along the crevice, so the run splays like a crest
-  const SPLAY_ACROSS   = 0.22;    // and toward one blob or the other
   const SPIKE_JOIN     = 0.17;    // how widely the body flares up into the foot of a spire
   const FINE_JOIN      = 0.14;    // and of a finer peak
   const EXPOSED        = 1.3;     // how much more of the shade's light reaches a spike where it stands out of the cloud
@@ -77,22 +39,8 @@ const Storm = (function () {
   const VAPOUR         = 0.90;    // how much of a jet's tip thins away: 0 none .. 1 all of it
   const VAPOUR_FROM    = 0.20;    // where along it the thinning begins: 0 at the root .. 1 at the tip
   const FRAY           = 1.0;     // how ragged its sides are: 0 a smooth cone
-  // The movement. Every rhythm is two slow waves a golden ratio apart, so nothing repeats exactly.
-  const BREATH_S       = 9;       // seconds for one breath of a blob
-  const BREATH         = 0.07;    // how much a blob swells and shrinks with it
-  const TALL           = [1.30, 0.88];   // the body at its tallest: height and width (1 and 1 is round)
-  const WIDE           = [0.94, 1.10];   // and at its widest
-  const TALL_S         = 55;      // seconds from tall to wide and back
-  const MOSTLY_TALL    = 0.62;    // where it rests between the two: 0 wide .. 1 tall
-  const RESHAPE        = 0.06;    // how much each blob's own shape shifts as it breathes: longer, flatter, turning a little
-  const PINCH          = 0.4;     // how strongly the whole form is drawn in, unevenly, here and there: 0 not at all .. 1 strongly
-  // A blob swells, eases and is drawn in, but never drifts sideways round the body: the crevices stay where they
-  // are, and the spikes in them stay rooted.
+  // How the spikes grow
   const GROW_S         = 9;       // seconds for one swell of growth to pass along a run
-  const TRAVEL         = 1.5;     // how much later a spike further along the run grows
-  const LOW            = 0.15;    // a small spike at its lowest: a swelling in the crevice (a large one never sinks so far)
-  const KEEPS          = 0.74;    // the tallest spike of a run never sinks below this share of its height, so every run always shows
-  const LET_GO_S       = 23;      // roughly how often a run lets go, each to its own rhythm
   const INNER_SPEED    = 1.0;     // how fast the surface churns (1 is the cumulus at its natural speed)
   // The surface: how much of the cumulus's billowing is laid over the body
   const BILLOW         = 0.14;    // the large billows, which change the outline
@@ -148,189 +96,11 @@ const Storm = (function () {
   SKY.light    = skyLightFrom(blend(SKY.top, SKY.bottom, 0.3)).map(c => c * SHADE_LIGHT);
   SKY.page     = 'rgb(' + blend(SKY.top, SKY.bottom, 0.5).map(c => Math.round(c * 255)).join(',') + ')';   // the page behind the picture
   SKY.sunFrom  = (() => { const a = SUN_AROUND * Math.PI / 180, h = SUN_HEIGHT * Math.PI / 180; return [-Math.sin(a) * Math.cos(h), Math.sin(h), Math.cos(a) * Math.cos(h)]; })();
-
-  // ---------- The body at one moment ----------
   // A slow irregular wave between about -1 and 1
   const sway = (t, rate, offset) => 0.62 * (Math.sin(t * rate + offset) + 0.6 * Math.sin(t * rate * 1.618 + offset * 2.3));
-  // Point i of n spread evenly over a ball by the golden angle
-  function spread(i, n, turn) {
-    const y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), a = i * 2.39996323 + turn;
-    return [r * Math.cos(a), y, r * Math.sin(a)];
-  }
-  const [SIDE, FRONT] = LEAN.map(d => d * Math.PI / 180);
-  function leaned(c) {
-    const x = c[0] * Math.cos(SIDE) - c[1] * Math.sin(SIDE), y = c[0] * Math.sin(SIDE) + c[1] * Math.cos(SIDE);
-    return [x, y * Math.cos(FRONT) - c[2] * Math.sin(FRONT), y * Math.sin(FRONT) + c[2] * Math.cos(FRONT)];
-  }
-  const turned = c => { const a = TURN * Math.PI / 180; return [c[0] * Math.cos(a) + c[2] * Math.sin(a), c[1], c[2] * Math.cos(a) - c[0] * Math.sin(a)]; };
-  const PLACES = SHAPES.map(shape => leaned(turned(unit(shape.way))));
-  const LINES  = SHAPES.map(shape => leaned(turned(unit(shape.line))));
-  // Each part of the body takes eight numbers: where it is and how big, then its own line and how far it is drawn
-  // out along it. The core comes first, and is a plain ball.
-  const PART = 8;
 
-  // The squeezes: two slow pinches that travel through the body. Each is a flat sheet through it, always at a
-  // slant and off the middle, turning and drifting; the blobs near the sheet are drawn in. One is half as
-  // strong as the other. Gives each one's direction across the sheet, where the sheet lies, and how hard it grips.
-  function squeezesAt(t) {
-    return [0, 1].map(n => {
-      const round = t * (0.021 + 0.008 * n) + 1.0 + n * 2.4, tilt = 0.35 + 0.45 * sway(t, 0.017 + 0.006 * n, 2.0 + n * 3.1);
-      return {
-        across: [Math.cos(round) * Math.cos(tilt), Math.sin(tilt), Math.sin(round) * Math.cos(tilt)],
-        where:  0.12 + 0.30 * sway(t, 0.031 - 0.009 * n, 5.0 + n * 1.3),
-        grip:   PINCH * (n ? 0.5 : 1) * clamp(0.55 + 0.45 * sway(t, 0.043 + 0.011 * n, 7.7 + n * 4.2), 0, 1)
-      };
-    });
-  }
-  // Where the core and each blob are at time t, their sizes and their shapes: eight numbers each, the core first.
-  // With no time given, the body is at rest: the pose the spikes are planted on.
-  // A blob moves only in and out along its own way from the heart, so the way to it changes with nothing but the
-  // body's shift between tall and wide.
-  function bodyAt(t, into) {
-    const still = t === undefined, squeezes = still ? [] : squeezesAt(t);
-    const gripped = squeezes.reduce((sum, q) => sum + q.grip, 0);
-    const tallness = still ? MOSTLY_TALL : clamp(MOSTLY_TALL + 0.42 * sway(t, 2 * Math.PI / TALL_S, 0.4), 0, 1);
-    const high = mix(WIDE[0], TALL[0], tallness), wide = mix(WIDE[1], TALL[1], tallness);
-    into.set([HEART[0], HEART[1], HEART[2], CORE_SIZE * (still ? 1 : 1 + 0.03 * sway(t, Math.PI / BREATH_S, 9.1) - 0.10 * gripped), 0, 1, 0, 1], 0);   // the core gives way too, or a pinch would only bare it
-    for (let k = 0; k < VOLUMES; k++) {
-      const way = PLACES[k];
-      let size = SHAPES[k].size, out = SHAPES[k].out, line = LINES[k], drawn = SHAPES[k].drawn;
-      if (!still) {
-        line = unit([line[0] + 2 * RESHAPE * sway(t, 0.061, k * 3.9), line[1] + 2 * RESHAPE * sway(t, 0.053, k * 1.3), line[2] + 2 * RESHAPE * sway(t, 0.047, k * 2.7)]);
-        drawn *= 1 + RESHAPE * sway(t, 0.079, k * 5.3);
-        size *= 1 + BREATH * sway(t, 2 * Math.PI / BREATH_S, k * 2.4);
-        out += (0.10 + 0.13 * PINCH) * sway(t, 0.090, k * 3.3);
-        for (const q of squeezes) {
-          const off = (dot(way, q.across) - q.where) / 0.38, near = Math.exp(-off * off);
-          out -= 0.45 * q.grip * near;
-          size *= 1 - 0.25 * q.grip * near;
-        }
-        out = clamp(out, 0.15, SHAPES[k].out + 0.10);
-      }
-      const far = CORE_SIZE - size * (1 - out);
-      into.set([HEART[0] + way[0] * far * wide, HEART[1] + way[1] * far * high, HEART[2] + way[2] * far, size, line[0], line[1], line[2], drawn], (k + 1) * PART);
-    }
-    return into;
-  }
-  // The same sums the picture uses, so the spikes can be stood on the body's surface
-  const join = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
-  // How far a point is from part k of the body (negative = inside). A blob is a ball drawn out or pressed flat
-  // along its own line; the answer is close to true near its surface, which is where it matters.
-  function toVolume(body, k, p) {
-    const at = k * PART, x = p[0] - body[at], y = p[1] - body[at + 1], z = p[2] - body[at + 2], across = body[at + 3], drawn = body[at + 7];
-    if (drawn === 1) return Math.hypot(x, y, z) - across;
-    const h = x * body[at + 4] + y * body[at + 5] + z * body[at + 6], w = Math.max(x * x + y * y + z * z - h * h, 0);
-    const a = across * across, b = a * drawn * drawn;
-    const k0 = Math.sqrt(w / a + h * h / b), k1 = Math.sqrt(w / (a * a) + h * h / (b * b));
-    return k1 > 1e-9 ? k0 * (k0 - 1) / k1 : -Math.min(across, across * drawn);
-  }
-  function toBody(body, p) {
-    let d = 1e9;
-    for (let k = 0; k <= VOLUMES; k++) d = join(d, toVolume(body, k, p), BLEND);
-    return d;
-  }
-  // How far from the heart the surface lies, looking one way
-  function surface(body, way) {
-    let far = 2.4;
-    for (let n = 0; n < 48; n++) { const d = toBody(body, along(HEART, way, far)); if (d < 0.0005) break; far -= d; }
-    return far;
-  }
-  // The way from the heart to blob k (counted from 1; 0 is the core), and the middle of that blob
-  const middleOf = (body, k) => [body[k * PART], body[k * PART + 1], body[k * PART + 2]];
-  const wayTo = (body, k) => unit(middleOf(body, k).map((v, n) => v - HEART[n]));
-
-  // ---------- Planting the spikes ----------
-  // Done once, on the body at rest. The floor of a crevice is where its two blobs are equally near. Every spike
-  // and jet remembers its place, and its aim, as a mix of the ways to its two blobs and the line across them, so
-  // both stay fixed on the body as it moves.
-  function remember(body, way, pair) {
-    const u = wayTo(body, pair[0]), v = wayTo(body, pair[1]), n = unit(cross(u, v)), g = dot(u, v);
-    const cu = dot(way, u), cv = dot(way, v);
-    return [(cu - g * cv) / (1 - g * g), (cv - g * cu) / (1 - g * g), dot(way, n)];
-  }
-  // Something remembered that way, found again on the body as it is now
-  function recall(body, pair, kept) {
-    const u = wayTo(body, pair[0]), v = wayTo(body, pair[1]), n = unit(cross(u, v));
-    return unit([0, 1, 2].map(k => u[k] * kept[0] + v[k] * kept[1] + n[k] * kept[2]));
-  }
-  function plant() {
-    const body = bodyAt(undefined, new Float32Array((VOLUMES + 1) * PART));
-    const onSurface = way => along(HEART, way, surface(body, way));
-    const random = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
-    // every place on a crevice floor, and the two blobs it lies between
-    const floors = [];
-    for (let i = 0; i < 12000; i++) {
-      const way = spread(i, 12000, 0.3), p = onSurface(way);
-      let first = 0, second = 0, a = 1e9, b = 1e9;
-      for (let k = 1; k <= VOLUMES; k++) {
-        const d = toVolume(body, k, p);
-        if (d < a) { b = a; second = first; a = d; first = k; } else if (d < b) { b = d; second = k; }
-      }
-      if (b - a < FLOOR_WIDTH) floors.push({ way, pair: [first, second] });
-    }
-    return RUNS.map((run, r) => {
-      const pair = run.between, u = wayTo(body, pair[0]), v = wayTo(body, pair[1]);
-      const mine = floors.filter(s => s.pair.includes(pair[0]) && s.pair.includes(pair[1]));
-      if (!mine.length) throw new Error('Run ' + (r + 1) + ': blobs ' + pair.join(' and ') + ' have no crevice between them.');
-      // the middle of the run, and each place's distance from it along the crevice: an angle about the line
-      // from one blob to the other
-      const toward = unit(run.near), mid = mine.reduce((a, b) => (dot(b.way, toward) > dot(a.way, toward) ? b : a)), middle = onSurface(mid.way);
-      const axis = unit([0, 1, 2].map(k => v[k] - u[k])), lies = dot(mid.way, axis);
-      const e1 = unit(mid.way.map((c, k) => c - axis[k] * lies)), e2 = cross(axis, e1);
-      for (const s of mine) s.x = Math.atan2(dot(s.way, e2), dot(s.way, e1));
-      const nearest = x => mine.reduce((a, b) => (Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a));
-      // how deep the crevice is at a place: how far its floor lies below the crowns of its two blobs
-      const deep = s => clamp(Math.min(surface(body, u), surface(body, v)) - surface(body, s.way), 0, 0.35);
-      // One spike or jet at a place on the floor. Its aim: out of the crevice the way it opens between its two
-      // blobs, with a loose lean of its own; then away from the middle of its run, and a little toward one blob
-      // or the other. So a run splays like a crest, and from any side most of it is seen from the flank.
-      function make(s, seed, more) {
-        const p = onSurface(s.way);
-        const open = pair.map(k => unit(middleOf(body, k).map((c, n) => p[n] - c)));
-        const out = unit([0, 1, 2].map(k => open[0][k] + open[1][k] + (random(seed, 11 + k) - 0.5) * 2 * LOOSE));
-        const away = [0, 1, 2].map(k => p[k] - middle[k]), far = Math.hypot(away[0], away[1], away[2]) || 1;
-        const side = (seed % 2 ? 1 : -1) * SPLAY_ACROSS * (0.5 + random(seed, 18));
-        const aim = unit([0, 1, 2].map(k => out[k] + away[k] / far * SPLAY_ALONG * Math.min(1, far / 0.22) + (u[k] - v[k]) * side));
-        return Object.assign({ place: remember(body, s.way, pair), aim: remember(body, aim, pair), own: random(seed, 14) }, more);
-      }
-      const spikes = [], jets = [];
-      for (let i = 0; i < run.spikes; i++) {
-        const seed = r * 17 + i;
-        const x = (i - (run.spikes - 1) / 2 + (random(seed, 5) - 0.5) * 0.5) * RUN_STEP, s = nearest(x);
-        // tallest in the middle of the run, falling away to its ends, each with its own luck
-        const tall = run.tall * Math.exp(-Math.pow(x / (RUN_STEP * run.spikes * 0.40), 2)) * (0.72 + 0.28 * random(seed, 6));
-        const fine = i === (r * 2 + 1) % run.spikes;   // one in each run, never in the same place
-        spikes.push(make(s, seed, {
-          x, kind: fine ? 1 : 0,
-          length: SPIKE_LENGTH * (0.30 + 0.90 * tall * tall) + CLEARS * deep(s),
-          root:   (fine ? FINE_ROOT : SPIKE_ROOT) * (0.45 + 0.55 * tall),
-          low:    LOW + 0.40 * tall * tall,       // the large ones never sink far,
-          sinks:  0.62 - 0.30 * tall              // nor after a let-go
-        }));
-      }
-      // the tallest of the run always stands
-      const keeper = spikes.reduce((a, b) => (b.length > a.length ? b : a));
-      keeper.low = KEEPS; keeper.sinks = 0.10;
-      for (let j = 0; j < run.jets; j++) {
-        const seed = r * 31 + j;
-        const x = (random(seed, 9) - 0.5) * RUN_STEP * run.spikes * 0.8, s = nearest(x);
-        const puff = random(seed, 19);   // 0 a thin fast streak .. 1 a thick slow puff
-        jets.push(make(s, 500 + seed, {
-          x, kind: 2,
-          late:   1.3 * Math.pow(random(seed, 15), 1.6),          // most leave at once, a few straggle
-          quick:  mix(0.30, 0.90, puff),                          // seconds to shoot out
-          lasts:  mix(2.2, 5.5, puff) * (0.8 + 0.4 * random(seed, 20)),
-          length: JET_LENGTH * mix(1.25, 0.50, puff) * (0.75 + 0.5 * random(seed, 16)) + 0.5 * CLEARS * deep(s),
-          root:   JET_ROOT * mix(0.65, 1.9, puff)
-        }));
-      }
-      // each run lets go to its own rhythm, and none at the same moment as another
-      const every = LET_GO_S * (0.82 + 0.36 * ((r * 0.618 + 0.25) % 1));
-      return { pair, spikes, jets, every, first: every * ((r * 0.382 + 0.4) % 1), grows: GROW_S * (1 + 0.17 * r), turn: r * 0.31 };
-    });
-  }
   // ---------- The body: one skin ----------
-  // Throwaway. One rounded body in one skin. Inside it a few unequal masses press against each other; a crease
+  // One rounded body in one skin. Inside it a few unequal masses press against each other; a crease
   // runs where two meet, and each mass stands proud of its creases like fruit pressed together. Small masses boil
   // up between the large ones and are swallowed. The whole gathers slowly and lets go quickly.
   const ASKED    = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
@@ -388,8 +158,6 @@ const Storm = (function () {
     return rest * seconds + (1 - rest) * (spells(seconds * f + p) - spells(p)) / f;
   };
   const massTime = (t, who, rest) => MASSES_PACE * ownTime(t / MASSES_PACE, who, rest);   // t is the clock of the masses
-  // a tuft's own time, and each spike's within it
-  const tuftTime = (run, spike, t) => { const seconds = t / MASSES_PACE * SPIKES_PACE; return ownTime(seconds, 200 + Math.round(run.turn / 0.31), 0.15) + 1.2 * Math.sin(seconds * 2 * Math.PI / (11 + 9 * spike.own) + spike.seed); };
   // The let-gos: the moments the whole cloud releases what it has gathered. Never evenly spaced.
   const LET_GOS = [11];
   function lastLetGo(t) {
@@ -560,36 +328,37 @@ const Storm = (function () {
   //   on: a mass whose open surface it stands on, and `lean` where on it   strewn: its spikes stand loosely about that place, this far, and not in a row
   //   swept: a way, as the viewer sees it before turning the cloud, that all its spikes lean toward, and how far   splay: how far the spikes of a strewn cluster lean apart
   //   spikes, tall, jets: how many, how tall the tallest, how many jets at the let-go   tilt: which way along the crease the whole tuft leans
-  //   cones: which of its spikes are fat soft cones and not needles, counted from the tallest (0)   drop: which needles make way for them
-  //   more: further spikes of it that are cones, each as its own row of MORE_CONES says, in the order they come here
-  const RUNS2 = [
-    { between: [0, 1], near: [ 0.45, -0.05, 0.90], spikes: 7, tall: 1.00, jets: 3, tilt:  0.50, more: [2] },   // the dark hollow on the right of the face: the largest
-    { between: [0, 5], near: [ 0.05, -0.90, 0.45], spikes: 4, tall: 0.80, jets: 1, tilt: -0.55, cones: [2], more: [3] },   // the low dark seam
-    { between: [0, 2], near: [-0.40, -0.05, 0.90], spikes: 5, tall: 0.80, jets: 2, tilt: -0.40, cones: [3], more: [2] },   // the dark hollow on the left
-    { between: [1, 4], near: [ 0.85, -0.15, 0.50], spikes: 4, tall: 0.75, jets: 1, tilt:  0.45, cones: [1], drop: [3] },   // the seam low on the right
-    { boil: 0, round: 3.9, spikes: 6, tall: 0.95, jets: 2, tilt:  0.50, cones: [2], drop: [4] },
-    { boil: 0, round: 1.2, spikes: 3, tall: 0.55, jets: 0, tilt: -0.40, more: [0] },
-    { boil: 1, round: 4.6, spikes: 5, tall: 0.85, jets: 2, tilt: -0.50, cones: [3] },
+  //   cones: which of its spikes are fat soft cones and not needles: [which spike, counted from the tallest (0), and which of the seven
+  //          looks spread over the range it takes (0 .. 6)]   drop: which needles make way for them
+  //   more: further spikes of it that are cones: [which spike, and the name of its row in MORE_CONES]
+  const RUNS = [
+    { between: [0, 1], near: [ 0.45, -0.05, 0.90], spikes: 7, tall: 1.00, jets: 3, tilt:  0.50, more: [[2, 'slimSmoky']] },   // the dark hollow on the right of the face: the largest
+    { between: [0, 5], near: [ 0.05, -0.90, 0.45], spikes: 4, tall: 0.80, jets: 1, tilt: -0.55, cones: [[2, 0]], more: [[3, 'tallRagged']] },   // the low dark seam
+    { between: [0, 2], near: [-0.40, -0.05, 0.90], spikes: 5, tall: 0.80, jets: 2, tilt: -0.40, cones: [[3, 1]], more: [[2, 'smallBud']] },   // the dark hollow on the left
+    { between: [1, 4], near: [ 0.85, -0.15, 0.50], spikes: 4, tall: 0.75, jets: 1, tilt:  0.45, cones: [[1, 2]], drop: [3] },   // the seam low on the right
+    { boil: 0, round: 3.9, spikes: 6, tall: 0.95, jets: 2, tilt:  0.50, cones: [[2, 3]], drop: [4] },
+    { boil: 0, round: 1.2, spikes: 3, tall: 0.55, jets: 0, tilt: -0.40, more: [[0, 'slightMisty']] },
+    { boil: 1, round: 4.6, spikes: 5, tall: 0.85, jets: 2, tilt: -0.50, cones: [[3, 4]] },
     { boil: 1, round: 0.4, spikes: 2, tall: 0.50, jets: 0, tilt:  0.35 },
-    { boil: 2, round: 3.3, spikes: 4, tall: 0.80, jets: 2, tilt:  0.45, more: [1] },
-    { boil: 2, round: 5.6, spikes: 3, tall: 0.55, jets: 0, tilt: -0.35, more: [2] },
-    { between: [1, 3], at:  0.35, spikes: 3, tall: 0.90, jets: 1, tilt:  0.35, cones: [0] },   // where a crease meets the outline: upper right
-    { between: [0, 2], at: -0.55, spikes: 2, tall: 0.60, jets: 1, tilt: -0.40, more: [1] },   // the notch on the left: small, so the two sides are never a pair
-    { between: [0, 5], at:  0.60, spikes: 2, tall: 0.70, jets: 0, tilt:  0.40, cones: [1] },   // underneath, left
+    { boil: 2, round: 3.3, spikes: 4, tall: 0.80, jets: 2, tilt:  0.45, more: [[1, 'bigFirm']] },
+    { boil: 2, round: 5.6, spikes: 3, tall: 0.55, jets: 0, tilt: -0.35, more: [[2, 'smallSwollen']] },
+    { between: [1, 3], at:  0.35, spikes: 3, tall: 0.90, jets: 1, tilt:  0.35, cones: [[0, 5]] },   // where a crease meets the outline: upper right
+    { between: [0, 2], at: -0.55, spikes: 2, tall: 0.60, jets: 1, tilt: -0.40, more: [[1, 'squatPuff']] },   // the notch on the left: small, so the two sides are never a pair
+    { between: [0, 5], at:  0.60, spikes: 2, tall: 0.70, jets: 0, tilt:  0.40, cones: [[1, 6]] },   // underneath, left
     { on: 2, lean: [-0.30,  0.50, -0.5], spikes: 2, tall: 0.50, jets: 0 },   // a pair on the upper left mass, set back
-    { on: 3, lean: [ 0.15,  0.60, -0.3], spikes: 1, tall: 0.50, jets: 0, more: [0] },   // singles: a needle or a cone
-    { on: 4, lean: [ 0.60, -0.20, -0.2], spikes: 1, tall: 0.70, jets: 0, more: [0] },
+    { on: 3, lean: [ 0.15,  0.60, -0.3], spikes: 1, tall: 0.50, jets: 0, more: [[0, 'mistiest']] },   // singles: a needle or a cone
+    { on: 4, lean: [ 0.60, -0.20, -0.2], spikes: 1, tall: 0.70, jets: 0, more: [[0, 'smallCrisp']] },
     { on: 0, lean: [-0.70, -0.30, -0.1], spikes: 1, tall: 0.65, jets: 0 },
     // The back, for when the viewer turns the cloud: in the creases between its own volumes and round its own boiling
     // masses, as on the front. Unevenly: the hollow across its middle carries the most, one crease is left bare.
-    { between: [B(0), B(1)], near: [ 0.00,  0.05, -1.00], spikes: 5, tall: 1.00, jets: 2, tilt:  0.45, swept: [ 0.0,  0.0, -0.7], more: [2, 4] },   // the hollow across the middle of the back: the fullest
-    { between: [B(0), B(2)], near: [ 0.40,  0.45, -0.85], spikes: 4, tall: 0.80, jets: 1, tilt: -0.40, swept: [-0.5,  0.0, -1.2], more: [1] },   // higher, toward the cloud's right
+    { between: [B(0), B(1)], near: [ 0.00,  0.05, -1.00], spikes: 5, tall: 1.00, jets: 2, tilt:  0.45, swept: [ 0.0,  0.0, -0.7], more: [[2, 'backStout'], [4, 'backBud']] },   // the hollow across the middle of the back: the fullest
+    { between: [B(0), B(2)], near: [ 0.40,  0.45, -0.85], spikes: 4, tall: 0.80, jets: 1, tilt: -0.40, swept: [-0.5,  0.0, -1.2], more: [[1, 'backKnob']] },   // higher, toward the cloud's right
     { between: [B(1), B(3)], near: [-0.45, -0.40, -0.80], spikes: 3, tall: 0.70, jets: 0, tilt:  0.35, swept: [ 0.4,  0.0, -1.0] },   // low on the left: small
     { between: [B(0), B(3)], at: 0.30, spikes: 2, tall: 0.60, jets: 0, tilt: -0.40, swept: [ 0.0,  0.3, -1.0] },                                 // underneath: a pair of needles
-    { backBoil: 0, round: 2.1, spikes: 4, tall: 0.85, jets: 1, tilt:  0.40, swept: [ 0.0,  0.0, -0.6], more: [1] },
+    { backBoil: 0, round: 2.1, spikes: 4, tall: 0.85, jets: 1, tilt:  0.40, swept: [ 0.0,  0.0, -0.6], more: [[1, 'backLowSoft']] },
     { backBoil: 1, round: 5.0, spikes: 2, tall: 0.55, jets: 0, tilt: -0.35, swept: [ 0.0,  0.0, -0.8] },
     { on: B(0), lean: [ 0.30, -0.20, -0.2], spikes: 2, tall: 0.60, jets: 0, strewn: 0.08, splay: 1.6 },   // on open surfaces: a loose pair on the largest
-    { on: B(1), lean: [-0.30,  0.40,  0.0], spikes: 1, tall: 0.70, jets: 0, more: [0] },                  // a cone alone
+    { on: B(1), lean: [-0.30,  0.40,  0.0], spikes: 1, tall: 0.70, jets: 0, more: [[0, 'backPlume']] },                  // a cone alone
     { on: B(3), lean: [-0.10,  0.25, -0.3], spikes: 1, tall: 0.50, jets: 0 }                              // and a needle
   ];
   const FAN    = 0.85;   // how wide a tuft fans along its crease, either side of the way it leans
@@ -598,37 +367,37 @@ const Storm = (function () {
   const TUFT   = 0.085;  // how far apart the feet of a tuft stand along the crease (as an angle seen from the heart)
   const CONE_ROOT   = 0.17;   // the broadest fat cone at its foot
   const CONE_LENGTH = 0.30;   // and the tallest, above its crevice
-  // The further cones, each written out by hand so that no two are alike in any way. The first seven (`cones`
-  // above) keep the qualities they had; these nine reach further: a few clearly small, a few clearly big.
+  // The further cones, each written out by hand and named, so that no two are alike in any way. The seven of `cones`
+  // above take their qualities from a spread; these reach further: a few clearly small, a few clearly big.
   //   foot: how broad at the foot   tall: how tall above its crevice
   //   thins: how much of it thins away to vapour (0 .. 1)   outline: below 1 swollen, above 1 pulled fine   from: where along it the thinning begins
   //   soft: how soft its edge   ragged: how ragged its sides
   //   swept: how much of its tuft's sweep it takes (all of it, if not given)
   //   life: 'long' it stands long and draws back   'fades' it stands long and thins away where it stands   'brief' it comes and goes as the needles do
-  const MORE_CONES = [
-    { foot: 0.095, tall: 0.33, thins: 0.55, outline: 1.50, from: 0.50, soft: 0.35, ragged: 0.90, life: 'long'  },   // on the face, right: tall, slim, smoky
-    { foot: 0.135, tall: 0.37, thins: 0.85, outline: 1.25, from: 0.35, soft: 0.50, ragged: 1.20, life: 'long'  },   // the low seam: the tallest, ragged
-    { foot: 0.075, tall: 0.11, thins: 0.70, outline: 1.00, from: 0.30, soft: 0.60, ragged: 0.70, life: 'brief' },   // the left hollow: a small bud
-    { foot: 0.085, tall: 0.20, thins: 0.90, outline: 1.15, from: 0.20, soft: 0.90, ragged: 1.00, life: 'fades' },   // on a boiling mass: slight and misty
-    { foot: 0.185, tall: 0.24, thins: 0.60, outline: 0.80, from: 0.60, soft: 0.30, ragged: 0.50, life: 'long'  },   // on a boiling mass: big and firm
-    { foot: 0.110, tall: 0.12, thins: 0.75, outline: 0.70, from: 0.45, soft: 0.75, ragged: 0.30, life: 'brief' },   // on a boiling mass: small, swollen, smooth
-    { foot: 0.200, tall: 0.16, thins: 1.00, outline: 0.62, from: 0.10, soft: 1.00, ragged: 0.40, life: 'fades' },   // the left notch, on the outline: a big squat soft puff
-    { foot: 0.150, tall: 0.32, thins: 0.85, outline: 0.90, from: 0.35, soft: 1.00, ragged: 1.30, life: 'fades' },   // alone on top, set back: the mistiest
-    { foot: 0.070, tall: 0.17, thins: 0.50, outline: 1.35, from: 0.55, soft: 0.25, ragged: 0.60, life: 'brief' },   // alone on the right: small and crisp
+  const MORE_CONES = {
+    slimSmoky:   { foot: 0.095, tall: 0.33, thins: 0.55, outline: 1.50, from: 0.50, soft: 0.35, ragged: 0.90, life: 'long'  },   // on the face, right: tall, slim, smoky
+    tallRagged:  { foot: 0.135, tall: 0.37, thins: 0.85, outline: 1.25, from: 0.35, soft: 0.50, ragged: 1.20, life: 'long'  },   // the low seam: the tallest, ragged
+    smallBud:    { foot: 0.075, tall: 0.11, thins: 0.70, outline: 1.00, from: 0.30, soft: 0.60, ragged: 0.70, life: 'brief' },   // the left hollow: a small bud
+    slightMisty: { foot: 0.085, tall: 0.20, thins: 0.90, outline: 1.15, from: 0.20, soft: 0.90, ragged: 1.00, life: 'fades' },   // on a boiling mass: slight and misty
+    bigFirm:     { foot: 0.185, tall: 0.24, thins: 0.60, outline: 0.80, from: 0.60, soft: 0.30, ragged: 0.50, life: 'long'  },   // on a boiling mass: big and firm
+    smallSwollen:{ foot: 0.110, tall: 0.12, thins: 0.75, outline: 0.70, from: 0.45, soft: 0.75, ragged: 0.30, life: 'brief' },   // on a boiling mass: small, swollen, smooth
+    squatPuff:   { foot: 0.200, tall: 0.16, thins: 1.00, outline: 0.62, from: 0.10, soft: 1.00, ragged: 0.40, life: 'fades' },   // the left notch, on the outline: a big squat soft puff
+    mistiest:    { foot: 0.150, tall: 0.32, thins: 0.85, outline: 0.90, from: 0.35, soft: 1.00, ragged: 1.30, life: 'fades' },   // alone on top, set back: the mistiest
+    smallCrisp:  { foot: 0.070, tall: 0.17, thins: 0.50, outline: 1.35, from: 0.55, soft: 0.25, ragged: 0.60, life: 'brief' },   // alone on the right: small and crisp
     // Those on the back. They are slimmer than those on the front, none stands low down, and they take no part in
     // their tuft's sweep: the sun is on that side, and a fat cone that points at whoever looks is a white ball.
-    { foot: 0.110, tall: 0.30, thins: 0.75, outline: 1.25, from: 0.35, soft: 0.60, ragged: 1.10, life: 'long',  swept: 0 },   // the hollow across the middle: the stoutest here, ragged
-    { foot: 0.070, tall: 0.12, thins: 0.65, outline: 1.00, from: 0.40, soft: 0.50, ragged: 0.50, life: 'brief' },              // beside it: a small bud
-    { foot: 0.080, tall: 0.15, thins: 0.60, outline: 0.85, from: 0.50, soft: 0.40, ragged: 0.45, life: 'brief', swept: 0 },   // higher: a small firm knob
-    { foot: 0.090, tall: 0.13, thins: 0.85, outline: 0.90, from: 0.30, soft: 0.85, ragged: 0.60, life: 'fades', swept: 0 },   // on a boiling mass: low and soft
-    { foot: 0.085, tall: 0.22, thins: 0.90, outline: 1.30, from: 0.20, soft: 0.90, ragged: 0.90, life: 'fades' }              // alone on a volume: a slim plume
-  ];
+    backStout:   { foot: 0.110, tall: 0.30, thins: 0.75, outline: 1.25, from: 0.35, soft: 0.60, ragged: 1.10, life: 'long',  swept: 0 },   // the hollow across the middle: the stoutest here, ragged
+    backBud:     { foot: 0.070, tall: 0.12, thins: 0.65, outline: 1.00, from: 0.40, soft: 0.50, ragged: 0.50, life: 'brief' },              // beside it: a small bud
+    backKnob:    { foot: 0.080, tall: 0.15, thins: 0.60, outline: 0.85, from: 0.50, soft: 0.40, ragged: 0.45, life: 'brief', swept: 0 },   // higher: a small firm knob
+    backLowSoft: { foot: 0.090, tall: 0.13, thins: 0.85, outline: 0.90, from: 0.30, soft: 0.85, ragged: 0.60, life: 'fades', swept: 0 },   // on a boiling mass: low and soft
+    backPlume:   { foot: 0.085, tall: 0.22, thins: 0.90, outline: 1.30, from: 0.20, soft: 0.90, ragged: 0.90, life: 'fades' }              // alone on a volume: a slim plume
+  };
   const DEEP   = 0.05;   // a spike in a crevice has its whole depth to climb before any of it shows: as far as the masses beside it stand proud just then, and this much more.
                          // So it is that much longer, and only what stands above the crevice grows and sinks.
   function runsOf() {
     const random = (i, k) => chance(i, k, 1) + 0.5;
-    let cones = 0, more = 0, counted = 0;
-    const planted = RUNS2.map((run, r) => {
+    let counted = 0;
+    const planted = RUNS.map((run, r) => {
       const spikes = [], jets = [], tuft = run.on === undefined;
       for (let i = 0; i < run.spikes; i++) {
         const seed = r * 17 + i;
@@ -640,18 +409,17 @@ const Storm = (function () {
         const fine = !tuft || i === (r * 2 + 1) % Math.max(run.spikes, 3);
         spikes.push({ x: tuft ? u * TUFT : run.strewn ? run.strewn * (random(seed, 21) * 2 - 1) : (i - (run.spikes - 1) / 2) * RUN_STEP * 1.3, y: run.strewn ? run.strewn * (random(seed, 22) * 2 - 1) : 0, kind: fine ? 1 : 0, seed, own: random(seed, 14),
           fan, base, aside: (seed % 2 ? 1 : -1) * ASIDE * (0.25 + 0.75 * random(seed, 18)),
-          side: (seed % 2 ? 1 : -1) * SPLAY_ACROSS * (0.5 + random(seed, 18)),
           loose: [0, 1, 2].map(k => (random(seed, 11 + k) - 0.5) * 2 * LOOSE),
           length: shows,
           root: (fine ? FINE_ROOT : SPIKE_ROOT) * (tuft ? ROOTS * (0.40 + 0.45 * tall) : (0.45 + 0.55 * tall) * 0.7),
-          low: (tuft ? 0.25 : LOW) + 0.40 * tall * tall, sinks: 0.62 - 0.30 * tall });
+          sinks: 0.62 - 0.30 * tall });
       }
       const ranked = spikes.slice().sort((a, b) => b.length - a.length), gone = (run.drop || []).map(rank => ranked[rank]);
       ranked[0].stays = true; ranked[0].sinks = 0.10;   // the tallest is out nearly all the time, so the tuft is seldom bare
       // A few are fat soft cones: broad at the foot, short for their width, billowing, thinning to vapour toward the tip.
       // No two alike: each has its own width, height, profile, softness and life.
-      (run.cones || []).forEach(rank => {
-        const cone = ranked[rank], n = cones++, own = k => (n * [0.618, 0.755, 0.570, 0.382, 0.437][k] + [0.10, 0.50, 0.30, 0.05, 0.60][k]) % 1;   // spread evenly over the range, so no two fall alike
+      (run.cones || []).forEach(([rank, n]) => {
+        const cone = ranked[rank], own = k => (n * [0.618, 0.755, 0.570, 0.382, 0.437][k] + [0.10, 0.50, 0.30, 0.05, 0.60][k]) % 1;   // spread evenly over the range, so no two fall alike
         cone.kind = 0;
         cone.root = CONE_ROOT * mix(0.62, 1.0, own(0));
         cone.length = CONE_LENGTH * mix(0.45, 1.0, own(1));
@@ -660,8 +428,9 @@ const Storm = (function () {
         cone.life = 'long';
         cone.sinks = 0.15;
       });
-      (run.more || []).forEach(rank => {
-        const cone = ranked[rank], own = MORE_CONES[more++];
+      (run.more || []).forEach(([rank, name]) => {
+        const cone = ranked[rank], own = MORE_CONES[name];
+        if (!own) throw new Error('no cone is named ' + name);
         cone.kind = 0;
         cone.root = own.foot; cone.length = own.tall;
         cone.cone = [own.thins, own.outline, own.from];
@@ -676,8 +445,8 @@ const Storm = (function () {
         const seed = r * 31 + j, puff = random(seed, 19), u = random(seed, 9) * 2 - 1, fan = clamp((run.tilt || 0) + u * FAN * 0.8, -1.0, 1.0);
         jets.push({ x: u * TUFT * 0.8, kind: 2, seed: 500 + seed, own: random(500 + seed, 14),
           fan, base: 0.7 / Math.cos(fan), aside: (seed % 2 ? 1 : -1) * ASIDE * random(500 + seed, 18),
-          side: 0, loose: [0, 1, 2].map(k => (random(500 + seed, 11 + k) - 0.5) * 2 * LOOSE),
-          late: 1.8 * Math.pow(random(seed, 15), 1.6), quick: mix(0.30, 0.90, puff), lasts: mix(2.2, 5.5, puff) * (0.8 + 0.4 * random(seed, 20)),
+          loose: [0, 1, 2].map(k => (random(500 + seed, 11 + k) - 0.5) * 2 * LOOSE),
+          late: 1.8 * Math.pow(random(seed, 15), 1.6), quick: mix(0.30, 0.90, puff),
           length: JET_LENGTH * mix(1.25, 0.50, puff) * (0.75 + 0.5 * random(seed, 16)) + 0.04, root: JET_ROOT * mix(0.65, 1.9, puff) });
       }
       return { run, spikes, jets, delay: 4.5 * Math.pow(random(r, 41), 1.5), grows: GROW_S * (1 + 0.17 * (r % 6)), turn: r * 0.31 };
@@ -695,26 +464,6 @@ const Storm = (function () {
   const SPIKES = COUNTS.reduce((sum, m) => sum + m, 0);
 
   // ---------- The spikes at one moment ----------
-  // Seconds since a run last let go, or (negative) until it next does
-  // How far a spike is grown at time t. Its own swell passes along the run, later the further along it stands.
-  // Before a let-go the pressure lifts the whole run to full; after it they sink back and slowly recover.
-  function grown(run, spike, t) {
-    const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * (tuftTime(run, spike, t) / run.grows - spike.x * TRAVEL + spike.own * 0.12 + run.turn));
-    let up = spike.low + (1 - spike.low) * Math.pow(wave, 0.75) * (0.8 + 0.2 * sway(t, 0.11, run.turn * 6.8 + spike.own * 9));
-    const since = sinceLetGo(run, t);
-    up = mix(up, 1.08, ease(-3.5, -0.2, since) * (1 - ease(0.1, 1.6, since)));
-    return up * (1 - spike.sinks * ease(0.1, 1.6, since) * (1 - ease(3.5, 7.5, since)));
-  }
-  // A jet: nothing, then it shoots out, and goes on drifting outward. How far out it is,
-  function shot(run, jet, t) {
-    const since = sinceLetGo(run, t) - jet.late;
-    return ease(0, jet.quick, since) * (1 + 0.3 * ease(jet.quick, jet.lasts, since)) * (1 - ease(jet.lasts, jet.lasts + 0.4, since));
-  }
-  // and how much of it still shows as it fades
-  function showing(run, jet, t) {
-    const since = sinceLetGo(run, t) - jet.late;
-    return ease(0, 0.2, since) * (1 - ease(jet.quick + 0.3, jet.lasts, since));
-  }
   // The ball that holds a set of points, each with its own size: where its middle is, and how far it reaches.
   // With no points there is no ball, and the picture passes the set over.
   function ballRound(points) {
@@ -725,7 +474,7 @@ const Storm = (function () {
   // Where every spike and jet stands at time t, on the body as it is then (bodyNow must have been called).
   // A spike in a crease stands where its two masses claim the body equally, and rides with that crease. If a
   // third mass has come up over the place, the spike sinks into it.
-  function spikesAt(t, unused, roots, tips, balls) {
+  function spikesAt(t, roots, tips, balls) {
     const leastOther = (l, a, b) => { const [from, to] = level(a); let least = 1e9, who = -1; for (let c = from; c < to; c++) if (c !== a && c !== b) { const f = claim(c, l); if (f < least) { least = f; who = c; } } return [least, who]; };
     // How much of the back's own masses there is at a place: none off the ground of the mass behind, and none round
     // toward the side the viewer first sees, where the back is the plain mass it was (as in the picture).
@@ -960,7 +709,6 @@ const Storm = (function () {
     const number = n => n.toFixed(4);
     const CLOUD = `#version 300 es
       precision highp float; precision highp sampler3D; precision highp sampler2D;
-      const int ROUNDS      = ${VOLUMES + 1};
       const int SETS        = ${SETS.length};       // the sets of spikes: for each run its spikes, then its jets
       const int SPIKES      = ${SPIKES};
       const int COUNT[SETS] = int[SETS](${COUNTS.join(', ')});   // how many each set has
@@ -977,7 +725,6 @@ const Storm = (function () {
       uniform vec2  frame;            // size of the picture
       uniform float time;             // seconds of inner movement so far (the billows' own clock)
       uniform float tick;             // counts pictures drawn
-      uniform vec4  rounds[ROUNDS * 2];   // the body at this moment, two entries for the core and for each blob: where it is and how big, then its own line and how far it is drawn out along it
       uniform sampler2D spikeTable;       // a row for each spike's root (where, and how thick), and a row for its tip (where, and how much of the spike shows: a jet fades out)
       uniform vec4  setBall[SETS];        // a ball round each set that holds all of it
       out vec4 result;
@@ -992,7 +739,6 @@ const Storm = (function () {
       const vec3  SKY_LIGHT  = vec3(${SKY.light.map(number)});     // the light the sky throws on the cloud's shaded side
 
       // --- Part 1: the form ---
-      const float BLEND      = ${number(BLEND)};
       const float SPIKE_JOIN = ${number(SPIKE_JOIN)};
       const float FINE_JOIN  = ${number(FINE_JOIN)};
       const float JET_JOIN   = ${number(JET_JOIN)};
@@ -1025,19 +771,10 @@ const Storm = (function () {
         if (cone.x > 0.0) h = above;   // along a cone is counted from where it leaves its hollow
         return d;
       }
-      // How far a point is from one blob: a ball drawn out or pressed flat along its own line
-      float volume(vec3 p, vec4 at, vec4 shape) {
-        vec3 q = p - at.xyz;
-        float h = dot(q, shape.xyz), w = max(dot(q, q) - h * h, 0.0);
-        float a = at.w * at.w, b = a * shape.w * shape.w;
-        float k0 = sqrt(w / a + h * h / b), k1 = sqrt(w / (a * a) + h * h / (b * b));
-        return k0 * (k0 - 1.0) / max(k1, 1e-5);
-      }
       // What form() last found at its point, kept for the detail and the light:
       float bodyEdge;     // how far from the body alone (negative = inside)
       float spikeEdge;    // how far from the nearest spike, if a set of them is near
-      float creaseGap;    // how nearly equal the two nearest blobs are: nothing on the floor of a crevice
-      vec3  nearMiddle;   // the middle of the nearest blob
+      float creaseGap;    // how nearly equal the two nearest masses are: nothing on the floor of a crevice
       vec3  spikeSide;    // the way out from the middle line of the nearest spike
       float spikeGirth;   // how thick that spike is there
       float spikeSharp;   // 0 if it is a fat spire, 1 a finer peak or a jet
@@ -1147,12 +884,11 @@ const Storm = (function () {
         if (keep) { creaseGap = 2.0 * s + 0.25 * calmHere; crownEdge = e - 0.5 * (mine.x + others.x); outHere = (normalize(out_) * turned) * hand; }
         return d;
       }
-      float body(vec3 p) { float thin; return skinOver(p, 0.0, false, thin); }
       // How far a point is from the edge of the form (negative = inside). Away from every set the spikes are not
       // worked out, and the answer only promises that nothing is nearer than it says.
       float form(vec3 p) {
         float thin, d = skinOver(p, 0.0, true, thin);
-        bodyEdge = d; nearMiddle = HEART;
+        bodyEdge = d;
         float exact = 1e9, atLeast = 1e9;
         spikeGirth = 0.0; spikeSharp = 0.0; spikeJet = 0.0; spikeShows = 1.0; spikeAlong = 0.0; spikeWisp = 0.5; spikeCone = vec3(0.0); coneEdge = vec2(0.0);
         for (int g = 0; g < SETS; g++) {
@@ -1243,9 +979,6 @@ const Storm = (function () {
         float mist = mix(1.0, 0.35, soft * soft);                        // a soft cloud is thin near its edge
         return smoothstep(0.0, edge, depth) * mix(mist, 1.0, smoothstep(0.08, 0.24, depth));   // and solid at its core
       }
-      // What stands in the way of the light at a point. The spikes are left out: their shadows are not worth
-      // the cost, and each is shaded by its own roundness instead.
-      float shade(vec3 p, bool fine) { float fold; return amountFrom(depthFrom(p, body(p), 1e9, fine, fold)); }
 
       // What stands in the way of the light over one of its steps. Where the cloud has thinned to vapour it stops less.
       float shadeOver(vec3 p, bool fine, float step_) {
@@ -1270,7 +1003,7 @@ const Storm = (function () {
         float clear = mix(1.0, smoothstep(-0.10, 0.08, crownEdge), step(0.001, spikeCone.x));   // a fat cone is as dark as its hollow until it rises above the masses beside it
         leftDark *= mix(1.0, clear * mix(CONE_LIT.y, CONE_LIT.x, smoothstep(0.03, 0.09, spikeGirth)), step(0.001, spikeCone.x));
         float rootShade = mix(1.0, mix(0.55, 1.0, smoothstep(0.0, 0.14, bodyEdge)), onSpike);   // a spike is darker where it leaves the body
-        vec3 facing = normalize(mix(normalize(p - HEART), outHere, 0.7));   // each blob is lit by its own roundness
+        vec3 facing = normalize(mix(normalize(p - HEART), outHere, 0.7));   // each mass is lit by its own roundness
         // A spike takes the light of the cloud it grows from at its root, and comes to its own roundness as it
         // reaches out, so it reads as that cloud drawn out to a point.
         facing = normalize(mix(facing, normalize(spikeSide + 1e-5), onSpike * mix(mix(0.2, 0.4, sharp), 0.78, standsOut)));
@@ -1397,9 +1130,14 @@ const Storm = (function () {
     // the cloud about where its surface is, so what is under the finger follows it.
     const HOLD_AT = 0.80;   // how far from its heart, in the cloud's own measure
     const turning = typeof Turning === 'undefined' ? null : Turning.start(canvas, { radius: () => HOLD_AT / (VIEW_WIDTH * Math.hypot(EYE[0] - LOOK_AT[0], EYE[1] - LOOK_AT[1], EYE[2] - LOOK_AT[2])) * Math.min(canvas.clientWidth, canvas.clientHeight) });
-    if (turning && asked.get('turned')) { const [down, right] = asked.get('turned').split(',').map(d => +d * Math.PI / 180); turning.turnBy(down || 0, right || 0); }   // for testing: a pose, in degrees down and right
+    if (turning && asked.get('turned')) {   // for testing: a pose, in degrees down and right, or as the four numbers a turning is written down in
+      const given = asked.get('turned').split(',').map(Number);
+      if (given.length === 4) turning.set(Turning.fromFour(given));
+      else turning.turnBy((given[0] || 0) * Math.PI / 180, (given[1] || 0) * Math.PI / 180);
+    }
     const askedSharpness = asked.get('sharpness');   // for testing: fixes the sharpness
-    const askedMoment = asked.get('moment');         // for testing: holds the cloud still at that many seconds
+    const askedMoment = asked.get('moment');         // for testing: holds the cloud still at that many seconds; two numbers hold the clock of the masses and the clock of the surface apart
+    const heldAt = askedMoment ? askedMoment.split(',').map(Number) : null;
     const fullSharpness = Math.min(window.devicePixelRatio || 1, START_SHARPNESS);
     let sharpness = askedSharpness ? +askedSharpness : fullSharpness;
 
@@ -1409,16 +1147,22 @@ const Storm = (function () {
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     }
 
-    const body = new Float32Array((VOLUMES + 1) * PART);
     const roots = new Float32Array(SPIKES * 4), tips = new Float32Array(SPIKES * 4), balls = new Float32Array(SETS.length * 4);
     let last = performance.now(), innerTime = 40, formTime = 20, count = 0, slowSum = 0, slowCount = 0, shown = 0;
     let steady = 0, patience = STEADY_FOR, raisedAt = -1e9, drawn = '', label = '', next = 0, wasLong = false;
+    let watcher = null;   // is told of each picture, if anything has asked to watch (the readout)
     function draw(now) {
       next = requestAnimationFrame(draw);
+      if (!watcher) { picture(now); return; }
+      const began = performance.now();
+      picture(now);
+      watcher(now, performance.now() - began, sharpness, canvas.width, canvas.height);   // the time, how long the page itself worked, the sharpness, the picture's size
+    }
+    function picture(now) {
       const passed = now - last; last = now;
       innerTime += Math.min(passed, 100) / 1000 * INNER_SPEED;   // a long pause never makes the cloud jump
       formTime  += Math.min(passed, 100) / 1000 * MASSES_PACE;   // the clock of the masses; the spikes take theirs from it
-      if (askedMoment) innerTime = formTime = +askedMoment;
+      if (heldAt) { formTime = heldAt[0]; innerTime = heldAt.length > 1 ? heldAt[1] : heldAt[0]; }
       fit();
 
       // nothing moving and nothing changed: the picture on screen is already right, so leave it
@@ -1449,7 +1193,7 @@ const Storm = (function () {
       if (text !== label) { label = text; report({ rate: shown, width: canvas.width, height: canvas.height }); }
 
       bodyNow(formTime);
-      spikesAt(formTime, null, roots, tips, balls);
+      spikesAt(formTime, roots, tips, balls);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(send.frame, canvas.width, canvas.height);
       gl.uniform1f(send.time, innerTime);
@@ -1480,13 +1224,24 @@ const Storm = (function () {
       drawn = ''; last = performance.now();
       next = requestAnimationFrame(draw);
     });
-    // the setting, to read or to change: 1 keeps all the dark underneath, 0 almost none
-    return { turning, darkBelow: to => { if (to !== undefined && isFinite(to)) darkBelow = Math.max(0, Math.min(1, +to)); return darkBelow; } };
+    // The name of the device's graphics, as the browser gives it. Asked only when something wants to know.
+    let graphics = null;
+    function graphicsName() {
+      if (graphics === null && !gl.isContextLost()) { const more = gl.getExtension('WEBGL_debug_renderer_info'); graphics = String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); }
+      return graphics || 'not known';
+    }
+    return {
+      turning,
+      // the setting, to read or to change: 1 keeps all the dark underneath, 0 almost none
+      darkBelow: to => { if (to !== undefined && isFinite(to)) darkBelow = Math.max(0, Math.min(1, +to)); return darkBelow; },
+      // for the readout: `watch` names what is to be told of each picture, and `facts` is what may be asked at any moment
+      watch: told => { watcher = told; },
+      facts: () => ({ sharpness, width: canvas.width, height: canvas.height, form: formTime, inner: innerTime, hand: NOW.hand, doing: turning ? turning.doing() : 'none', lost: gl.isContextLost(), graphics: graphicsName() })
+    };
   }
 
   return { start };
 })();
-
 </script>
 <script>
 // Turning by hand.
@@ -1532,6 +1287,24 @@ const Turning = (function () {
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const x = unit([m[0], m[1], m[2]]), z = unit(cross(x, [m[3], m[4], m[5]])), y = cross(z, x);
     return [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
+  }
+
+  // A turning written down as four numbers, the shortest way that loses nothing, and read back from them
+  function asFour(m) {
+    const sum = m[0] + m[4] + m[8];
+    if (sum > 0) { const s = 0.5 / Math.sqrt(sum + 1); return [(m[7] - m[5]) * s, (m[2] - m[6]) * s, (m[3] - m[1]) * s, 0.25 / s]; }
+    if (m[0] > m[4] && m[0] > m[8]) { const s = 2 * Math.sqrt(1 + m[0] - m[4] - m[8]); return [0.25 * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s]; }
+    if (m[4] > m[8]) { const s = 2 * Math.sqrt(1 + m[4] - m[0] - m[8]); return [(m[1] + m[3]) / s, 0.25 * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s]; }
+    const s = 2 * Math.sqrt(1 + m[8] - m[0] - m[4]);
+    return [(m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25 * s, (m[3] - m[1]) / s];
+  }
+  function fromFour(four) {
+    const l = Math.hypot(four[0], four[1], four[2], four[3]);
+    if (!(l > 0)) return [1, 0, 0, 0, 1, 0, 0, 0, 1];   // four numbers that are no turning: unturned
+    const x = four[0] / l, y = four[1] / l, z = four[2] / l, w = four[3] / l;
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
   }
 
   function start(element, options) {
@@ -1613,8 +1386,12 @@ const Turning = (function () {
       },
       matrix() { return pose; },
       held() { return held !== null; },
+      // What it is doing now: 'drag' while a finger holds it, 'drift' while it still moves after one, 'idle' at rest
+      doing() { return held !== null ? 'drag' : Math.hypot(spin[0], spin[1]) > 0 || Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6 ? 'drift' : 'idle'; },
       // Turns it at once: down by one angle, then right by another (in radians). For a piece that sets a pose.
       turnBy(down_, right) { pose = times(about([0, right, 0]), times(about([down_, 0, 0]), pose)); },
+      // Sets the pose outright, from nine numbers as matrix() gives them
+      set(m) { pose = squared(m); owed = [0, 0]; spin = [0, 0]; },
       stop() {
         for (const [name, fn] of heard) element.removeEventListener(name, fn);
         Object.assign(element.style, before);
@@ -1622,11 +1399,218 @@ const Turning = (function () {
     };
   }
 
-  return { start: start, about: about, times: times };
+  return { start: start, about: about, times: times, asFour: asFour, fromFour: fromFour };
 })();
 </script>
 <script>
-const piece = Storm.start(document.getElementById('sky'));
+// The readout: notes on how the page is running, for finding a fault on a device that is not at hand.
+// It is off unless the page's address asks for it: ?readout shows it, ?readout=quiet keeps the notes and shows nothing.
+// About once a second it notes how many pictures were drawn, the longest wait between two, the longest the page
+// itself worked on one, how many finger moves arrived, and the sharpness. It notes the moment of anything that may
+// matter: the page hidden or shown, the drawing system taken away or handed back, the page or the picture changing
+// size, an error, and each picture that took very long, with the pose and the clocks, so the same picture can be set
+// up again. Of the long pictures it keeps the latest, and apart from them the longest of the whole visit.
+// The notes stay on the device, in the browser's own store for this page, and are sent nowhere. A few earlier
+// visits are kept beside the one running, so a visit that ended badly can be read on the next.
+//
+//   const readout = Readout.start(canvas, quiet);     before the piece starts
+//   const piece = Storm.start(canvas, readout.told);  so a piece that could not start is noted too
+//   readout.watch(piece);                             it needs piece.watch(fn) and piece.facts()
+const Readout = (function () {
+  // ---------- Settings ----------
+  const SECONDS_KEPT  = 180;   // the latest seconds kept, one line to a second
+  const MOMENTS_KEPT  = 200;   // the latest moments kept
+  const LONGS_KEPT    = 60;    // the latest long pictures kept
+  const WORST_KEPT    = 20;    // and the longest of the whole visit, kept apart, so a long visit does not lose them
+  const LONG_MS       = 120;   // a picture the viewer waited longer than this for is a long one
+  const VISITS_KEPT   = 4;     // earlier visits kept beside the one running
+  const WORTH_KEEPING = 3;     // a visit of fewer seconds than this is dropped, unless something went wrong in it
+  const SAME_WITHIN_S = 2;     // the same kind of change again within this goes on the one line (a page changes size many times as a bar slides away)
+  const LOOK = `
+    .readout { position: fixed; left: calc(8px + env(safe-area-inset-left)); top: calc(6px + env(safe-area-inset-top)); z-index: 2; max-width: calc(100vw - 16px);
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font: 11px/1.3 ui-monospace, Menlo, Consolas, monospace; color: rgba(255, 255, 255, 0.66);
+      pointer-events: none; user-select: none; -webkit-user-select: none; }
+    .readout span { flex-basis: 100%; }
+    .readout button { pointer-events: auto; font: inherit; color: inherit; background: rgba(18, 20, 24, 0.35); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 6px; padding: 6px 10px; }
+    .readout-notes { position: fixed; left: 8px; right: 8px; top: calc(74px + env(safe-area-inset-top)); bottom: 28%; z-index: 2; box-sizing: border-box; padding: 8px; border-radius: 8px;
+      overflow: auto; -webkit-overflow-scrolling: touch; white-space: pre; font: 11px/1.35 ui-monospace, Menlo, Consolas, monospace; color: #E4E6EA; background: rgba(18, 20, 24, 0.86);
+      user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+    .readout-notes[hidden] { display: none; }`;
+  // ------------------------------
+  const KEY = 'readout:' + location.pathname;
+  const short = (value, places) => +(+value).toFixed(places === undefined ? 2 : places);
+  const wentWrong = moment => moment[1] === 'surface lost' || moment[1] === 'error' || moment[1] === 'no start';
+  const worth = visit => visit && Array.isArray(visit.seconds) && Array.isArray(visit.moments) && (visit.seconds.length >= WORTH_KEEPING || visit.open || visit.moments.some(wentWrong));
+
+  function start(canvas, quiet) {
+    const began = performance.now(), since = () => short((performance.now() - began) / 1000);
+    let store = 'ok';   // whether the browser lets the notes be kept
+    const read = name => { try { return JSON.parse(localStorage.getItem(KEY + name)); } catch (e) { store = 'notes not read (' + e.name + ')'; return null; } };
+    const write = (name, value) => { try { localStorage.setItem(KEY + name, JSON.stringify(value)); store = 'ok'; } catch (e) { store = 'notes not saved (' + e.name + ')'; } };
+
+    // the visit before this one joins the earlier ones, if it is worth keeping
+    let past = read(':past');
+    if (!Array.isArray(past)) past = [];
+    const before = read(':now');
+    if (worth(before)) { past.unshift(before); past = past.slice(0, VISITS_KEPT); write(':past', past); }
+
+    const view = () => window.visualViewport ? [short(visualViewport.width, 1), short(visualViewport.height, 1), short(visualViewport.scale, 3)].join('x') : 'none';
+    const page = () => innerWidth + 'x' + innerHeight;
+    const visit = { at: new Date().toISOString(), quiet: !!quiet, open: true, showing: !document.hidden, ran: 0, store,
+      head: { browser: navigator.userAgent, screen: screen.width + 'x' + screen.height, density: short(window.devicePixelRatio || 1, 3), page: page(), view: view(), picture: '', sharpness: 0, graphics: '' },
+      seconds: [], moments: [], longs: [], worst: [] };
+
+    let facts = null;   // what the piece says of itself, once it is watched
+    // where the cloud is: what the hand is doing, the two clocks, the turning as four numbers, the sharpness
+    function where() {
+      if (!facts) return [];
+      const f = facts(), turned = typeof Turning === 'undefined' ? f.hand : Turning.asFour(f.hand);
+      return [f.doing, short(f.form), short(f.inner), turned.map(v => short(v, 4)).join(','), short(f.sharpness, 3), f.lost ? 'surface gone' : 'surface there'];
+    }
+    function note(name, ...more) {
+      visit.moments.push([since(), name, ...more]);
+      if (visit.moments.length > MOMENTS_KEPT) visit.moments.shift();
+    }
+    // a change that may come many times in a row is one line: from what, to what, how many times, until when
+    const latest = {};
+    function change(name, from, to) {
+      const line = latest[name], t = since();
+      if (line && t - line[5] <= SAME_WITHIN_S) { line[3] = to; line[4]++; line[5] = t; }
+      else { note(name, from, to, 1, t); latest[name] = visit.moments[visit.moments.length - 1]; }
+    }
+    function save() { visit.ran = Math.round(since()); visit.store = store; write(':now', visit); visit.store = store; }
+
+    // ---------- Each picture, and each second ----------
+    let pictures = 0, wait = 0, work = 0, moves = 0, lastPicture = 0, lastSecond = 0, sharp = 0, size = '';
+    let excuse = 'at the start';   // why the next wait may be long through no fault of the picture: the first one, the return from being hidden, the drawing system handed back
+    function pictured(now, worked, sharpness, wide, high) {
+      const waited = lastPicture ? now - lastPicture : 0;
+      lastPicture = now; pictures++;
+      if (waited > wait) wait = waited;
+      if (worked > work) work = worked;
+      const sharpNow = short(sharpness, 3), sizeNow = wide + 'x' + high;
+      if (sharpNow !== sharp) { if (sharp) note('sharpness', sharp, sharpNow); sharp = sharpNow; }
+      if (sizeNow !== size) { if (size) change('picture size', size, sizeNow); else visit.head.picture = sizeNow; size = sizeNow; }
+      if (waited > LONG_MS) {
+        const long = [since(), Math.round(waited), Math.round(worked), ...where(), excuse];
+        visit.longs.push(long);
+        if (visit.longs.length > LONGS_KEPT) visit.longs.shift();
+        if (!excuse) {   // the longest of the visit, longest first
+          const worst = visit.worst;
+          if (worst.length < WORST_KEPT || waited > worst[worst.length - 1][1]) { worst.push(long); worst.sort((a, b) => b[1] - a[1]); if (worst.length > WORST_KEPT) worst.pop(); }
+        }
+      }
+      if (waited) excuse = '';
+    }
+    function second() {
+      // with no picture this second, the wait is the one still running
+      const waiting = pictures || !lastPicture ? wait : Math.max(wait, performance.now() - lastPicture);
+      const t = since(), rate = short(pictures / Math.max(t - lastSecond, 0.5), 1);   // a page hard at work is not always told of each second on time, so the speed goes by the time that really passed
+      lastSecond = t;
+      const row = [short(t, 1), pictures, Math.round(waiting), Math.round(work), moves, sharp], last = visit.seconds[visit.seconds.length - 1];
+      if (!pictures && !moves && last && !last[1] && !last[4]) { last[2] = row[2]; last[6] = row[0]; }   // seconds with nothing in them run together as one line, so they never push the telling ones out
+      else { visit.seconds.push(row); if (visit.seconds.length > SECONDS_KEPT) visit.seconds.shift(); }
+      if (line) line.textContent = rate + ' pictures/s · wait ' + row[2] + ' ms · work ' + row[3] + ' ms · sharpness ' + sharp + ' · ' + (store === 'ok' ? 'notes kept' : store) + (past.length ? ' · ' + past.length + ' earlier' : '');
+      pictures = 0; wait = 0; work = 0; moves = 0;
+      save();
+    }
+    setInterval(second, 1000);
+
+    // ---------- The moments ----------
+    document.addEventListener('visibilitychange', () => { visit.showing = !document.hidden; if (document.hidden) excuse = 'after being hidden'; note(document.hidden ? 'hidden' : 'shown'); save(); });
+    addEventListener('pagehide', e => { note('page left', e.persisted ? 'kept by the browser' : ''); visit.open = false; save(); });
+    addEventListener('pageshow', e => { if (e.persisted) { visit.open = true; note('page back'); save(); } });
+    canvas.addEventListener('webglcontextlost', e => { note('surface lost', e.statusMessage || '', ...where()); save(); });
+    canvas.addEventListener('webglcontextrestored', () => { excuse = 'after the surface came back'; note('surface back'); save(); });
+    addEventListener('error', e => { note('error', String(e.message), String(e.filename || '').split('/').pop() + ':' + (e.lineno || 0)); save(); });
+    addEventListener('unhandledrejection', e => { note('error', String(e.reason && e.reason.message || e.reason)); save(); });
+    let pageNow = page(), viewNow = view();
+    addEventListener('resize', () => { const to = page(); if (to !== pageNow) { change('page size', pageNow, to); pageNow = to; } });
+    if (window.visualViewport) visualViewport.addEventListener('resize', () => { const to = view(); if (to !== viewNow) { change('view', viewNow, to); viewNow = to; } });
+    // the finger: moves are counted; a finger the device takes for itself, or a hold that ends with no lift, is a moment
+    const lifted = new Set();
+    canvas.addEventListener('pointermove', () => { moves++; }, { passive: true });
+    canvas.addEventListener('pointerup', e => { lifted.add(e.pointerId); });
+    canvas.addEventListener('pointercancel', e => { lifted.add(e.pointerId); note('finger taken', ...where()); });
+    canvas.addEventListener('lostpointercapture', e => { if (!lifted.delete(e.pointerId)) note('hold lost', ...where()); });
+
+    // ---------- The notes, written out ----------
+    function written() {
+      const all = [visit].concat(past), out = [document.title + ' readout, ' + all.length + (all.length > 1 ? ' visits, newest first' : ' visit')];
+      all.forEach((v, n) => {
+        const head = v.head || {};
+        out.push('', '=== visit ' + (n + 1) + (n ? '' : ' (running now)') + ' ===',
+          'started ' + v.at + ', ran ' + v.ran + ' s' + (v.quiet ? ', quiet' : '') + (n ? ', ended: ' + (v.open ? 'NOT closed, the page was ' + (v.showing ? 'showing' : 'hidden') : 'closed properly') : ''),
+          'browser: ' + head.browser,
+          'screen ' + head.screen + ', density ' + head.density + ', page ' + head.page + ', view ' + head.view,
+          'picture ' + head.picture + ' at sharpness ' + head.sharpness + ', graphics: ' + head.graphics,
+          'store: ' + v.store,
+          'moments (seconds from the start; what; more):');
+        (v.moments || []).forEach(m => out.push('  ' + m.join(' | ')));
+        out.push('longest pictures of the visit, longest first (seconds from the start | wait ms | work ms | hand | masses clock | surface clock | turning | sharpness | surface):');
+        (v.worst || []).forEach(l => out.push('  ' + l.join(' | ')));
+        out.push('latest long pictures (the same):');
+        (v.longs || []).forEach(l => out.push('  ' + l.join(' | ')));
+        out.push('about each second (seconds from the start; pictures since the line before; longest wait ms; longest work ms; finger moves; sharpness):');
+        (v.seconds || []).forEach(s => out.push('  ' + (s[6] ? s[0] + '..' + s[6] : s[0]) + ' ' + s.slice(1, 6).join(' ')));
+      });
+      return out.join('\n');
+    }
+
+    // ---------- What shows ----------
+    let line = null;
+    if (!quiet) {
+      const look = document.createElement('style'); look.textContent = LOOK; document.head.appendChild(look);
+      const bar = document.createElement('div'); bar.className = 'readout';
+      line = document.createElement('span'); line.textContent = 'readout on'; bar.appendChild(line);
+      const notes = document.createElement('div'); notes.className = 'readout-notes'; notes.hidden = true;   // plain text in a box: it can be selected by hand, and takes no typing, so a phone brings up no keys
+      const button = (name, pressed) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.addEventListener('click', () => pressed(b)); bar.appendChild(b); return b; };
+      const open = () => { notes.textContent = written(); notes.hidden = false; show.textContent = 'hide'; };
+      const say = (b, text, back) => { b.textContent = text; clearTimeout(b.timer); b.timer = setTimeout(() => { b.textContent = back; }, 4000); };
+      button('copy', b => {
+        // if the browser will not take the text directly: the notes are opened and selected, and copied the older way; failing that too, they stand selected to be copied by hand
+        const failed = () => {
+          open(); getSelection().selectAllChildren(notes);
+          let done = false; try { done = document.execCommand('copy'); } catch (e) {}
+          say(b, done ? 'copied' : 'copy it below', 'copy');
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(written()).then(() => say(b, 'copied', 'copy'), failed); else failed();
+      });
+      const show = button('show', () => { if (notes.hidden) open(); else { notes.hidden = true; show.textContent = 'show'; } });
+      button('clear', b => {   // asks once more, since the notes cannot be brought back
+        if (b.textContent !== 'sure?') { say(b, 'sure?', 'clear'); return; }
+        past = []; write(':past', past);
+        visit.seconds = []; visit.moments = []; visit.longs = []; visit.worst = []; save();
+        if (!notes.hidden) notes.textContent = written();
+        say(b, 'cleared', 'clear');
+      });
+      document.body.append(bar, notes);
+    }
+    save();
+
+    return {
+      // for the piece to say why it could not start
+      told(said) { if (said && said.failed) { note('no start', said.failed); save(); } },
+      watch(piece) {
+        facts = piece.facts;
+        const f = facts();
+        visit.head.sharpness = short(f.sharpness, 3); visit.head.graphics = f.graphics;
+        piece.watch(pictured);
+        save();
+      },
+      written
+    };
+  }
+
+  return { start };
+})();
+</script>
+<script>
+// The readout is off unless the address asks for it: ?readout, or ?readout=quiet
+const sky = document.getElementById('sky'), wanted = new URLSearchParams(location.search).get('readout');
+const readout = wanted === null ? null : Readout.start(sky, wanted === 'quiet');
+const piece = Storm.start(sky, readout ? readout.told : undefined);
+if (readout && piece) readout.watch(piece);
 </script>
 </body>
 </html>
