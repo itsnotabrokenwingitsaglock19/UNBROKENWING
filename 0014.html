@@ -1,0 +1,1897 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>0014</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #43484F; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #sky { position: fixed; left: 0; top: 0; width: 100%; height: calc(100% - var(--under, 0px)); display: block; }   /* --under: how much of the foot of the page the open sliders take */
+</style>
+</head>
+<body>
+
+<canvas id="sky"></canvas>
+
+<script>
+// The storm cloud.
+const Storm = (function () {
+  // ---------- Settings ----------
+  // The cloud is one rounded body in one skin, with spikes. How the body is made is set out further down (The body:
+  // one skin), and so is where the spikes stand (the runs). Here: its middle, and what all spikes share.
+  const HEART          = [0.0, 0.62, 0.0];   // the middle of the body
+  // The spikes. Each is the body itself drawn out to a point: fat at the foot, where the body flares up into it,
+  // and under the same billows as the body.
+  const RUN_STEP       = 0.085;   // how far apart the spikes of a run stand (as an angle seen from the heart)
+  const SPIKE_LENGTH   = 0.36;    // the tallest spike, fully grown
+  const SPIKE_ROOT     = 0.135;   // its thickness at the foot: a fat spire
+  const FINE_ROOT      = 0.105;   // one spike in each run is a finer pulled peak, thinner at the foot and smoother
+  const LOOSE          = 0.22;    // how loosely each leans from the way its crevice opens
+  const SPLAY_ALONG    = 0.80;    // how far the spikes of a run lean away from its middle, along the crevice, so the run splays like a crest
+  const SPIKE_JOIN     = 0.17;    // how widely the body flares up into the foot of a spire
+  const FINE_JOIN      = 0.14;    // and of a finer peak
+  const EXPOSED        = 1.3;     // how much more of the shade's light reaches a spike where it stands out of the cloud
+  // The vapour. When a run lets go, jets shoot out of its crevice: some thin fast streaks, some thick slow puffs.
+  // They are ragged like the edge of a wisp, thin away toward the tip, drift on and fade.
+  const JET_LENGTH     = 0.52;    // a middling one, shot out
+  const JET_ROOT       = 0.034;   // and its thickness where it leaves the crevice
+  const JET_JOIN       = 0.06;    // how softly it leaves the body
+  const VAPOUR         = 0.90;    // how much of a jet's tip thins away: 0 none .. 1 all of it
+  const VAPOUR_FROM    = 0.20;    // where along it the thinning begins: 0 at the root .. 1 at the tip
+  const FRAY           = 1.0;     // how ragged its sides are: 0 a smooth cone
+  // How the spikes grow
+  const GROW_S         = 9;       // seconds for one swell of growth to pass along a run
+  const INNER_SPEED    = 1.0;     // how fast the surface churns (1 is the cumulus at its natural speed)
+  // The surface: how much of the cumulus's billowing is laid over the body
+  const BILLOW         = 0.14;    // the large billows, which change the outline
+  const GRAIN          = 0.70;    // the medium and fine ones, which only texture the surface
+  const UNDULATE       = 0.05;    // a slow smooth swell
+  const CRISP          = 0.85;    // 0 soft edge .. 1 crisp edge
+  // The sky and the light
+  const SKY_TOP        = '#2A2E35';
+  const SKY_BOTTOM     = '#5B6168';
+  const SUN_COLOUR     = '#E8ECF5';
+  const SUN_STRENGTH   = 0.9;
+  const SUN_HEIGHT     = 28;      // degrees above level
+  const SUN_AROUND     = 112;     // degrees round from straight in front: from the left, and a little behind
+  const DARK           = 0.8;     // how deep the shaded side goes
+  const DARK_BELOW     = 0.5;     // how much of the dark underneath is kept when the page opens: 1 all of it, 0 almost none
+  const SHADE_LIGHT    = 0.6;     // how much light the sky throws into the shade
+  const KICK           = 0.7;     // a faint second light from the front and below, so the shaded side keeps its shape
+  const CREASE_DARK    = 0.7;     // how dark the bottom of a crevice is (1 = not darkened)
+  // The view: where the eye is, what it looks at, and how wide it sees
+  const EYE            = [0.0, 0.50, 6.0];    // level with the body
+  const LOOK_AT        = HEART;
+  const VIEW_WIDTH     = 0.47;    // the body takes about two thirds of the screen's short side, with room for its spikes
+  const NOISE_SIZE     = 96;      // the detail pattern is a 96 x 96 x 96 block
+  const START_SHARPNESS = 2.0;    // picture points per screen point (lowered by itself on slow devices)
+  const SLOW_FRAME_MS  = 28;      // slower than this, the picture is made coarser
+  const PAUSE_MS       = 250;     // one gap this long by itself is a pause (another tab, a locked phone), not a slow device
+  const STEADY_FOR     = 12;      // after this many smooth stretches of ten pictures, the picture is made finer again
+  // ------------------------------
+
+  // ---------- The look ----------
+  // What a piece made from this cloud may have of its own. As it stands here it is the storm cloud; a piece
+  // that wants another look hands its own numbers to start().
+  //   smooth:  the body can turn to smooth pale stone, with light gliding over it and mist in its bare seams
+  //   clay:    how much of the time each mass is such stone: 0 never .. 1 always
+  //   rest:    how much of its grain the rest of the body keeps
+  //   firm:    how crisp the edge of the stone is: 0 soft as fog .. 1 crisp
+  //   volumes: how far the masses stand proud of their creases, against the storm cloud's
+  //   mist:    how much mist lies in the seams that carry no spikes
+  //   sheen:   how strong the sun's sheen on the stone is      glow: and the glow along its turning edges
+  //   pace:    the pace of the masses                          dark: how much of the dark underneath is kept
+  //   sky:     0 the storm's grey .. 1 white                   blue: 0 as it is .. 1 blue
+  const LOOK = { smooth: false, clay: 0, rest: 1, firm: 0, volumes: 1, mist: 0, sheen: 0, glow: 0, pace: 0.35, dark: DARK_BELOW, sky: 0, blue: 0 };
+
+  const mix = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const ease = (from, to, v) => { const t = clamp((v - from) / (to - from), 0, 1); return t * t * (3 - 2 * t); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const unit = a => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
+  const along = (from, way, far) => [from[0] + way[0] * far, from[1] + way[1] * far, from[2] + way[2] * far];
+
+  // ---------- The sky ----------
+  const colour = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  const blend = (a, b, t) => a.map((v, k) => mix(v, b[k], t));
+  // The light a sky of that colour throws into the cloud's shade: its tint, dimmer under a dark sky
+  function skyLightFrom(colour) {
+    const linear = colour.map(c => Math.pow(c, 2.2));
+    const top = Math.max(...linear);
+    let tint = top < 0.0005 ? [1, 1, 1] : linear.map(c => c / top);
+    const weight = 0.3 * tint[0] + 0.5 * tint[1] + 0.2 * tint[2];
+    tint = tint.map(c => Math.min(1.6, c / mix(1, weight, 0.5)));
+    const level = mix(0.4, 1.0, Math.sqrt(Math.max(...colour)));
+    return tint.map(c => mix(1, c, 0.8) * level);
+  }
+  // The sky goes from the storm's grey to white, and from either across to a blue of the same lightness.
+  const GREY  = [colour(SKY_TOP), colour(SKY_BOTTOM)];
+  const BLUES = [['#0B2482', '#3A6CC0'], ['#2F8CEB', '#A6D2F7'], ['#8DB9E2', '#DCE9F2']].map(pair => pair.map(colour));   // a deep blue, a bright one, a milky one: overhead, and low down
+  const SKY = {};
+  SKY.sunFrom  = (() => { const a = SUN_AROUND * Math.PI / 180, h = SUN_HEIGHT * Math.PI / 180; return [-Math.sin(a) * Math.cos(h), Math.sin(h), Math.cos(a) * Math.cos(h)]; })();
+  function skyNow() {
+    const white = clamp(LOOK.sky, 0, 1), between = white * 2, blue = k => between < 1 ? blend(BLUES[0][k], BLUES[1][k], between) : blend(BLUES[1][k], BLUES[2][k], between - 1);
+    SKY.top      = blend(blend(GREY[0], [1, 1, 1], white), blue(0), clamp(LOOK.blue, 0, 1));
+    SKY.bottom   = blend(blend(GREY[1], [1, 1, 1], white), blue(1), clamp(LOOK.blue, 0, 1));
+    SKY.sun      = colour(SUN_COLOUR).map(c => Math.pow(c, 2.2) * SUN_STRENGTH);
+    SKY.light    = skyLightFrom(blend(SKY.top, SKY.bottom, 0.3)).map(c => c * SHADE_LIGHT);
+    SKY.page     = 'rgb(' + blend(SKY.top, SKY.bottom, 0.5).map(c => Math.round(c * 255)).join(',') + ')';   // the page behind the picture
+    // the sun's sheen on the stone is a little warm against a sky that has colour, and plain against a grey or white one
+    const middle = blend(SKY.top, SKY.bottom, 0.5), coloured = clamp((Math.max(...middle) - Math.min(...middle)) * 2.5, 0, 1);
+    SKY.sheen    = blend([1, 1, 1], [1.08, 1.01, 0.92], coloured);
+  }
+  skyNow();
+  // A slow irregular wave between about -1 and 1
+  const sway = (t, rate, offset) => 0.62 * (Math.sin(t * rate + offset) + 0.6 * Math.sin(t * rate * 1.618 + offset * 2.3));
+
+  // ---------- The body: one skin ----------
+  // One rounded body in one skin. Inside it a few unequal masses press against each other; a crease
+  // runs where two meet, and each mass stands proud of its creases like fruit pressed together. Small masses boil
+  // up between the large ones and are swallowed. The whole gathers slowly and lets go quickly.
+  const ASKED    = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+  const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
+  // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
+  let   MASSES_PACE = ASKED.get('masses') === null ? LOOK.pace : Math.max(0.001, +ASKED.get('masses'));   // the masses: how they wander, gather, boil up
+  const SPIKES_PACE = ASKED.get('spikes') === null ? 1.00 : Math.max(0.001, +ASKED.get('spikes'));   // the spikes: how they grow, sink and burst
+  const LETGO_S     = 4.0;   // seconds the body takes to spring up when it lets go, whatever the pace of the masses
+  const SKIN     = [0.70, 0.84, 0.64];   // the skin's reach: sideways, up, toward the viewer
+  const BEND     = 0.05;                 // how far a slow unevenness pulls the whole form about
+  const ROUND    = 0.34;                 // how far from its creases a mass has risen to its full height
+  //   way: where it lies from the heart   weight: how much of the body it claims   proud: how far it stands out of its creases
+  const MASSES = [
+    { way: [-0.45, -0.20,  0.85], weight: 0.14, proud: 0.27 },   // 0 the dominant one: toward the viewer, left, a little low
+    { way: [ 0.65,  0.35,  0.60], weight: 0.10, proud: 0.25 },   // 1 upper right
+    { way: [-0.70,  0.62,  0.30], weight: 0.07, proud: 0.23 },   // 2 upper left
+    { way: [ 0.05,  0.95, -0.20], weight: 0.08, proud: 0.24 },   // 3 on top, set back
+    { way: [ 0.75, -0.55,  0.35], weight: 0.06, proud: 0.22 },   // 4 low on the right
+    { way: [-0.05, -0.92,  0.40], weight: 0.05, proud: 0.22 },   // 5 underneath, toward the viewer
+    { way: [ 0.10, -0.10, -1.00], weight: 0.16, proud: 0.18 }    // 6 behind
+  ];
+  const BOILS  = [ { every: 17.0, first: 0.10 }, { every: 23.0, first: 0.55 }, { every: 29.0, first: 0.80 } ];   // the small masses that boil up and are swallowed
+  const NSEED  = MASSES.length + BOILS.length;
+  // The back. The mass behind (6) is the ground of the whole back, and where it meets the masses above nothing is
+  // changed: its creases with them, and all that the viewer sees from the front, are worked out as before. Within
+  // its ground the back has volumes of its own, pressed against each other in the same way, and small masses that
+  // boil up among them. So the back is built like the front, and the front does not know of it.
+  const BACK   = 6;
+  const BACK_FROM = [0.35, 0.65];   // how far round toward the back its own masses begin, and where they are fully there (0 the middle of the cloud as first seen, 1 the very back)
+  const BACKS  = [
+    { way: [ 0.40, -0.30, -0.85], weight: 0.13, proud: 0.26 },   // the largest: low, toward the cloud's right
+    { way: [-0.60,  0.30, -0.70], weight: 0.08, proud: 0.23 },   // upper left
+    { way: [ 0.30,  0.75, -0.60], weight: 0.06, proud: 0.22 },   // high, under the top
+    { way: [-0.35, -0.75, -0.55], weight: 0.04, proud: 0.20 }    // the smallest: low on the left
+  ];
+  const BACK_BOILS = [ { every: 19.0, first: 0.35, size: 0.45 }, { every: 26.0, first: 0.70, size: 0.60 } ];   // size: how much of the ground it takes at its fullest, against one of the front's
+  const NBACK  = BACKS.length + BACK_BOILS.length;
+  const NALL   = NSEED + NBACK;        // the masses above come first in every list, then those of the back
+  const B      = j => NSEED + j;       // the back's own: its volumes, then its boiling masses
+  const level  = a => a < NSEED ? [0, NSEED] : [NSEED, NALL];   // the masses a given one presses against
+  const LENSES = 3;
+  const chance = (a, b, c) => { const x = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return x - Math.floor(x) - 0.5; };   // -0.5 .. 0.5
+  const spring = v => { const u = mix(v, v * v * (3 - 2 * v), 0.6); return 1 - Math.exp(-5 * u) * Math.cos(7 * u) * (1 - u); };   // gathers, lets go, goes a little too far, settles
+  function aboutX(a) { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, s, 0, -s, c]; }
+  function aboutY(a) { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 1, 0, -s, 0, c]; }
+  function aboutZ(a) { const c = Math.cos(a), s = Math.sin(a); return [c, s, 0, -s, c, 0, 0, 0, 1]; }
+  function times(a, b) { const m = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]); return m; }
+
+  // Nothing in the cloud keeps one pace. Each part has its own time: it mostly rests, nearly still, and now and
+  // then works for a spell, several times faster, and no two parts keep the same spells. Over a long while each
+  // still covers the same ground. `seconds` are real seconds; `who` is which part; `rest` its pace while resting.
+  const ownTime = (seconds, who, rest) => {
+    const f = 2 * Math.PI / (40 + 40 * (chance(who, 31, 2) + 0.5)), p = 2 * Math.PI * chance(who, 41, 5);
+    const spells = a => (35 * a + 56 * Math.sin(a) + 14 * Math.sin(2 * a) + 8 / 3 * Math.sin(3 * a) + 0.25 * Math.sin(4 * a)) / 35;   // the running sum of a spell that comes round once a turn
+    return rest * seconds + (1 - rest) * (spells(seconds * f + p) - spells(p)) / f;
+  };
+  // Where the pace can be changed while the cloud runs, the real seconds so far are counted apart from the clock
+  // of the masses (REAL). Each part's time is then the clock of the masses and, added to it bit by bit at the pace
+  // of the moment, how far its spells have carried it ahead or behind: so a change of pace moves nothing at once.
+  // At one unchanging pace this is the same sum as ownTime.
+  let REAL = null;      // the real seconds so far, where they are counted; else they are the clock of the masses over its pace
+  const CROSSED = {};   // the real seconds at which each let-go came
+  const CARRIED = {};   // for each part: how far its spells have carried it, and where its spell stood when that was last added up
+  const spellOver = (seconds, who, rest) => {
+    const f = 2 * Math.PI / (40 + 40 * (chance(who, 31, 2) + 0.5)), p = 2 * Math.PI * chance(who, 41, 5);
+    const wave = a => (56 * Math.sin(a) + 14 * Math.sin(2 * a) + 8 / 3 * Math.sin(3 * a) + 0.25 * Math.sin(4 * a)) / 35;
+    return (1 - rest) * (wave(seconds * f + p) - wave(p)) / f;
+  };
+  const massTime = (t, who, rest) => {   // t is the clock of the masses
+    if (REAL === null) return MASSES_PACE * ownTime(t / MASSES_PACE, who, rest);
+    const stands = spellOver(REAL, who, rest), part = CARRIED[who] || (CARRIED[who] = { far: MASSES_PACE * stands, stood: stands });
+    part.far += MASSES_PACE * (stands - part.stood); part.stood = stands;
+    return t + part.far;
+  };
+  // Real seconds since let-go n, at time t on the clock of the masses
+  const realSince = (n, t) => {
+    if (REAL === null) return (t - LET_GOS[n]) / MASSES_PACE;
+    if (CROSSED[n] === undefined) CROSSED[n] = REAL - (t - LET_GOS[n]) / MASSES_PACE;
+    return REAL - CROSSED[n];
+  };
+  // The let-gos: the moments the whole cloud releases what it has gathered. Never evenly spaced.
+  const LET_GOS = [11];
+  function lastLetGo(t) {
+    while (LET_GOS[LET_GOS.length - 1] <= t + 40) LET_GOS.push(LET_GOS[LET_GOS.length - 1] + 16 + 12 * (chance(LET_GOS.length, 3, 7) + 0.5));
+    let n = 0; while (LET_GOS[n + 1] <= t) n++;
+    return n;
+  }
+  function sinceLetGo(run, t) {
+    const n = lastLetGo(t), pace = SPIKES_PACE / MASSES_PACE, since = (REAL === null ? (t - LET_GOS[n]) * pace : realSince(n, t) * SPIKES_PACE) - run.delay, until = (t - LET_GOS[n + 1]) * pace - run.delay;   // in the spikes' own seconds
+    return -until < since ? until : since;
+  }
+  // The same for the last let-go and the next one, both
+  function letGosBeside(run, t) {
+    const n = lastLetGo(t), pace = SPIKES_PACE / MASSES_PACE;
+    return [(REAL === null ? (t - LET_GOS[n]) * pace : realSince(n, t) * SPIKES_PACE) - run.delay, (t - LET_GOS[n + 1]) * pace - run.delay];
+  }
+
+  // The body at this moment, kept for the picture and for the spikes. `hand` is the turning the viewer has given the
+  // whole cloud by hand: it is laid over everything else, last, so nothing below needs to know of it.
+  const NOW = { G: aboutX(0), hand: [1, 0, 0, 0, 1, 0, 0, 0, 1], skin: [1, 1, 1], press: 0, seeds: new Float32Array(NALL * 4), more: new Float32Array(NALL * 4),
+                lensAt: new Float32Array(LENSES * 4), lensLine: new Float32Array(LENSES * 4), lensMore: new Float32Array(LENSES * 4), lensSide: new Float32Array(LENSES * 4),
+                bend: new Float32Array(4),
+                was: new Float32Array(NALL), spiked: new Float32Array(NALL), spiking: new Float32Array(NALL) };   // how proud each mass would stand in the storm cloud; how fully the spikes in its seams are out
+  // One flat calm form at one stage of its life. It begins as a level crease on one side of the body (tension),
+  // presses out of it as a thick lip (weight), is flung thin at the let-go (calm), and thins away to vapour.
+  //   x: how far through its gathering (0 .. 1)   after: seconds since its let-go (below 0 before it)   seed: which one this is
+  function lensInto(k, x, after, seed) {
+    const strength = Math.min(1, DRAWINGS / 0.12);
+    const flung = ease(0, 2.2, after), gone = ease(3.5, 11, after);
+    const crease = 0.075 * strength * ease(0.20, 0.60, x) * (1 - flung);
+    const thick = strength * mix(0.11 * ease(0.40, 0.95, x), 0.055, flung);
+    const out = mix(0.22 * ease(0.45, 1.0, x), 0.85, after > 0 ? spring(clamp(after / 3.0, 0, 1)) : 0) * DRAWINGS;
+    const level = (-0.05 + 0.50 * chance(seed, 1, 2)) * NOW.skin[1];
+    const round_ = 2 * Math.PI * (chance(seed, 2, 3) * 0.7 + (seed % 2 ? 0.02 : 0.48));   // which side it presses out of: left or right, a little to the front
+    const side = [Math.cos(round_), 0, Math.abs(Math.sin(round_)) * 0.8 + 0.2];
+    const line = unit([0.5 * chance(seed, 3, 4) + 0.12 * side[0], 1, 0.38 + 0.4 * chance(seed, 4, 5)]);   // tipped toward the viewer, so its upper face shows
+    const reach = NOW.skin[0] * Math.sqrt(Math.max(0.1, 1 - Math.pow(level / NOW.skin[1], 2))) + 0.20;   // how far the body reaches at that level, its masses standing proud of the skin
+    const off = 0.30 * reach;
+    NOW.lensAt.set([side[0] * off, level, side[2] * off * NOW.skin[2] / NOW.skin[0], thick * (1 - gone)], k * 4);
+    NOW.lensLine.set([line[0], line[1], line[2], reach * (1 + out) - off], k * 4);
+    NOW.lensMore.set([crease, 0.5 + 0.45 * ease(0, 3, after), 1 - gone, 0], k * 4);   // its rim is always half vapour, and nearly all once it is flung
+    NOW.lensSide.set([side[0] / Math.hypot(side[0], side[2]), 0, side[2] / Math.hypot(side[0], side[2]), 40 * chance(seed, 7, 8)], k * 4);
+  }
+  // The height a mass's slow wave must stay under for it to be stone: set so that it is stone for the share of its
+  // time the look asks for.
+  const WAVE = Array.from({ length: 4001 }, (_, i) => sway(i * 0.7311, 1, 0)).sort((a, b) => a - b);
+  let lineFor = -1, line = 0;
+  function clayLine() {
+    if (lineFor !== LOOK.clay) { lineFor = LOOK.clay; const c = clamp(LOOK.clay, 0, 1); line = WAVE[Math.round(c * 4000)] + 0.16 * (c - 0.5) + (c <= 0 ? -1 : c >= 1 ? 1 : 0); }
+    return line;
+  }
+  // `real`, if given, is the real seconds so far, counted apart (see REAL)
+  function bodyNow(t, real) {
+    t = Math.max(t, LET_GOS[0] + 0.01);
+    REAL = real === undefined ? null : real;
+    const n = lastLetGo(t), since = t - LET_GOS[n], whole = LET_GOS[n + 1] - LET_GOS[n], x = since / whole;
+    const sprung = spring(Math.min(realSince(n, t) / LETGO_S, 1));
+    // gathering: slowly pressed lower and wider, creases deepening. Letting go: it springs up tall, a little too far.
+    const press = Math.pow(x, 1.4) + (1 - sprung);
+    const high = mix(1.07, 0.91, press), wide = mix(0.94, 1.06, press), breath = 1 + 0.02 * sway(t, 2 * Math.PI / 9, 1.0);
+    NOW.press = press;
+    NOW.skin = [SKIN[0] * wide * breath, SKIN[1] * high * breath, SKIN[2] * Math.sqrt(wide) * breath];
+    const sideOf = c => (chance(c, 5, 1) > 0 ? 1 : -1) * (0.5 + Math.abs(chance(c, 6, 2)));   // which way it leans as it is pressed, and how far
+    const lean = 0.07 * sway(t, 0.14, 4.0) + 0.45 * DRAWINGS * (Math.pow(x, 1.4) * sideOf(n + 1) + (1 - sprung) * sideOf(n));
+    NOW.G = times(times(aboutX(0.10 + 0.05 * sway(t, 0.19, 1.0)), aboutY(0.18 * sway(t, 0.083, 2.0))), aboutZ(lean));
+    // A smooth body. Each mass is stone for a share of its time, on a slow wave of its own, and cloud for the rest;
+    // and each has its own leaning to breathe mist from its seams: less while the spikes in them are out, more just
+    // after the cloud lets go.
+    const stone = (own, who) => LOOK.smooth ? 1 - ease(-0.08, 0.08, sway(own, 0.05, who * 6.1) - clayLine()) : 0;
+    const misty = (own, who, at) => LOOK.smooth && LOOK.mist > 0 ? clamp(ease(-0.35, 0.75, sway(own, 0.043, who * 7.7)) * (1 - 0.8 * NOW.spiked[at]) + 0.5 * ease(0.3, 2.5, realSince(n, t)) * (1 - ease(4, 12, realSince(n, t))), 0, 1) : 0;
+    const massInto = (mass, at, who) => {
+      const own = massTime(t, who, 0.15);   // each mass on its own time
+      const way = unit(mass.way.map((v, k) => v + 0.32 * sway(own, 0.037 + 0.006 * k, who * 2.9 + k * 1.7)));
+      const far = 0.55 + 0.05 * sway(own, 0.061, who * 3.3);
+      NOW.seeds.set([way[0] * NOW.skin[0] * far, way[1] * NOW.skin[1] * far, way[2] * NOW.skin[2] * far, mass.weight * (1 + 0.5 * sway(own, 0.047, who * 2.1))], at * 4);
+      // each mass has its own surface, and it changes: boiling for a while, then smooth and soft like fog
+      const proud = mass.proud * (1 + 0.25 * sway(own, 0.071, who * 4.7) + 0.30 * clamp(press, 0, 1));
+      NOW.was[at] = proud;
+      NOW.more.set([proud * LOOK.volumes, clamp(0.22 + 0.62 * sway(own, 0.029, who * 5.3), 0, 0.65), stone(own, who), misty(own, who, at)], at * 4);
+    };
+    // `k` is which boiling mass it is, counted through front and back; `side` is 1 toward the viewer, -1 on the back
+    const boilInto = (boil, at, k, side) => {
+      const own = massTime(t, 100 + k, 0.45), turnNow = own / boil.every + boil.first, round = Math.floor(turnNow), a = turnNow - round;
+      // born deep, low and toward the viewer; pushes up and out; slides up over the shoulder; sinks and is swallowed
+      const from = unit([1.6 * chance(k * 13 + 1, round, 5), -0.25 + 0.9 * chance(k * 13 + 2, round, 7), 0.75 * side]);
+      const to = unit([from[0] * 1.2 + 0.6 * chance(k * 13 + 3, round, 9), from[1] + 1.1, from[2] * 0.6]);
+      const slid = a * a * (3 - 2 * a), way = unit(from.map((v, j) => mix(v, to[j], slid)));
+      const swell = Math.pow(Math.sin(Math.PI * Math.pow(a, 0.8)), 0.8);
+      const far = mix(0.22, 0.62, swell);
+      NOW.seeds.set([way[0] * NOW.skin[0] * far, way[1] * NOW.skin[1] * far, way[2] * NOW.skin[2] * far, mix(-0.45, (0.10 + 0.10 * (chance(k * 13 + 4, round, 11) + 0.5)) * (boil.size || 1), swell)], at * 4);
+      const proud = 0.28 * Math.pow(swell, 0.6);
+      NOW.was[at] = proud;
+      // young it boils; old it goes smooth. Where the body is stone, a young one still comes up as cloud and turns to stone as it grows
+      NOW.more.set([proud * LOOK.volumes, 0.6 * ease(0.55, 0.95, a), stone(own, 100 + k) * mix(ease(0.10, 0.45, a), 1, Math.pow(LOOK.clay, 8)), misty(own, 100 + k, at)], at * 4);
+    };
+    MASSES.forEach((mass, i) => massInto(mass, i, i));
+    BOILS.forEach((boil, k) => boilInto(boil, MASSES.length + k, k, 1));
+    BACKS.forEach((mass, j) => massInto(mass, B(j), MASSES.length + j));
+    BACK_BOILS.forEach((boil, k) => boilInto(boil, B(BACKS.length + k), BOILS.length + k, -1));
+    // the flat calm forms: one gathers with each let-go and is flung by it, and one keeps its own slower time
+    lensInto(n % 2, 1, since, n);                       // the one the last let-go flung
+    lensInto((n + 1) % 2, x, -1, n + 1);                // the one gathering now
+    const own = t / 37 + 0.3, m = Math.floor(own), a = own - m;
+    lensInto(2, Math.min(a / 0.6, 1), (a - 0.6) * 37, 1000 + m);
+    NOW.bend.set([0.3 + 0.11 * t, 1.7 + 0.083 * t, 4.1 + 0.097 * t, 2.2 + 0.07 * t]);
+  }
+  // A place in the body's own frame, out in the world (the slow unevenness undone)
+  function outside(l) {
+    const G = NOW.G, b = NOW.bend;
+    const q = [G[0] * l[0] + G[3] * l[1] + G[6] * l[2], G[1] * l[0] + G[4] * l[1] + G[7] * l[2], G[2] * l[0] + G[5] * l[1] + G[8] * l[2]];
+    return [HEART[0] + q[0] - BEND * Math.sin(q[1] * 2.3 + b[0]) - BEND * 0.35 * Math.sin(q[2] * 5.1 + b[1]),
+            HEART[1] + q[1] - BEND * Math.sin(q[2] * 2.3 + b[1]) - BEND * 0.35 * Math.sin(q[0] * 5.1 + b[2]),
+            HEART[2] + q[2] - BEND * Math.sin(q[0] * 2.3 + b[2]) - BEND * 0.35 * Math.sin(q[1] * 5.1 + b[3])];
+  }
+  const turnedOut = l => { const G = NOW.G; return [G[0] * l[0] + G[3] * l[1] + G[6] * l[2], G[1] * l[0] + G[4] * l[1] + G[7] * l[2], G[2] * l[0] + G[5] * l[1] + G[8] * l[2]]; };
+  const seedAt = i => [NOW.seeds[i * 4], NOW.seeds[i * 4 + 1], NOW.seeds[i * 4 + 2]];
+  // One showing of a spike: it comes out, is there a while, and ends in its own way.
+  //   x: seconds since it began   rise, hold, end: how long it takes to come out, to stay, and to end
+  //   ending: 0 it is gone almost at once, still moving   1 it leaves the cloud, travels on and thins away
+  //           2 it draws back into its crevice   3 it stays where it is and thins away
+  // Gives how far out it has come, how much of it shows, and how far its foot has left the body (as a share of its length).
+  const showingOf = (x, rise, hold, end, ending) => {
+    if (x <= 0 || x >= rise + hold + end) return [0, 1, 0];
+    const out = ease(0, rise, x), leaving = ease(rise + hold, rise + hold + end, x);
+    if (ending === 0) return [out * (1 + 0.15 * leaving), 1 - leaving, 0.12 * leaving];
+    if (ending === 1) return [out * (1 + 0.30 * leaving), 1 - ease(rise + hold + 0.25 * end, rise + hold + end, x), 0.9 * leaving * leaving];
+    if (ending === 3) return [out * (1 + 0.20 * leaving), 1 - leaving, 0];
+    return [out * (1 - leaving), 1, 0];
+  };
+  // A spike at time t. Its tuft bursts again and again, never evenly; at each burst the spike comes out a little
+  // later than its neighbours, or not at all, and each time it ends another way and lasts another length of time.
+  // The tallest of a tuft, and most fat cones, stay out long and only breathe; a few cones thin away where they
+  // stand, and a few come and go as the needles do, only never abruptly. Before the cloud lets go the pressure
+  // lifts the whole tuft to full; after it they sink back.
+  function spikeLife(run, spike, t) {
+    const seconds = REAL === null ? t / MASSES_PACE * SPIKES_PACE : REAL * SPIKES_PACE;   // the spikes' own seconds
+    const slow = spike.life ? spike.life !== 'brief' : spike.stays, every = run.grows * (slow ? 2 : spike.own < 0.4 ? 0.5 : 1);   // some come twice as often as their tuft bursts
+    const c = seconds / every + run.turn * 3.7 + (slow ? 0.5 : 0), n = Math.floor(c), into = (c - n) * every;
+    const tuft = k => chance(run.turn * 41 + n, k, 3) + 0.5, own = k => chance(spike.seed * 3.1 + n * 7.3, k, 9) + 0.5;
+    let life = [0, 1, 0], tall = 1;
+    const since = sinceLetGo(run, t), pressed = ease(-3.5, -0.2, since) * (1 - ease(0.1, 1.6, since));
+    if (slow || own(1) < 0.75 + 0.25 * tuft(1)) {   // nearly the whole tuft comes out each time; a weak burst leaves one or two behind
+      const begins = 0.12 * every * tuft(2) + (slow ? 0 : 0.10 * every * Math.pow(own(2), 1.5)), room = every - begins - 0.2;
+      let rise, hold, end, ending;
+      if (slow) { rise = mix(0.9, 3.2, own(4)) * (spike.cone ? 1.4 : 1); end = mix(1.4, 4.0, own(6)) * (spike.cone ? 1.4 : 1); hold = Math.max(room * mix(0.75, 1.0, own(5)) - rise - end, 1); ending = spike.life === 'fades' ? 3 : 2; }
+      else {
+        const pick = own(3);
+        ending = pick < 0.28 ? 0 : pick < 0.55 ? 1 : pick < 0.86 ? 2 : 3;
+        rise = 0.45 + 1.3 * own(4) * own(4);
+        if (spike.cone) { ending = pick < 0.5 ? 2 : 3; rise *= 1.4; }   // a fat cone never snaps away or flies off
+        end  = [mix(0.25, 0.60, own(6)), mix(0.9, 2.6, own(6)), mix(0.5, 2.2, own(6)), mix(1.0, 3.0, own(6))][ending] * (spike.cone ? 1.4 : 1);
+        // how long it stands: one in five only a moment, most a few seconds, one in four as long as there is room for
+        hold = own(8) < 0.20 ? 0.2 + 1.8 * own(5) : own(8) < 0.75 ? 2 + 4 * own(5) : Math.max(room * mix(0.70, 1.0, own(5)) - rise - end, 3);
+      }
+      hold = Math.min(hold, Math.max(room - rise - end, 0.3));   // where there is little room it is the standing that is cut short, not the coming out
+      const fits = Math.min(1, room / (rise + hold + end)), x = into - begins;
+      // one whose ending would fall while the pressure lifts the tuft draws back instead, so nothing is ever in two places
+      if (ending !== 2) for (const letGo of letGosBeside(run, t)) if (letGo + (rise + hold + end) * fits - x > -3.6 && letGo + (rise + hold) * fits - x < 1.7) ending = 2;
+      life = showingOf(x, rise * fits, hold * fits, end * fits, ending);
+      tall = (slow ? 0.80 : 0.60) + (slow ? 0.20 : 0.40) * own(7);                // never twice the same height
+      if (slow) tall *= 0.88 + 0.12 * sway(seconds, 0.33, spike.seed * 2.1);   // one that stays breathes
+    }
+    // how tall it stands above its crevice is a thing apart from how far out it has come
+    life[0] = mix(life[0], 1, pressed);
+    life[3] = mix(tall, 1.08, pressed) * (1 - spike.sinks * ease(0.1, 1.6, since) * (1 - ease(3.5, 7.5, since)));
+    return life;
+  }
+  // A jet is shot out when the cloud lets go: each time it ends another way too.
+  function jetLife(run, jet, t) {
+    const since = sinceLetGo(run, t) - jet.late;
+    if (since <= 0) return [0, 1, 0, 1];
+    const own = k => chance(jet.seed * 3.1 + lastLetGo(t) * 7.3, k, 9) + 0.5, pick = own(3);
+    const ending = pick < 0.35 ? 0 : pick < 0.70 ? 1 : pick < 0.85 ? 2 : 3;
+    const hold = [0.2 * own(5), 0.1 + 0.6 * own(5), 0.2 + 0.9 * own(5), 1.5 + 3.0 * own(5)][ending];
+    const end  = [mix(0.25, 0.55, own(6)), mix(0.9, 2.4, own(6)), mix(0.5, 1.5, own(6)), mix(0.8, 1.8, own(6))][ending];
+    return [...showingOf(since, jet.quick, hold, end, ending), 1];
+  }
+  const claim = (i, l) => Math.hypot(l[0] - NOW.seeds[i * 4], l[1] - NOW.seeds[i * 4 + 1], l[2] - NOW.seeds[i * 4 + 2]) - NOW.seeds[i * 4 + 3];   // the smaller, the more mass i claims that place
+  const onSkin = way => { const far = 1 / Math.hypot(way[0] / NOW.skin[0], way[1] / NOW.skin[1], way[2] / NOW.skin[2]); return [way[0] * far, way[1] * far, way[2] * far]; };
+
+  // The spikes. They burst out of the dark crevices in tufts, like pressure escaping: a tuft comes from one deep
+  // place in a crease and fans out along it, one or two long, a few short, each leaning its own way. A few tufts
+  // only, unlike in size; the rest of the creases stay bare and dark. Most of the creases that face the viewer
+  // are the ones round the masses that boil up, so those carry tufts too, and they come and go with them.
+  // A few single needles stand off open surfaces.
+  //   between: the two masses   at: where along that crease the tuft sits
+  //   near: a place as the viewer sees it; the tuft sits at the point of its crease nearest to it
+  //   boil: a boiling mass whose crease it bursts from, and `round` where about that mass   backBoil: the same, of the back's own
+  //   (a mass of the back is written B(0), B(1) ...)
+  //   on: a mass whose open surface it stands on, and `lean` where on it   strewn: its spikes stand loosely about that place, this far, and not in a row
+  //   swept: a way, as the viewer sees it before turning the cloud, that all its spikes lean toward, and how far   splay: how far the spikes of a strewn cluster lean apart
+  //   spikes, tall, jets: how many, how tall the tallest, how many jets at the let-go   tilt: which way along the crease the whole tuft leans
+  //   cones: which of its spikes are fat soft cones and not needles: [which spike, counted from the tallest (0), and which of the seven
+  //          looks spread over the range it takes (0 .. 6)]   drop: which needles make way for them
+  //   more: further spikes of it that are cones: [which spike, and the name of its row in MORE_CONES]
+  const RUNS = [
+    { between: [0, 1], near: [ 0.45, -0.05, 0.90], spikes: 7, tall: 1.00, jets: 3, tilt:  0.50, more: [[2, 'slimSmoky']] },   // the dark hollow on the right of the face: the largest
+    { between: [0, 5], near: [ 0.05, -0.90, 0.45], spikes: 4, tall: 0.80, jets: 1, tilt: -0.55, cones: [[2, 0]], more: [[3, 'tallRagged']] },   // the low dark seam
+    { between: [0, 2], near: [-0.40, -0.05, 0.90], spikes: 5, tall: 0.80, jets: 2, tilt: -0.40, cones: [[3, 1]], more: [[2, 'smallBud']] },   // the dark hollow on the left
+    { between: [1, 4], near: [ 0.85, -0.15, 0.50], spikes: 4, tall: 0.75, jets: 1, tilt:  0.45, cones: [[1, 2]], drop: [3] },   // the seam low on the right
+    { boil: 0, round: 3.9, spikes: 6, tall: 0.95, jets: 2, tilt:  0.50, cones: [[2, 3]], drop: [4] },
+    { boil: 0, round: 1.2, spikes: 3, tall: 0.55, jets: 0, tilt: -0.40, more: [[0, 'slightMisty']] },
+    { boil: 1, round: 4.6, spikes: 5, tall: 0.85, jets: 2, tilt: -0.50, cones: [[3, 4]] },
+    { boil: 1, round: 0.4, spikes: 2, tall: 0.50, jets: 0, tilt:  0.35 },
+    { boil: 2, round: 3.3, spikes: 4, tall: 0.80, jets: 2, tilt:  0.45, more: [[1, 'bigFirm']] },
+    { boil: 2, round: 5.6, spikes: 3, tall: 0.55, jets: 0, tilt: -0.35, more: [[2, 'smallSwollen']] },
+    { between: [1, 3], at:  0.35, spikes: 3, tall: 0.90, jets: 1, tilt:  0.35, cones: [[0, 5]] },   // where a crease meets the outline: upper right
+    { between: [0, 2], at: -0.55, spikes: 2, tall: 0.60, jets: 1, tilt: -0.40, more: [[1, 'squatPuff']] },   // the notch on the left: small, so the two sides are never a pair
+    { between: [0, 5], at:  0.60, spikes: 2, tall: 0.70, jets: 0, tilt:  0.40, cones: [[1, 6]] },   // underneath, left
+    { on: 2, lean: [-0.30,  0.50, -0.5], spikes: 2, tall: 0.50, jets: 0 },   // a pair on the upper left mass, set back
+    { on: 3, lean: [ 0.15,  0.60, -0.3], spikes: 1, tall: 0.50, jets: 0, more: [[0, 'mistiest']] },   // singles: a needle or a cone
+    { on: 4, lean: [ 0.60, -0.20, -0.2], spikes: 1, tall: 0.70, jets: 0, more: [[0, 'smallCrisp']] },
+    { on: 0, lean: [-0.70, -0.30, -0.1], spikes: 1, tall: 0.65, jets: 0 },
+    // The back, for when the viewer turns the cloud: in the creases between its own volumes and round its own boiling
+    // masses, as on the front. Unevenly: the hollow across its middle carries the most, one crease is left bare.
+    { between: [B(0), B(1)], near: [ 0.00,  0.05, -1.00], spikes: 5, tall: 1.00, jets: 2, tilt:  0.45, swept: [ 0.0,  0.0, -0.7], more: [[2, 'backStout'], [4, 'backBud']] },   // the hollow across the middle of the back: the fullest
+    { between: [B(0), B(2)], near: [ 0.40,  0.45, -0.85], spikes: 4, tall: 0.80, jets: 1, tilt: -0.40, swept: [-0.5,  0.0, -1.2], more: [[1, 'backKnob']] },   // higher, toward the cloud's right
+    { between: [B(1), B(3)], near: [-0.45, -0.40, -0.80], spikes: 3, tall: 0.70, jets: 0, tilt:  0.35, swept: [ 0.4,  0.0, -1.0] },   // low on the left: small
+    { between: [B(0), B(3)], at: 0.30, spikes: 2, tall: 0.60, jets: 0, tilt: -0.40, swept: [ 0.0,  0.3, -1.0] },                                 // underneath: a pair of needles
+    { backBoil: 0, round: 2.1, spikes: 4, tall: 0.85, jets: 1, tilt:  0.40, swept: [ 0.0,  0.0, -0.6], more: [[1, 'backLowSoft']] },
+    { backBoil: 1, round: 5.0, spikes: 2, tall: 0.55, jets: 0, tilt: -0.35, swept: [ 0.0,  0.0, -0.8] },
+    { on: B(0), lean: [ 0.30, -0.20, -0.2], spikes: 2, tall: 0.60, jets: 0, strewn: 0.08, splay: 1.6 },   // on open surfaces: a loose pair on the largest
+    { on: B(1), lean: [-0.30,  0.40,  0.0], spikes: 1, tall: 0.70, jets: 0, more: [[0, 'backPlume']] },                  // a cone alone
+    { on: B(3), lean: [-0.10,  0.25, -0.3], spikes: 1, tall: 0.50, jets: 0 }                              // and a needle
+  ];
+  const FAN    = 0.85;   // how wide a tuft fans along its crease, either side of the way it leans
+  const ASIDE  = 0.38;   // and how far its spikes stray to either side of the crease
+  const ROOTS  = 0.8;    // how stout the spikes of a tuft are at the foot
+  const TUFT   = 0.085;  // how far apart the feet of a tuft stand along the crease (as an angle seen from the heart)
+  const CONE_ROOT   = 0.17;   // the broadest fat cone at its foot
+  const CONE_LENGTH = 0.30;   // and the tallest, above its crevice
+  // The further cones, each written out by hand and named, so that no two are alike in any way. The seven of `cones`
+  // above take their qualities from a spread; these reach further: a few clearly small, a few clearly big.
+  //   foot: how broad at the foot   tall: how tall above its crevice
+  //   thins: how much of it thins away to vapour (0 .. 1)   outline: below 1 swollen, above 1 pulled fine   from: where along it the thinning begins
+  //   soft: how soft its edge   ragged: how ragged its sides
+  //   swept: how much of its tuft's sweep it takes (all of it, if not given)
+  //   life: 'long' it stands long and draws back   'fades' it stands long and thins away where it stands   'brief' it comes and goes as the needles do
+  const MORE_CONES = {
+    slimSmoky:   { foot: 0.095, tall: 0.33, thins: 0.55, outline: 1.50, from: 0.50, soft: 0.35, ragged: 0.90, life: 'long'  },   // on the face, right: tall, slim, smoky
+    tallRagged:  { foot: 0.135, tall: 0.37, thins: 0.85, outline: 1.25, from: 0.35, soft: 0.50, ragged: 1.20, life: 'long'  },   // the low seam: the tallest, ragged
+    smallBud:    { foot: 0.075, tall: 0.11, thins: 0.70, outline: 1.00, from: 0.30, soft: 0.60, ragged: 0.70, life: 'brief' },   // the left hollow: a small bud
+    slightMisty: { foot: 0.085, tall: 0.20, thins: 0.90, outline: 1.15, from: 0.20, soft: 0.90, ragged: 1.00, life: 'fades' },   // on a boiling mass: slight and misty
+    bigFirm:     { foot: 0.185, tall: 0.24, thins: 0.60, outline: 0.80, from: 0.60, soft: 0.30, ragged: 0.50, life: 'long'  },   // on a boiling mass: big and firm
+    smallSwollen:{ foot: 0.110, tall: 0.12, thins: 0.75, outline: 0.70, from: 0.45, soft: 0.75, ragged: 0.30, life: 'brief' },   // on a boiling mass: small, swollen, smooth
+    squatPuff:   { foot: 0.200, tall: 0.16, thins: 1.00, outline: 0.62, from: 0.10, soft: 1.00, ragged: 0.40, life: 'fades' },   // the left notch, on the outline: a big squat soft puff
+    mistiest:    { foot: 0.150, tall: 0.32, thins: 0.85, outline: 0.90, from: 0.35, soft: 1.00, ragged: 1.30, life: 'fades' },   // alone on top, set back: the mistiest
+    smallCrisp:  { foot: 0.070, tall: 0.17, thins: 0.50, outline: 1.35, from: 0.55, soft: 0.25, ragged: 0.60, life: 'brief' },   // alone on the right: small and crisp
+    // Those on the back. They are slimmer than those on the front, none stands low down, and they take no part in
+    // their tuft's sweep: the sun is on that side, and a fat cone that points at whoever looks is a white ball.
+    backStout:   { foot: 0.110, tall: 0.30, thins: 0.75, outline: 1.25, from: 0.35, soft: 0.60, ragged: 1.10, life: 'long',  swept: 0 },   // the hollow across the middle: the stoutest here, ragged
+    backBud:     { foot: 0.070, tall: 0.12, thins: 0.65, outline: 1.00, from: 0.40, soft: 0.50, ragged: 0.50, life: 'brief' },              // beside it: a small bud
+    backKnob:    { foot: 0.080, tall: 0.15, thins: 0.60, outline: 0.85, from: 0.50, soft: 0.40, ragged: 0.45, life: 'brief', swept: 0 },   // higher: a small firm knob
+    backLowSoft: { foot: 0.090, tall: 0.13, thins: 0.85, outline: 0.90, from: 0.30, soft: 0.85, ragged: 0.60, life: 'fades', swept: 0 },   // on a boiling mass: low and soft
+    backPlume:   { foot: 0.085, tall: 0.22, thins: 0.90, outline: 1.30, from: 0.20, soft: 0.90, ragged: 0.90, life: 'fades' }              // alone on a volume: a slim plume
+  };
+  const DEEP   = 0.05;   // a spike in a crevice has its whole depth to climb before any of it shows: as far as the masses beside it stand proud just then, and this much more.
+                         // So it is that much longer, and only what stands above the crevice grows and sinks.
+  function runsOf() {
+    const random = (i, k) => chance(i, k, 1) + 0.5;
+    let counted = 0;
+    const planted = RUNS.map((run, r) => {
+      const spikes = [], jets = [], tuft = run.on === undefined;
+      for (let i = 0; i < run.spikes; i++) {
+        const seed = r * 17 + i;
+        // where in the fan it stands: unevenly, never a comb. The tall ones stand where the tuft leans, the short ones to either side.
+        const u = run.spikes > 1 ? (i + 0.15 + 0.7 * random(seed, 5)) / run.spikes * 2 - 1 : 0;
+        const tall = tuft ? run.tall * (0.22 + 0.78 * Math.exp(-Math.pow(u / 0.5, 2))) * (0.62 + 0.38 * random(seed, 6)) : run.tall * (run.strewn ? 0.35 + 0.65 * random(seed, 6) : 0.7 + 0.3 * random(seed, 6));
+        const fan = clamp((run.tilt || 0) + u * FAN, -1.05, 1.05), shows = SPIKE_LENGTH * (0.25 + 1.0 * tall * tall);
+        const base = tuft ? 1 / Math.cos(fan) : 0;   // how much longer it must be to climb out of its crevice, leaning as it does
+        const fine = !tuft || i === (r * 2 + 1) % Math.max(run.spikes, 3);
+        spikes.push({ x: tuft ? u * TUFT : run.strewn ? run.strewn * (random(seed, 21) * 2 - 1) : (i - (run.spikes - 1) / 2) * RUN_STEP * 1.3, y: run.strewn ? run.strewn * (random(seed, 22) * 2 - 1) : 0, kind: fine ? 1 : 0, seed, own: random(seed, 14),
+          fan, base, aside: (seed % 2 ? 1 : -1) * ASIDE * (0.25 + 0.75 * random(seed, 18)),
+          loose: [0, 1, 2].map(k => (random(seed, 11 + k) - 0.5) * 2 * LOOSE),
+          length: shows,
+          root: (fine ? FINE_ROOT : SPIKE_ROOT) * (tuft ? ROOTS * (0.40 + 0.45 * tall) : (0.45 + 0.55 * tall) * 0.7),
+          sinks: 0.62 - 0.30 * tall });
+      }
+      const ranked = spikes.slice().sort((a, b) => b.length - a.length), gone = (run.drop || []).map(rank => ranked[rank]);
+      ranked[0].stays = true; ranked[0].sinks = 0.10;   // the tallest is out nearly all the time, so the tuft is seldom bare
+      // A few are fat soft cones: broad at the foot, short for their width, billowing, thinning to vapour toward the tip.
+      // No two alike: each has its own width, height, profile, softness and life.
+      (run.cones || []).forEach(([rank, n]) => {
+        const cone = ranked[rank], own = k => (n * [0.618, 0.755, 0.570, 0.382, 0.437][k] + [0.10, 0.50, 0.30, 0.05, 0.60][k]) % 1;   // spread evenly over the range, so no two fall alike
+        cone.kind = 0;
+        cone.root = CONE_ROOT * mix(0.62, 1.0, own(0));
+        cone.length = CONE_LENGTH * mix(0.45, 1.0, own(1));
+        cone.cone = [mix(0.65, 1.0, own(2)), mix(0.70, 1.45, own(3)), mix(0.10, 0.55, own(4))];   // how much of it thins away, its profile (below 1 swollen, above 1 pulled fine), where the thinning begins
+        cone.edge = [cone.cone[0], cone.cone[0]];   // these are as soft and as ragged as they thin
+        cone.life = 'long';
+        cone.sinks = 0.15;
+      });
+      (run.more || []).forEach(([rank, name]) => {
+        const cone = ranked[rank], own = MORE_CONES[name];
+        if (!own) throw new Error('no cone is named ' + name);
+        cone.kind = 0;
+        cone.root = own.foot; cone.length = own.tall;
+        cone.cone = [own.thins, own.outline, own.from];
+        cone.edge = [own.soft, own.ragged];
+        cone.life = own.life;
+        if (own.swept !== undefined) cone.swept = own.swept;
+        cone.sinks = 0.15;
+      });
+      gone.forEach(needle => spikes.splice(spikes.indexOf(needle), 1));
+      spikes.forEach(spike => { if (spike.cone) spike.coneN = counted++; });   // the cones are counted, so the picture can be told where each leaves its hollow
+      for (let j = 0; j < run.jets; j++) {
+        const seed = r * 31 + j, puff = random(seed, 19), u = random(seed, 9) * 2 - 1, fan = clamp((run.tilt || 0) + u * FAN * 0.8, -1.0, 1.0);
+        jets.push({ x: u * TUFT * 0.8, kind: 2, seed: 500 + seed, own: random(500 + seed, 14),
+          fan, base: 0.7 / Math.cos(fan), aside: (seed % 2 ? 1 : -1) * ASIDE * random(500 + seed, 18),
+          loose: [0, 1, 2].map(k => (random(500 + seed, 11 + k) - 0.5) * 2 * LOOSE),
+          late: 1.8 * Math.pow(random(seed, 15), 1.6), quick: mix(0.30, 0.90, puff),
+          length: JET_LENGTH * mix(1.25, 0.50, puff) * (0.75 + 0.5 * random(seed, 16)) + 0.04, root: JET_ROOT * mix(0.65, 1.9, puff) });
+      }
+      return { run, spikes, jets, delay: 4.5 * Math.pow(random(r, 41), 1.5), grows: GROW_S * (1 + 0.17 * (r % 6)), turn: r * 0.31 };
+    });
+    NOW.mouths = new Float32Array(Math.ceil(counted / 4) * 4);   // for each cone, how far along it leaves its hollow: 0 at its foot .. 1 at its tip
+    NOW.mouthsWas = new Float32Array(NOW.mouths.length);
+    return planted;
+  }
+
+  const PLANTED = runsOf();
+  // The spikes are kept in sets: for each run its spikes, then its jets. How many each set has, and where its own
+  // begin in the one list of them all.
+  const SETS = [].concat(...PLANTED.map(run => [{ run, all: run.spikes }, { run, all: run.jets, jets: true }])).filter(set => set.all.length);
+  const COUNTS = SETS.map(set => set.all.length);
+  const FROM = COUNTS.map((n, g) => COUNTS.slice(0, g).reduce((sum, m) => sum + m, 0));
+  const SPIKES = COUNTS.reduce((sum, m) => sum + m, 0);
+
+  // ---------- The spikes at one moment ----------
+  // The ball that holds a set of points, each with its own size: where its middle is, and how far it reaches.
+  // With no points there is no ball, and the picture passes the set over.
+  function ballRound(points) {
+    if (!points.length) return [HEART[0], HEART[1], HEART[2], -1];
+    const middle = [0, 1, 2].map(k => points.reduce((sum, e) => sum + e[k], 0) / points.length);
+    return [middle[0], middle[1], middle[2], Math.max(...points.map(e => Math.hypot(e[0] - middle[0], e[1] - middle[1], e[2] - middle[2]) + (e[3] || 0)))];
+  }
+  // Where every spike and jet stands at time t, on the body as it is then (bodyNow must have been called).
+  // A spike in a crease stands where its two masses claim the body equally, and rides with that crease. If a
+  // third mass has come up over the place, the spike sinks into it.
+  function spikesAt(t, roots, tips, balls) {
+    NOW.spiking.fill(0);
+    const leastOther = (l, a, b) => { const [from, to] = level(a); let least = 1e9, who = -1; for (let c = from; c < to; c++) if (c !== a && c !== b) { const f = claim(c, l); if (f < least) { least = f; who = c; } } return [least, who]; };
+    // How much of the back's own masses there is at a place: none off the ground of the mass behind, and none round
+    // toward the side the viewer first sees, where the back is the plain mass it was (as in the picture).
+    const ofBack = l => { let least = 1e9; for (let c = 0; c < NSEED; c++) if (c !== BACK) least = Math.min(least, claim(c, l));
+      return ease(-0.02, 0.05, least - claim(BACK, l)) * ease(BACK_FROM[0], BACK_FROM[1], -turnedOut(l)[2] / NOW.skin[2]); };
+    SETS.forEach((set, g) => {
+      const ends = [], planted = set.run, run = planted.run;
+      let middle, across, a, b, alive = 1;
+      const boils = run.boil !== undefined || run.backBoil !== undefined;
+      if (run.between) {
+        a = run.between[0]; b = run.between[1];
+        const sa = seedAt(a), sb = seedAt(b);
+        across = unit([0, 1, 2].map(k => sb[k] - sa[k]));
+        const between = [0, 1, 2].map(k => (sa[k] + sb[k]) / 2), lies = dot(between, across);
+        middle = unit(between.map((v, k) => v - across[k] * lies));
+      } else {
+        a = b = run.on !== undefined ? run.on : run.backBoil !== undefined ? B(BACKS.length + run.backBoil) : MASSES.length + run.boil;
+        const lean = run.lean ? turnedBack(run.lean) : [0, 0, 0], to = unit(seedAt(a).map((v, k) => v / NOW.skin[k]));
+        middle = unit(to.map((v, k) => v + lean[k] * 0.8));
+        across = unit(cross(middle, [0.3, 1, 0.2]));
+      }
+      const along_ = cross(across, middle);
+      // a place on the skin, `x` along the run and `y` across it
+      const placed = (x, y) => onSkin(unit([0, 1, 2].map(k => middle[k] * Math.cos(x) * Math.cos(y) + along_[k] * Math.sin(x) * Math.cos(y) + across[k] * Math.sin(y))));
+      // a place on the skin, `far` from the middle and `round_` about it
+      const ringed = (far, round_) => onSkin(unit([0, 1, 2].map(k => middle[k] * Math.cos(far) + (along_[k] * Math.cos(round_) + across[k] * Math.sin(round_)) * Math.sin(far))));
+      // where a spike of the run stands
+      const floor = (x, i) => {
+        if (run.between) {   // across the run, the place where the two masses claim equally: the floor of their crease
+          let lo = -0.9, hi = 0.9;
+          for (let n = 0; n < 12; n++) { const y = (lo + hi) / 2, l = placed(x, y); if (claim(a, l) < claim(b, l)) lo = y; else hi = y; }
+          return placed(x, (lo + hi) / 2);
+        }
+        if (run.on !== undefined) return placed(x, set.all[i].y);
+        // round a boiling mass: out from its crown to where another mass claims the body as much: its crease
+        const round_ = run.round + x * 5;
+        // (found by a few steady steps, never a search, so the place never leaps as its neighbours change)
+        const lead = l => leastOther(l, a, a)[0] - claim(a, l);
+        let far = clamp(lead(onSkin(middle)) / 0.9, 0, 1.2);
+        for (let n = 0; n < 3; n++) far = clamp(far + clamp(lead(ringed(far, round_)) / 1.3, -0.15, 0.15), 0, 1.3);
+        return ringed(far, round_);
+      };
+      // The dark crevices lie where a crease passes under the mass above it, on the side turned to the viewer. A
+      // tuft is given such a place to stand `near`, and sits at the point of its crease nearest to it: found by a
+      // few steady steps, never a search, so it rides there smoothly while the masses wander.
+      let at0 = run.at || 0;
+      if (run.near) {
+        const to = unit(turnedBack(run.near)), nearness = x => dot(unit(floor(x, 0)), to);
+        for (let n = 0; n < 6; n++) at0 = clamp(at0 + clamp((nearness(at0 + 0.05) - nearness(at0 - 0.05)) / 0.1 * 0.9, -0.2, 0.2), -1.4, 1.4);
+      }
+      if (boils) {   // it has spikes only while it holds a patch of the surface
+        const crown = onSkin(middle);
+        alive = ease(0.0, 0.10, leastOther(crown, a, a)[0] - claim(a, crown));
+      }
+      const mid = onSkin(middle);
+      set.all.forEach((spike, i) => {
+        const at = (FROM[g] + i) * 4;
+        const l = floor(at0 + spike.x, i);
+        let theirs = 1;
+        if (!boils) theirs = ease(-0.07, 0.03, leastOther(l, a, b)[0] - claim(a, l));   // is the place still theirs? a third mass over it sinks the spike
+        if (a >= NSEED) theirs *= ofBack(l);   // and one of the back stands only where the back's own masses are
+        const life = set.jets ? jetLife(planted, spike, t) : spikeLife(planted, spike, t);
+        const up = life[0] * theirs * alive, shows = life[1], left = life[2];
+        if (up <= 0.001 || shows <= 0.003) { roots.fill(0, at, at + 4); tips.fill(0, at, at + 4); return; }
+        if (!set.jets && run.on === undefined) { const out = Math.min(up, 1) * shows * (1 - Math.min(left, 1)); NOW.spiking[a] = Math.max(NOW.spiking[a], out); NOW.spiking[b] = Math.max(NOW.spiking[b], out); }
+        // as one thins away or leaves the cloud it grows slighter
+        const root = spike.root * (set.jets ? ease(0, 0.25, up) : Math.sqrt(Math.min(up, 1))) * (0.4 + 0.6 * shows) * (1 - 0.5 * Math.min(left, 1));
+        const far = Math.hypot(l[0], l[1], l[2]), rise = run.on !== undefined ? NOW.more[a * 4] * 0.8 * (1 - Math.pow(1 - Math.min((leastOther(l, a, a)[0] - claim(a, l)) / 2 / ROUND, 1), 2)) : 0;   // as far as its mass stands proud just there, so it never floats
+        const footIn = l.map(v => v * (far + rise - root * 0.6) / far);
+        // out of the crease, the way it opens between the masses that press on it there
+        const sa = seedAt(a), oa = unit(l.map((v, k) => v - sa[k] * 0.6));
+        let aim;
+        if (run.on !== undefined) {   // off an open surface: straight out, loosely, the pair leaning apart
+          const away = [0, 1, 2].map(k => l[k] - mid[k]), gap = Math.hypot(away[0], away[1], away[2]) || 1;
+          aim = unit([0, 1, 2].map(k => 2 * oa[k] + spike.loose[k] + away[k] / gap * (run.splay || SPLAY_ALONG) * Math.min(1, gap / (run.strewn ? 0.05 : 0.22))));
+        } else {
+          let ob;
+          if (!boils) { const sb = seedAt(b); ob = unit(l.map((v, k) => v - sb[k] * 0.6)); }
+          else {   // round a boiling mass the other side of the crease is whichever masses press on it there, each by how nearly it claims the place
+            const least = leastOther(l, a, a)[0], sum = [0, 0, 0];
+            for (let c = level(a)[0]; c < level(a)[1]; c++) if (c !== a) { const w = Math.exp(-(claim(c, l) - least) / 0.05), sc = seedAt(c), o = unit(l.map((v, k) => v - sc[k] * 0.6)); for (let k = 0; k < 3; k++) sum[k] += o[k] * w; }
+            ob = unit(sum);
+          }
+          // a tuft fans out in the plane of its crease, as what escapes a slit does: each spike leans its own way
+          // along the crease, and strays a little to one side of it
+          const out = unit([0, 1, 2].map(k => oa[k] + ob[k]));
+          const next = floor(at0 + spike.x + 0.04, i), lie = dot(next.map((v, k) => v - l[k]), out);
+          const runs = unit(next.map((v, k) => v - l[k] - out[k] * lie)), over = cross(out, runs);
+          const fan = spike.fan;
+          const cf = Math.cos(fan), sf = Math.sin(fan), ca = Math.cos(spike.aside), sd = Math.sin(spike.aside);
+          aim = unit([0, 1, 2].map(k => ca * (cf * out[k] + sf * runs[k]) + sd * over[k] + spike.loose[k] * 0.4));
+        }
+        // some lean all one way, as swept: what stands on the rim of the back leans toward the back
+        if (run.swept) { const to = turnedBack(run.swept), far = set.jets ? 2 : spike.swept !== undefined ? spike.swept : 1; aim = unit(aim.map((v, k) => v + to[k] * far)); }
+        const way = turnedOut(aim);
+        const deep = run.on !== undefined ? 0 : (NOW.more[a * 4] + NOW.more[b * 4]) / 2 + DEEP, whole = (spike.base || 0) * deep + spike.length * life[3];   // the depth of its crevice to climb, and then what stands above
+        // a fat cone is fattest where it leaves its hollow: how far along it that is, as it stands now
+        if (spike.cone) NOW.mouths[spike.coneN] = clamp((spike.base || 0) * deep / Math.max(whole * up, 1e-4), 0, 0.8);
+        // and how far along that would be in the storm cloud, whose masses stand as proud as they are made: a cone keeps the breadth it has there
+        if (spike.cone && LOOK.smooth) { const deepWas = run.on !== undefined ? 0 : (NOW.was[a] + NOW.was[b]) / 2 + DEEP; NOW.mouthsWas[spike.coneN] = clamp((spike.base || 0) * deepWas / Math.max(((spike.base || 0) * deepWas + spike.length * life[3]) * up, 1e-4), 0, 0.8); }
+        const foot = along(outside(footIn), way, whole * left);   // one that leaves the cloud travels on, the way it points
+        const tip = along(foot, way, whole * up + 0.001);
+        roots.set([foot[0], foot[1], foot[2], root], at);
+        tips.set([tip[0], tip[1], tip[2], shows], at);
+        ends.push([foot[0], foot[1], foot[2], root], tip);
+      });
+      balls.set(ballRound(ends), g * 4);
+    });
+    NOW.spiked.set(NOW.spiking);
+    // the viewer's own turning of the whole cloud, about its heart, laid over all of it
+    const H = NOW.hand;
+    if (H[0] !== 1 || H[4] !== 1 || H[8] !== 1) {
+      const byHand = (list, n) => { for (let j = 0; j < n; j++) {
+        const x = list[j * 4] - HEART[0], y = list[j * 4 + 1] - HEART[1], z = list[j * 4 + 2] - HEART[2];
+        list[j * 4] = HEART[0] + H[0] * x + H[1] * y + H[2] * z; list[j * 4 + 1] = HEART[1] + H[3] * x + H[4] * y + H[5] * z; list[j * 4 + 2] = HEART[2] + H[6] * x + H[7] * y + H[8] * z; } };
+      byHand(roots, SPIKES); byHand(tips, SPIKES); byHand(balls, SETS.length);
+    }
+  }
+  // A direction given as the viewer sees it, in the body's own frame
+  const turnedBack = w => { const G = NOW.G; return [G[0] * w[0] + G[1] * w[1] + G[2] * w[2], G[3] * w[0] + G[4] * w[1] + G[5] * w[2], G[6] * w[0] + G[7] * w[1] + G[8] * w[2]]; };
+
+  // ---------- Starting a cloud ----------
+  // Draws the cloud on a canvas, and keeps it moving.
+  // `report`, if given, is told the speed and the picture's size when they change, or why the cloud could not start.
+  // `look`, if given, is the piece's own look (see The look). With `live`, the numbers of a smooth look can be
+  // changed while the cloud runs; without it they are written into the picture's working once, which is quicker.
+  function start(canvas, report, look, live) {
+    report = report || (() => {});
+    if (look) { Object.assign(LOOK, look); if (ASKED.get('masses') === null) MASSES_PACE = Math.max(0.001, LOOK.pace); skyNow(); }
+    const SMOOTH = !!LOOK.smooth, LIVE = SMOOTH && !!live;
+    const S = (smooth, storm) => SMOOTH ? smooth : storm || '';   // what the picture's working holds for a smooth look, and what for the storm cloud
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+
+    // Without the cloud, the page still takes the sky's colour
+    function stop(text) {
+      canvas.style.display = 'none';
+      document.body.style.background = SKY.page;
+      report({ failed: text });
+    }
+    if (!gl) { stop('This browser could not start the drawing system the cloud needs (WebGL 2).'); return; }
+
+    // One shape is drawn: a triangle that covers the whole frame. The cloud is worked out per point.
+    const COVER = `#version 300 es
+      in vec2 corner;
+      void main() { gl_Position = vec4(corner, 0.0, 1.0); }`;
+
+    function program(fragmentSource) {
+      const p = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, COVER], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      gl.bindAttribLocation(p, 0, 'corner');
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    // ---------- The detail pattern ----------
+    // Made once at the start: a block of repeating natural-looking irregularity.
+    // Four kinds are stored together: large billows, medium billows, fine billows, wisps.
+    const PATTERN = `#version 300 es
+      precision highp float; precision highp int;
+      uniform float slice;
+      out vec4 result;
+
+      vec3 scatter(ivec3 cell, int repeat) {
+        cell = (cell + repeat * 4) % repeat;
+        uvec3 x = uvec3(cell) + uint(repeat) * 7919u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        return vec3(x) * (1.0 / 4294967295.0);
+      }
+      // Round bumps packed together, like cauliflower
+      float bumps(vec3 p, int repeat) {
+        p *= float(repeat);
+        ivec3 cell = ivec3(floor(p)); vec3 f = fract(p);
+        float nearest = 1.0;
+        for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec3 r = vec3(i, j, k) + scatter(cell + ivec3(i, j, k), repeat) - f;
+          nearest = min(nearest, dot(r, r));
+        }
+        return clamp(1.0 - nearest, 0.0, 1.0);   // rounded crowns, sharp folds between them
+      }
+      // Smooth rolling variation
+      float rolling(vec3 p, int repeat) {
+        p *= float(repeat);
+        ivec3 c = ivec3(floor(p)); vec3 f = fract(p);
+        vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        float n[8];
+        for (int k = 0; k < 2; k++) for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++)
+          n[i + 2 * j + 4 * k] = dot(scatter(c + ivec3(i, j, k), repeat) * 2.0 - 1.0, f - vec3(i, j, k));
+        return mix(mix(mix(n[0], n[1], u.x), mix(n[2], n[3], u.x), u.y),
+                   mix(mix(n[4], n[5], u.x), mix(n[6], n[7], u.x), u.y), u.z);
+      }
+      float bumpLayers(vec3 p, int repeat) {
+        return bumps(p, repeat) * 0.625 + bumps(p, repeat * 2) * 0.25 + bumps(p, repeat * 4) * 0.125;
+      }
+      float rollingLayers(vec3 p, int repeat) {
+        return rolling(p, repeat) + rolling(p, repeat * 2) * 0.5 + rolling(p, repeat * 4) * 0.25;
+      }
+      void main() {
+        vec3 p = vec3(gl_FragCoord.xy / float(${NOISE_SIZE}), slice);
+        float large  = bumpLayers(p, 3);
+        float swell  = abs(rollingLayers(p, 3));
+        result.r = large + swell * (1.0 - large);                 // large billows
+        result.g = bumpLayers(p, 7);                              // medium billows
+        result.b = bumps(p, 14) * 0.65 + bumps(p, 28) * 0.35;     // fine billows
+        result.a = rollingLayers(p, 6) * 0.5 + 0.5;               // wisps
+      }`;
+
+    function makePattern() {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_3D, tex);
+      gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, wrap, gl.REPEAT);
+
+      const prog = program(PATTERN);
+      const frame = gl.createFramebuffer();
+      gl.useProgram(prog);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+      gl.viewport(0, 0, NOISE_SIZE, NOISE_SIZE);
+      for (let z = 0; z < NOISE_SIZE; z++) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, z);
+        if (z === 0 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+        gl.uniform1f(gl.getUniformLocation(prog, 'slice'), (z + 0.5) / NOISE_SIZE);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(frame); gl.deleteProgram(prog);
+      return tex;
+    }
+
+    // ---------- The cloud ----------
+    // Three parts, kept apart: the form (body and spikes), the detail laid over it, and the light through it.
+    const number = n => n.toFixed(4);
+    const CLOUD = `#version 300 es
+      precision highp float; precision highp sampler3D; precision highp sampler2D;
+      const int SETS        = ${SETS.length};       // the sets of spikes: for each run its spikes, then its jets
+      const int SPIKES      = ${SPIKES};
+      const int COUNT[SETS] = int[SETS](${COUNTS.join(', ')});   // how many each set has
+      const int FROM[SETS]  = int[SETS](${FROM.join(', ')});     // and where its own begin in the list
+      const vec3 CONE[SPIKES] = vec3[SPIKES](${[].concat(...SETS.map(set => set.all.map(spike => spike.cone ? `vec3(${spike.cone.map(number).join(', ')})` : 'vec3(0.0)'))).join(', ')});   // a fat soft cone: how much of it thins away, its profile, where the thinning begins
+      const vec2 EDGE[SPIKES] = vec2[SPIKES](${[].concat(...SETS.map(set => set.all.map(spike => spike.cone ? `vec2(${spike.edge.map(number).join(', ')})` : 'vec2(0.0)'))).join(', ')});   // and its own edge: how soft, how ragged
+      const int CONE_N[SPIKES] = int[SPIKES](${[].concat(...SETS.map(set => set.all.map(spike => spike.cone ? spike.coneN : 0))).join(', ')});   // which cone it is, counted from 0
+      uniform vec4 mouth[${NOW.mouths.length / 4}];   // for each cone, four to an entry: how far along it leaves its hollow${S(`
+      uniform vec4 mouthWas[${NOW.mouths.length / 4}];   // and how far along it would leave it in the storm cloud
+      float mouthWasHere;`)}
+      const float CONE_FLARE = 1.5;   // down in its hollow a cone goes on widening, as a cone does, but to no more than this many times its breadth where it leaves
+      const float CONE_MOUTH = 0.50;  // how broad it is where it leaves a deep hollow, against the breadth it is given: there it is all in view
+      const vec2  CONE_LIT = vec2(0.20, 0.40);   // how much of a spike's own light a cone takes, where it is fat and where it is thin: it is cloud, and lit much as the cloud beside it
+      const float KIND[SPIKES] = float[SPIKES](${[].concat(...SETS.map(set => set.all.map(spike => spike.kind + '.0'))).join(', ')});   // 0 a fat spire, 1 a finer peak, 2 a jet of vapour
+      uniform sampler3D pattern;
+      uniform vec2  frame;            // size of the picture
+      uniform float time;             // seconds of inner movement so far (the billows' own clock)
+      uniform float tick;             // counts pictures drawn
+      uniform sampler2D spikeTable;       // a row for each spike's root (where, and how thick), and a row for its tip (where, and how much of the spike shows: a jet fades out)
+      uniform vec4  setBall[SETS];        // a ball round each set that holds all of it
+      out vec4 result;
+
+      const vec3  HEART      = vec3(${HEART.map(number)});
+      const float CRISP      = ${number(CRISP)};
+      const float DARK       = ${number(DARK)};
+      const vec3  SUN_FROM   = vec3(${SKY.sunFrom.map(number)});   // direction the sunlight comes from
+      ${LIVE ? 'uniform vec3 SKY_TOP;' : `const vec3  SKY_TOP    = vec3(${SKY.top.map(number)});`}       // sky colour overhead
+      ${LIVE ? 'uniform vec3 SKY_BOTTOM;' : `const vec3  SKY_BOTTOM = vec3(${SKY.bottom.map(number)});`}    // sky colour low down
+      ${LIVE ? 'uniform vec3 SUN_LIGHT;' : `const vec3  SUN_LIGHT  = vec3(${SKY.sun.map(number)});`}       // colour and strength of the sunlight
+      ${LIVE ? 'uniform vec3 SKY_LIGHT;' : `const vec3  SKY_LIGHT  = vec3(${SKY.light.map(number)});`}     // the light the sky throws on the cloud's shaded side${S(`
+      // The smooth look (see The look). Its numbers:
+      ${LIVE ? 'uniform vec3 SHEEN_TINT;' : `const vec3  SHEEN_TINT = vec3(${SKY.sheen.map(number)});`}   // the colour of the sun's sheen on the stone
+      ${['REST', 'FIRM', 'VOLUMES', 'MIST', 'SHEEN', 'GLOW'].map((name, k) => LIVE ? `uniform float ${name};` : `const float ${name} = ${number(LOOK[['rest', 'firm', 'volumes', 'mist', 'sheen', 'glow'][k]])};`).join(' ')}
+      const float CLAY_BILLOW = 0.12;   // how much of the large billows the stone keeps
+      const float CLAY_SOFT   = 0.55;   // how soft its edge is where it is least firm
+      const float CLAY_TONE   = 0.84;   // how pale it is: a notch below white, so what lies on it can stand brighter
+      const float SHEEN_BROAD = 12.0;   // how broad the sun's sheen lies: the lower, the broader
+      const float SHEEN_FULL  = 1.6;    // how strong it is at its fullest, against the sunlight
+      const float GLOW_FULL   = 1.6;    // and the glow along the turning edges, against the sky it catches
+      const float MIST_HIGH   = 0.14;   // how far above the floor of a seam its mist reaches
+      const float MIST_WIDE   = 0.18;   // and how far to either side of it
+      const float MIST_THICK  = 12.0;   // how quickly the mist hides what is behind it
+      float clayHere;     // how much of the surface at the point last looked at is stone
+      float clayEdge;     // the same, as the detail last found it: none on a spike
+      float lensHere;     // how much of the cloud there is one of the flat calm forms
+      float mistPair;     // how much the two masses beside the point lean to breathe mist from their seam
+      vec3  trueOut;      // which way the stone faces where the line of sight last came into it: its true slope, creases and all
+      float haveOut;      // 1 once that is known
+      float sheenBand;    // how much of the gliding light lies there: it drifts over the stone in slow broad bands`)}
+
+      // --- Part 1: the form ---
+      const float SPIKE_JOIN = ${number(SPIKE_JOIN)};
+      const float FINE_JOIN  = ${number(FINE_JOIN)};
+      const float JET_JOIN   = ${number(JET_JOIN)};
+      const float EXPOSED    = ${number(EXPOSED)};
+      const float CONE_SOFT   = 0.40;   // how much softer the edge of a fat soft cone is, toward its tip
+      const float VAPOUR      = ${number(VAPOUR)};
+      const float VAPOUR_FROM = ${number(VAPOUR_FROM)};
+      const float FRAY        = ${number(FRAY)};
+      const float REACH      = 0.38;       // the furthest a billow can push the body's edge out
+      const float NEAR_A_SET = 0.15;       // closer to a set's ball than this, its spikes are worked out one by one
+      // Two forms melted into one, over a width k
+      float join(float a, float b, float k) {
+        float h = max(k - abs(a - b), 0.0) / k;
+        return min(a, b) - h * h * k * 0.25;
+      }
+      // How far a point is from one spike. It is straight. A spire thins quickly from a fat foot, a finer peak
+      // more quickly still, and a jet stays slender all along. Also hands back the way from the spike's middle
+      // line out to the point, how thick the spike is there, and how far along it that is (0 at the root .. 1 at
+      // the tip).
+      float spike(vec3 p, vec4 root, vec3 tip, float kind, vec3 cone, float leaves, out vec3 away, out float girth, out float h) {
+        vec3 line = tip - root.xyz;
+        h = clamp(dot(p - root.xyz, line) / dot(line, line), 0.0, 1.0);
+        float taper = kind > 1.5 ? 0.40 + 0.60 * (1.0 - h) : mix(pow(1.0 - h, 1.25), pow(1.0 - h, 1.6), kind);
+        float above = clamp((h - leaves) / max(1.0 - leaves, 0.05), 0.0, 1.0);   // how far along the part that stands clear of its hollow
+        if (cone.x > 0.0) taper = min(pow((1.0 - h) / max(1.0 - leaves, 0.05), cone.y), CONE_FLARE) * mix(1.0, CONE_MOUTH, smoothstep(0.0, 0.3, ${S('mouthWasHere', 'leaves')}));   // one cone from foot to tip, as broad as it is given where it leaves its hollow
+        float point = min(cone.x > 0.0 ? 0.020 : kind > 0.5 && kind < 1.5 ? 0.007 : 0.010, root.w * 0.3);   // its thickness at the very tip
+        away = p - root.xyz - line * h;
+        girth = point + (root.w - point) * taper;
+        float d = length(away) - girth;
+        if (cone.x > 0.0) h = above;   // along a cone is counted from where it leaves its hollow
+        return d;
+      }
+      // What form() last found at its point, kept for the detail and the light:
+      float bodyEdge;     // how far from the body alone (negative = inside)
+      float spikeEdge;    // how far from the nearest spike, if a set of them is near
+      float creaseGap;    // how nearly equal the two nearest masses are: nothing on the floor of a crevice
+      vec3  spikeSide;    // the way out from the middle line of the nearest spike
+      float spikeGirth;   // how thick that spike is there
+      float spikeSharp;   // 0 if it is a fat spire, 1 a finer peak or a jet
+      float spikeJet;     // 1 if it is a jet of vapour: such a one frays and thins away into the air
+      float spikeShows;   // how much of it shows
+      float spikeAlong;   // how far along it this is: 0 at the root .. 1 at the tip
+      float spikeWisp;    // the wisp of the pattern there, which makes the thinning patchy
+      float clearAir;     // how far from this point there is certainly no cloud at all
+      const int SEEDS  = ${NSEED};       // the masses above
+      const int ALL    = ${NALL};        // and after them in the lists, the back's own
+      const int BACK   = ${BACK};        // the mass behind, whose ground the back's own share out among themselves
+      const int LENSES = ${LENSES};
+      uniform mat3 turned;              // the whole cloud's own turning
+      uniform mat3 hand;                // the turning the viewer has given it by hand, undone
+      vec3 own(vec3 p) { return HEART + hand * (p - HEART); }   // a place in the view, on the cloud as it was before the viewer turned it
+      uniform vec4 skin;                // the one skin: its reach three ways, and how hard the cloud is pressed
+      uniform vec4 seed[ALL];           // each mass inside it: where, and how much of the body it claims
+      uniform vec4 seedMore[ALL];       // how far it stands proud of its creases, and how calm its surface is
+      uniform vec4 lensAt[LENSES];      // each flat calm form: its middle, and how thick (0: not there)
+      uniform vec4 lensLine[LENSES];    // the line it lies flat across, and how far it reaches
+      uniform vec4 lensMore[LENSES];    // how deep the crease it begins as, how much of its rim is vapour, how much of it still shows
+      uniform vec4 lensSide[LENSES];    // the side of the body it presses out of
+      uniform vec4 bendNow;             // where the slow unevenness stands now
+      const float BEND        = ${number(BEND)};
+      const float ROUND       = ${number(ROUND)};
+      const vec2  BACK_FROM   = vec2(${BACK_FROM.map(number).join(', ')});   // how far round toward the back its own masses begin, and where they are fully there (0 the middle of the cloud as first seen, 1 the very back)
+      const float TIGHT       = 0.08;   // how deep the tight floor of a crease is pressed, beyond the masses standing proud
+      const float LENS_MELT   = 0.14;   // how widely a flat form melts into the body
+      const float CALM_BILLOW = 0.15;   // how much of the large billows a calm surface keeps
+      const float CALM_GRAIN  = 0.30;   // and of the finer ones
+      const float CALM_SWELL  = 1.6;   // its slow smooth swell, against a billowing surface's
+      const float CALM_SOFT   = 0.30;   // how much softer its edge is
+      const float CALM_CREASE = 0.6;   // how much less dark a crease between calm forms is
+      float calmHere;     // how calm the surface is at the point last looked at
+      vec3  spikeCone;    // if the nearest spike is a fat soft cone: how much of it thins away, its profile, where the thinning begins
+      vec2  coneEdge;     // and its own edge: how soft, and how ragged its sides are
+      float crownEdge;    // how far the point stands above the crowns of the masses beside it (negative: down in their crease)
+      float softHere;     // how soft the cloud's edge is there, on such a cone
+      float vapourHere;   // how much of the cloud there has thinned away to vapour
+      vec3  outHere;      // which way the surface faces there
+      vec3 bent(vec3 p) {
+        vec3 q = p - HEART;
+        return p + BEND * sin(q.yzx * 2.3 + bendNow.xyz) + BEND * 0.35 * sin(q.zxy * 5.1 + bendNow.yzw);
+      }
+${S(`      // A mass: how proud, how calm, how much of it is stone, how much it leans to mist. Stone is not calm cloud: it has its own surface.
+      vec4 massOf(int i) { vec4 m = seedMore[i]; return vec4(m.x, m.y * (1.0 - m.z), m.z, m.w); }
+`)}      // The body. One skin; the masses inside press against each other, a crease where two meet, each mass
+      // standing proud of its creases. Flat calm forms press out of it. A flat form thinner than the light's
+      // step is left out and counted by itself, spread as wide as the step (see shadeOver).
+      float skinOver(vec3 p, float step_, bool keep, out float spreadThin) {
+        vec3 fromHeart = bent(own(p)) - HEART, q = turned * fromHeart;
+        spreadThin = 0.0;
+        vec3 u = q / skin.xyz, v = u / skin.xyz;
+        float k0 = length(u), e = k0 * (k0 - 1.0) / max(length(v), 1e-5);
+        if (e > 1.2) { calmHere = 0.0; vapourHere = 0.0; ${S('clayHere = 0.0; lensHere = 0.0; mistPair = 0.0; ')}if (keep) { creaseGap = 1.0; crownEdge = 1.0; outHere = normalize(p - HEART); } return e - 0.75; }
+        float first = 1e9, second = 1e9; int who = 0, next = 0;
+        for (int i = 0; i < SEEDS; i++) {
+          float f = length(q - seed[i].xyz) - seed[i].w;
+          if (f < first) { second = first; next = who; first = f; who = i; } else if (f < second) { second = f; next = i; }
+        }
+        float s = 0.5 * (second - first);
+        ${S('vec4 mine = massOf(who), others = massOf(next); vec3 middle = seed[who].xyz;', 'vec3 mine = vec3(seedMore[who].xy, 0.0), others = vec3(seedMore[next].xy, 0.0), middle = seed[who].xyz;')}   // how proud and how calm it is here, and the mass beside it; where its middle lies
+        // On the ground of the mass behind, the back's own masses press against each other in the same way. A point
+        // there is as near a crease as the nearer of the two: the old one where the back meets the masses above,
+        // or one between the back's own. Toward the side the viewer first sees, the back is still the plain mass
+        // it was: its own masses and their creases begin further round. So the first view keeps as it was, and
+        // the creases of the back begin within it.
+        if (who == BACK || next == BACK) {
+          float nearest = 1e9, second_ = 1e9; int a = SEEDS, b = SEEDS;
+          for (int i = SEEDS; i < ALL; i++) {
+            float f = length(q - seed[i].xyz) - seed[i].w;
+            if (f < nearest) { second_ = nearest; b = a; nearest = f; a = i; } else if (f < second_) { second_ = f; b = i; }
+          }
+          float in_ = smoothstep(BACK_FROM.x, BACK_FROM.y, -fromHeart.z / skin.z);
+          ${S('vec4 own_ = mix(massOf(BACK), massOf(a), in_);', 'vec3 own_ = mix(vec3(seedMore[BACK].xy, 0.0), vec3(seedMore[a].xy, 0.0), in_);')}
+          if (who == BACK) {
+            float within = mix(s, 0.5 * (second_ - nearest), in_);
+            mine = own_; middle = mix(middle, seed[a].xyz, in_);
+            if (within < s) { s = within; others = mix(mine, ${S('massOf(b)', 'vec3(seedMore[b].xy, 0.0)')}, in_); }
+          } else others = own_;   // a mass above, at its crease with the back: the mass beside it is the back's own just there
+        }
+        float low = 1.0 - min(s / ROUND, 1.0);
+        float d = e - mine.x * (1.0 - low * low);
+        // the floor of a crease is pressed tight: deeper here, slighter there, and harder as the cloud gathers
+        d += TIGHT * ${S('mix(0.15, 1.0, VOLUMES) * ')}(0.6 + 0.6 * skin.w) * exp(-s * s / (0.03 * 0.03)) * (0.55 + 0.45 * sin(dot(q, vec3(3.1, 2.3, 2.7)) + bendNow.w));
+        float nearBody = 0.03 + max(d, 0.0), weigh = 1.0 / (nearBody * nearBody * nearBody), vapour = 0.0, sum = weigh;
+        float calm = weigh * mix(0.5 * (mine.y + others.y), mine.y, smoothstep(0.0, 0.08, s));   // each mass has its own surface${S(`
+        float clay = weigh * mix(0.5 * (mine.z + others.z), mine.z, smoothstep(0.0, 0.08, s)), lens = 0.0;`)}
+        vec3 out_ = keep ? normalize(mix(normalize(q), normalize(q - middle * 0.6), 0.8)) * weigh : vec3(0.0);
+        float alone = smoothstep(-0.02, 0.06, d);   // outside the body, where only a flat form can be the cloud
+        for (int k = 0; k < LENSES; k++) {
+          vec3 r = q - lensAt[k].xyz, line = lensLine[k].xyz;
+          float h = dot(r, line), thick = lensAt[k].w, reach = lensLine[k].w;
+          vec3 level = r - line * h; float round_ = length(level);
+          d += lensMore[k].x * smoothstep(-0.3, 0.5, dot(normalize(q), lensSide[k].xyz)) * exp(-h * h / (0.035 * 0.035));
+          if (thick < 0.004) continue;
+          // A flat form is a slab with a blunt round rim, never a blade. It reaches furthest on its own side of
+          // the body and its rim wanders in and out, so it is a shelf pressed out of one flank, not a plate.
+          float about = atan(level.z, level.x), toward = dot(level, lensSide[k].xyz) / max(round_, 1e-4);
+          float reachHere = reach * mix(0.66, 1.0, smoothstep(-0.7, 0.8, toward)) * (1.0 + 0.09 * sin(3.0 * about + lensSide[k].w) + 0.05 * sin(5.0 * about - 1.7 * lensSide[k].w));
+          float past = max(round_ - (reachHere - thick), 0.0), l = length(vec2(past, h)) - thick;
+          float rim = smoothstep(0.50, 1.0, round_ / reachHere), thinned = 1.0 - lensMore[k].z * (1.0 - lensMore[k].y * rim);
+          if (thick < 0.5 * step_) { spreadThin += clamp(1.0 - (l + thick) / step_, 0.0, 1.0) * 2.0 * thick / step_ * (1.0 - thinned); continue; }
+          d = join(d, l, LENS_MELT);
+          float nearLens = 0.03 + max(l, 0.0), w = 1.0 / (nearLens * nearLens * nearLens);
+          calm += w; vapour += w * thinned; sum += w;${S(' lens += w;')}
+          if (keep) out_ += normalize(level / max(round_, 1e-4) * past + line * h + vec3(0.0, 1e-6, 0.0)) * w;
+        }
+        calmHere = calm / sum; vapourHere = alone * vapour / sum;${S(`
+        clayHere = clay / sum; lensHere = lens / sum;
+        if (keep && MIST > 0.0) {   // the leaning to mist of the masses that claim this place, each by how nearly it does: so it changes smoothly from seam to seam
+          float claims = 0.0, leans = 0.0;
+          for (int i = 0; i < SEEDS; i++) { float w = exp((first - length(q - seed[i].xyz) + seed[i].w) * 16.0); leans += w * seedMore[i].w; claims += w; }
+          mistPair = leans / claims;
+        }`)}
+        if (keep) { creaseGap = 2.0 * s + 0.25 * calmHere; crownEdge = e - 0.5 * (mine.x + others.x); outHere = (normalize(out_) * turned) * hand; }
+        return d;
+      }
+      // How far a point is from the edge of the form (negative = inside). Away from every set the spikes are not
+      // worked out, and the answer only promises that nothing is nearer than it says.
+      float form(vec3 p) {
+        float thin, d = skinOver(p, 0.0, true, thin);
+        bodyEdge = d;
+        float exact = 1e9, atLeast = 1e9;
+        spikeGirth = 0.0; spikeSharp = 0.0; spikeJet = 0.0; spikeShows = 1.0; spikeAlong = 0.0; spikeWisp = 0.5; spikeCone = vec3(0.0); coneEdge = vec2(0.0);
+        for (int g = 0; g < SETS; g++) {
+          float away = length(p - setBall[g].xyz) - setBall[g].w;
+          if (away > NEAR_A_SET) { atLeast = min(atLeast, away); continue; }
+          for (int k = FROM[g]; k < FROM[g] + COUNT[g]; k++) {
+            vec4 root = texelFetch(spikeTable, ivec2(k, 0), 0);
+            if (root.w <= 0.0) continue;   // one that is not out
+            vec4 tip = texelFetch(spikeTable, ivec2(k, 1), 0);
+            vec3 side; float girth, far;${S(`
+            mouthWasHere = CONE[k].x > 0.0 ? mouthWas[CONE_N[k] / 4][CONE_N[k] % 4] : 0.0;`)}
+            float s = spike(p, root, tip.xyz, KIND[k], CONE[k], CONE[k].x > 0.0 ? mouth[CONE_N[k] / 4][CONE_N[k] % 4] : 0.0, side, girth, far);
+            if (s < exact) { exact = s; spikeCone = CONE[k]; coneEdge = EDGE[k]; spikeSide = side; spikeGirth = girth; spikeSharp = min(KIND[k], 1.0); spikeJet = step(1.5, KIND[k]); spikeShows = tip.w; spikeAlong = far; }
+          }
+        }
+        spikeEdge = exact;
+        clearAir = min((d - REACH) * 0.8, min(exact, atLeast) * 0.85);
+        return min(d, min(exact, atLeast));
+      }
+
+      // --- Part 2: the detail ---
+      // Billows at several sizes push the edge of the body in and out, small ones riding on large ones.
+      // They are carried on a slow current: up through the middle, outward near the top, down the flanks.
+      // Two generations of billows overlap, each fading in as the other fades out, so nothing ever repeats.
+      // A spike is one with the body before the billows are laid over both.
+      const vec4  LEVEL    = vec4(0.75, 0.70, 0.70, 0.50);   // the middle value of each layer of the pattern
+      const float TURNOVER = 44.0;                    // seconds one generation of billows lasts
+      const float BILLOW   = ${number(BILLOW)};
+      const float GRAIN    = ${number(GRAIN)};
+      const float UNDULATE = ${number(UNDULATE)};
+
+      vec4 billows(vec3 p) {
+        float up = smoothstep(0.2, 1.0, p.y);
+        float side = min(1.0, p.x * p.x);
+        vec3 current = vec3(p.x * 0.018 * up, 0.020 * (1.0 - 1.3 * side), p.z * 0.018 * up);
+        vec2 beat = time / TURNOVER + vec2(0.0, 0.5);
+        vec2 age = fract(beat);                                  // 0 newborn .. 1 gone
+        vec2 born = floor(beat) + vec2(0.0, 0.5);                // which generation
+        vec2 weight = 1.0 - abs(age * 2.0 - 1.0);                // fades in, then out
+        vec3 at = p * 0.52;
+        vec4 a = texture(pattern, at - current * 0.52 * TURNOVER * (age.x - 0.5) + fract(born.x * vec3(0.37, 0.61, 0.23)));
+        vec4 b = texture(pattern, at - current * 0.52 * TURNOVER * (age.y - 0.5) + fract(born.y * vec3(0.37, 0.61, 0.23)));
+        return LEVEL + ((a - LEVEL) * weight.x + (b - LEVEL) * weight.y) / length(weight);   // stays as bold while two overlap
+      }
+      // How deep a point sits inside the cloud once the billows are added (negative = outside)
+      // Also hands back the fold: 1 on the crown of a billow, lower in the folds between.
+      float depthFrom(vec3 p, float fromBody, float fromSpike, bool fine, out float fold) {
+        fold = 1.0;
+        bool jet = spikeJet > 0.5;
+        // a jet of vapour has ragged sides, more so toward its tip
+        bool cone = spikeCone.x > 0.0;
+        softHere = 0.0;
+        if ((jet || cone) && fromSpike < 0.08) {
+          vec4 wisp = texture(pattern, own(p) * 2.3 + vec3(0.0, -time * 0.012, time * 0.005));
+          spikeWisp = wisp.a;
+          fromSpike -= ((wisp.g - LEVEL.g) * 0.9 + (wisp.a - 0.5) * 1.2) * (spikeGirth + 0.012) * FRAY * mix(0.4, 1.0, spikeAlong) * (jet ? 1.0 : 0.45 * coneEdge.y);
+        }
+        // The spike and the body are melted into one form, widely, so the body flares up into the spike's foot
+        float onSpike = smoothstep(-0.03, 0.03, fromBody - fromSpike);
+        softHere = cone ? onSpike * coneEdge.x * smoothstep(0.0, 0.5, spikeAlong) : 0.0;
+        float slight = smoothstep(0.018, 0.060, spikeGirth);   // a thin needle wears little of the moving grain, so it does not shiver where it stands
+        float whole = join(fromBody, fromSpike, jet ? JET_JOIN : mix(SPIKE_JOIN, FINE_JOIN, spikeSharp));
+        if (whole > REACH) return -whole;                                 // beyond the billows' reach
+        float depth = -whole;
+        // The billows lie over the spike as over the body, but smaller where it is thin, so its point survives;
+        // a finer peak wears less of them than a spire, and a jet little.
+        float thin = mix(1.0, clamp(spikeGirth / 0.055, 0.28, 1.0) * (jet ? 0.30 : mix(1.0, 0.60, spikeSharp)), onSpike);
+        vec4 big = billows(own(p));
+        float calm = calmHere * (1.0 - onSpike);   // a spike keeps the billows even where it grows from a smooth mass, or it turns to a shard${S(`
+        float clay = clayHere * (1.0 - onSpike);   // and it is never stone
+        clayEdge = clay;`)}
+        depth += ((big.r - LEVEL.r) * 0.72 * BILLOW * mix(1.0, CALM_BILLOW, calm) ${S('* mix(1.0, CLAY_BILLOW, clay) ')}+ (big.a - 0.5) * UNDULATE * mix(1.0, CALM_SWELL, calm)) * thin;
+        float ride = smoothstep(-0.16, -0.03, depth);                    // smaller ones only where a larger one is
+        float grainy = ${S('GRAIN * mix(REST, 1.0, max(onSpike, lensHere)) * max(0.0, 1.0 - clay - calm * (1.0 - CALM_GRAIN));   // stone has no grain; the rest of the body keeps a share of its own; spikes and the flat forms keep all of theirs', 'GRAIN * mix(1.0, CALM_GRAIN, calm);')}
+        depth += ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * ride * grainy * thin * mix(1.0, mix(0.7, 1.2, slight), onSpike);
+        depth = mix(depth, max(depth, -whole - 0.35 * spikeGirth), onSpike);   // a fold between billows takes a third of a spike's thickness at most, so it never cuts one through
+        fold = mix(1.0, mix(0.72, 1.0, smoothstep(0.48, 0.72, big.g)) * mix(0.90, 1.0, smoothstep(0.46, 0.72, big.b)), grainy);
+        if (fine && depth > -0.07${S(' && clay < 0.95')}) {
+          vec4 small = texture(pattern, own(p) * 1.9 + vec3(time * 0.004, -time * 0.018, 0.0));
+          float soft = ${S('mix(1.0 - CRISP + CALM_SOFT * calm, CLAY_SOFT * (1.0 - FIRM), clay)', '1.0 - CRISP + CALM_SOFT * calm')};
+          depth += ((small.g - LEVEL.g) * 0.060 + (small.b - LEVEL.b) * 0.028) * (0.7 + 0.3 * CRISP) * ${S('(1.0 - clay) * mix(0.25 * mix(REST, 1.0, max(onSpike, lensHere)), 1.0, grainy)', 'mix(0.25, 1.0, grainy)')} * mix(thin, 1.0, 0.4) * mix(1.0, mix(0.45, 1.6, slight), onSpike);   // a long spike wears more of the fine grain, so its sides are cloud and not flat faces
+          depth += (small.a - 0.5) * 0.40 * soft * soft * (1.0 - smoothstep(0.0, 0.25, depth));   // a soft cloud frays into wisps at the edge
+          fold *= mix(1.0, mix(0.93, 1.0, smoothstep(0.48, 0.72, small.g)), grainy);
+        }
+        return depth;
+      }
+      // How much cloud there is at a point of that depth: 0 none .. 1 solid
+      float amountFrom(float depth) {
+        float soft = ${S('mix(1.0 - CRISP + CALM_SOFT * calmHere, CLAY_SOFT * (1.0 - FIRM), clayEdge)', '1.0 - CRISP + CALM_SOFT * calmHere')} + CONE_SOFT * softHere;
+        float edge = mix(0.020, 0.30, soft * soft);
+        float mist = mix(1.0, 0.35, soft * soft);                        // a soft cloud is thin near its edge
+        return smoothstep(0.0, edge, depth) * mix(mist, 1.0, smoothstep(0.08, 0.24, depth));   // and solid at its core
+      }
+
+      // What stands in the way of the light over one of its steps. Where the cloud has thinned to vapour it stops less.
+      float shadeOver(vec3 p, bool fine, float step_) {
+        float fold, thin, d = skinOver(p, step_, false, thin);
+        return max(amountFrom(depthFrom(p, d, 1e9, fine, fold)) * (1.0 - vapourHere), min(thin, 1.0));
+      }
+      // --- Part 3: the light ---
+      const float THICKNESS   = 26.0;                 // how quickly the cloud blocks light
+      const float KICK        = ${number(KICK)};
+      uniform float darkBelow;                  // how much of the dark underneath is kept: 1 all of it, 0 almost none
+      const float BELOW_LIGHT = 0.36;           // with none kept: how strong the light from below is, against the sun's
+      const vec2  BELOW_FACES = vec2(0.55, -0.70);   // it reaches what faces this far upward a little, and what faces this far downward in full
+      const vec2  BELOW_LOW   = vec2(0.50, -0.45);   // and by height: none this far above the cloud's middle, all of it this far below
+      const float CREVICE_GLOW = 0.90;   // a spike that has climbed out of a dark crevice stands in the open: this much of the whole sky's light reaches it there, whatever hangs over the crevice
+      const float SPIKE_LIT    = 0.34;   // and this much sunlight finds it, come round the body through the thin air
+      const float CREASE_DARK = ${number(CREASE_DARK)};
+
+      vec3 lightAt(vec3 p, vec3 sight, float amount, float inFold) {
+        // what form() found here, taken before the sums below look at other points
+        float gap = creaseGap, onSpike = 1.0 - smoothstep(-0.02, 0.02, spikeEdge - bodyEdge);${S(`
+        float clay = clayEdge, beyond = 0.0;   // how much stone there is here; and what stands in the sun's way further off than the stone's own skin`)}
+        float sharp = spikeSharp, standsOut = smoothstep(0.0, 0.11, bodyEdge), calm = calmHere, leftDark = onSpike * smoothstep(0.0, 0.10, bodyEdge);
+        float clear = mix(1.0, smoothstep(-0.10, 0.08, crownEdge), step(0.001, spikeCone.x));   // a fat cone is as dark as its hollow until it rises above the masses beside it
+        leftDark *= mix(1.0, clear * mix(CONE_LIT.y, CONE_LIT.x, smoothstep(0.03, 0.09, spikeGirth)), step(0.001, spikeCone.x));
+        float rootShade = mix(1.0, mix(0.55, 1.0, smoothstep(0.0, 0.14, bodyEdge)), onSpike);   // a spike is darker where it leaves the body
+        vec3 facing = normalize(mix(normalize(p - HEART), outHere, 0.7));   // each mass is lit by its own roundness
+        // A spike takes the light of the cloud it grows from at its root, and comes to its own roundness as it
+        // reaches out, so it reads as that cloud drawn out to a point.
+        facing = normalize(mix(facing, normalize(spikeSide + 1e-5), onSpike * mix(mix(0.2, 0.4, sharp), 0.78, standsOut)));
+        // toward the sun: how much cloud is in the way
+        float blocked = 0.0, reach = 0.0, stride = 0.03;
+        for (int i = 0; i < 6; i++) {
+          reach += stride;
+          ${S('float shade = shadeOver(p + SUN_FROM * reach, i < 2, stride) * stride; blocked += shade; if (i >= 2) beyond += shade;', 'blocked += shadeOver(p + SUN_FROM * reach, i < 2, stride) * stride;')}   // the nearest steps see the fine detail
+          stride *= 1.6;
+        }
+        blocked *= THICKNESS * mix(0.6, 1.5, DARK);
+        // looking toward the sun through thin cloud, the light comes straight on: a bright rim
+        float toward = dot(SUN_FROM, sight);
+        float rim = 1.0 + 0.25 * (0.4375 / pow(1.5625 - 1.5 * toward, 1.5) - 0.19);
+        // light that bounces around inside keeps a cloud bright, so it fades in three stages
+        float sun = (exp(-blocked) * rim + 0.5 * exp(-blocked * 0.25) * mix(1.0, rim, 0.4) + 0.25 * exp(-blocked * 0.06)) / 1.75;
+        sun *= 1.0 + 0.30 * (1.0 - amount);                                 // thin edges let light through and glow
+        sun *= mix(1.0, smoothstep(-0.95, 0.45, dot(facing, SUN_FROM)), DARK * 0.9);   // the side turned from the sun is dark
+        // from the open sky above: less under an overhang, less on the underside
+        float above = shadeOver(p + vec3(0.0, 0.09, 0.0), false, 0.09) * 0.09 + shadeOver(p + vec3(0.0, 0.30, 0.0), false, 0.21) * 0.21;
+        float lift = 1.0 - darkBelow;
+        float open = exp(-above * THICKNESS * 0.35) * mix(mix(mix(0.80, 0.08, DARK), 1.0, smoothstep(-0.35, 1.45, p.y)), 1.0, lift)
+                   * mix(mix(0.50, 1.0, 0.5 + 0.5 * facing.y), 1.0, lift);
+        float below = lift * BELOW_LIGHT * smoothstep(BELOW_FACES.x, BELOW_FACES.y, facing.y) * smoothstep(BELOW_LOW.x, BELOW_LOW.y, p.y - HEART.y);
+        open = mix(open, mix(0.60, 1.0, 0.5 + 0.5 * facing.y), CREVICE_GLOW * leftDark);
+        sun = max(sun, SPIKE_LIT * (spikeCone.x > 0.0 ? 0.72 : 1.0) * leftDark * mix(0.45, 1.0, smoothstep(-0.7, 0.7, dot(facing, SUN_FROM))));   // by its own roundness, so it keeps its form
+        // a faint second light, from the front and below
+        vec3 kickFrom = normalize(vec3(-SUN_FROM.x, -0.35, -SUN_FROM.z * 0.4 + 0.6));
+        float kick = pow(max(0.0, dot(facing, kickFrom)), 1.4) * (1.0 - 0.5 * amount) * exp(-above * THICKNESS * 0.2);
+        // the floor of a crevice sits darker; a spike standing in it is as dark as the crevice at its root and
+        // comes into the light as it reaches out
+        float crease = mix(mix(mix(CREASE_DARK, 1.0, CALM_CREASE * calm), 1.0, smoothstep(0.0, 0.11, gap)), 1.0, onSpike * standsOut * clear) * rootShade;
+        // what stands out of the cloud is open to the sky all round, so the light of the shade reaches it more freely
+        float exposed = 1.0 + EXPOSED * onSpike * standsOut * clear;
+        ${S('vec3 lit =', 'return')} ((SUN_LIGHT * (sun * 1.25 + below) + SKY_LIGHT * open * 0.50 * exposed) * inFold + SKY_LIGHT * kick * KICK * exposed) * crease;   // folds between billows sit darker too${S(`
+        // Stone is a notch below white, and light glides over it: along its turning edges a broad glow in the
+        // colour of the sky that lies behind them, and where it turns the sun toward the eye a softer sheen. Both
+        // follow its true slope, so they run over the shoulders and break off at the seams.
+        lit *= mix(1.0, CLAY_TONE, clay);
+        if (clay > 0.0 && haveOut > 0.5) {
+          float lies = clay * sheenBand * smoothstep(0.0, 0.06, gap);
+          vec3 skyThere = pow(mix(SKY_BOTTOM, SKY_TOP, smoothstep(-0.2, 0.8, reflect(sight, trueOut).y)), vec3(2.2)) + SKY_LIGHT * 0.3;   // the sky's own colour, and never quite dark
+          lit += skyThere * GLOW * GLOW_FULL * lies * pow(1.0 - max(dot(trueOut, -sight), 0.0), 3.0) * exp(-above * THICKNESS * 0.15);
+          lit += SUN_LIGHT * SHEEN_TINT * SHEEN * SHEEN_FULL * lies * pow(max(dot(trueOut, normalize(SUN_FROM - sight)), 0.0), SHEEN_BROAD) * exp(-beyond * THICKNESS * mix(0.6, 1.5, DARK));
+        }
+        return lit;`)}
+      }
+
+      // --- Looking at it ---
+      const vec3  EYE        = vec3(${EYE.map(number)});
+      const vec3  LOOK_AT    = vec3(${LOOK_AT.map(number)});
+      const float VIEW_WIDTH = ${number(VIEW_WIDTH)};
+      const vec3  ROOM_LOW   = vec3(-2.4, -1.30, -1.8); // the space the cloud lives in
+      const vec3  ROOM_HIGH  = vec3( 2.4,  2.80,  1.8);
+      const float STEP       = 0.018;                   // how finely the cloud is examined along each line of sight
+      const float SPIKE_STEP = 0.008;                   // and how finely where a spike is near, so thin tips are not stepped over
+
+      float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+      void main() {
+        vec2 at = (gl_FragCoord.xy - 0.5 * frame) / min(frame.x, frame.y);
+        vec3 ahead = normalize(LOOK_AT - EYE);
+        vec3 right = normalize(cross(ahead, vec3(0.0, 1.0, 0.0)));
+        vec3 sight = normalize(ahead + (at.x * right + at.y * cross(right, ahead)) * VIEW_WIDTH);
+
+        // the sky behind: one colour low down, another overhead
+        vec3 behind = mix(SKY_BOTTOM, SKY_TOP, smoothstep(0.0, 1.0, gl_FragCoord.y / frame.y));
+
+        vec3 along = sight + vec3(lessThan(abs(sight), vec3(1e-6))) * 1e-6;   // never divide by exactly nothing
+        vec3 a = (ROOM_LOW - EYE) / along, b = (ROOM_HIGH - EYE) / along;
+        vec3 lo = min(a, b), hi = max(a, b);
+        float near = max(max(lo.x, lo.y), lo.z), far = min(min(hi.x, hi.y), hi.z);
+
+        vec3 seen = vec3(0.0);   // light gathered from the cloud
+        float through = 1.0;     // how much of the sky still shows through
+        if (far > near) {
+          float t = near + STEP * grain(gl_FragCoord.xy + tick * 5.588);${S(`
+          bool cameIn = true; int slopes = 0, lands = 0; float depthWas = -1.0, strideWas = STEP; haveOut = 0.0; sheenBand = 1.0; mistPair = 0.0;`)}
+          for (int i = 0; i < 220 && t < far && through > 0.01; i++) {
+            vec3 p = EYE + sight * t;
+            form(p);
+            if (clearAir > STEP) { t += clearAir; continue; }                   // empty air: stride across it
+            float pace = spikeEdge < 0.03 ? SPIKE_STEP : STEP;
+            float inFold;
+            float depth = depthFrom(p, bodyEdge, spikeEdge, true, inFold);
+${S(`            if (depth <= 0.0) {
+              // Mist lies in the seams, low between the masses, and drifts up out of them: weightless, a thing apart
+              // from the stone beside it, and lit as vapour is, by the sky and the sun through it.
+              float stride = max(pace, -depth * 0.3);
+              cameIn = true;
+              if (MIST > 0.0 && mistPair > 0.01 && bodyEdge > 0.0 && bodyEdge < MIST_HIGH && creaseGap < MIST_WIDE) {
+                stride = min(stride, 0.03);
+                float wisp = texture(pattern, own(p) * 1.4 - vec3(0.0, time * 0.025, 0.0)).a;
+                float mist = MIST * smoothstep(0.15, 0.75, mistPair) * (1.0 - smoothstep(0.05, MIST_WIDE, creaseGap)) * (1.0 - smoothstep(0.03, MIST_HIGH, bodyEdge)) * smoothstep(0.32, 0.68, wisp) * smoothstep(0.02, 0.10, spikeEdge);
+                if (mist > 0.001) {
+                  float passMist = exp(-mist * MIST_THICK * stride), forward = pow(max(0.0, dot(SUN_FROM, sight)), 3.0);
+                  vec3 mistLight = SKY_LIGHT * (0.55 + 0.35 * outHere.y) + SUN_LIGHT * (0.25 + 0.45 * smoothstep(-0.4, 0.7, dot(outHere, SUN_FROM)) + 0.35 * forward);
+                  seen += through * (1.0 - passMist) * mistLight * mix(0.35, 1.0, smoothstep(-0.20, 0.02, crownEdge));   // dim deep in its seam, brighter as it rises out
+                  through *= passMist;
+                }
+              }
+              depthWas = depth; strideWas = stride;
+              t += stride; continue;
+            }
+            // Stone has no grain to hide how finely the line of sight is stepped along. So where it comes into stone,
+            // it goes back to where it crossed the surface and starts from just inside: every line then looks at the
+            // stone at the same depths, and its skin is even.
+            if (lands < 2 && depthWas <= 0.0 && clayEdge > 0.05) {
+              float back = strideWas * depth / (depth - depthWas) - 0.25 * STEP;
+              lands++; depthWas = 1.0;
+              if (back > 0.0) { t -= back; continue; }
+            }
+`, `            if (depth <= 0.0) { t += max(pace, -depth * 0.3); continue; }       // near the cloud: smaller strides
+`)}            float inside = smoothstep(0.0, 0.016, -spikeEdge);
+            float amount = max(amountFrom(depth) * (1.0 - vapourHere * (1.0 - smoothstep(-0.02, 0.02, bodyEdge - spikeEdge))), inside * 0.30 * spikeSharp * (1.0 - spikeJet));   // the thin end of a finer peak holds together
+            // a jet thins away toward its tip, patchily, and fades as a whole
+            float thins = max(spikeJet * VAPOUR * smoothstep(VAPOUR_FROM, 1.0, spikeAlong) * mix(0.6, 1.4, spikeWisp), spikeCone.x * mix(0.15, 1.0, smoothstep(spikeCone.z, 1.0, spikeAlong)) * mix(0.45, 1.5, spikeWisp));
+            amount *= mix(1.0, (1.0 - min(thins, 1.0)) * spikeShows, smoothstep(0.0, 0.05, bodyEdge) * (1.0 - smoothstep(-0.02, 0.02, spikeEdge - bodyEdge)));
+${S(`            if (amount <= 0.0) { t += pace; continue; }
+            // the stone's true slope, found once where the line of sight comes into it, and once more if it leaves and comes in again
+            if (cameIn && slopes < 2 && clayEdge > 0.05 && (SHEEN > 0.0 || GLOW > 0.0)) {
+              float calmWas = calmHere, vapourWas = vapourHere, clayWas = clayHere, lensWas = lensHere, mistWas = mistPair, thin_;
+              const float BESIDE = 0.015;
+              trueOut = normalize(vec3(skinOver(p + vec3(BESIDE, 0.0, 0.0), 0.0, false, thin_), skinOver(p + vec3(0.0, BESIDE, 0.0), 0.0, false, thin_), skinOver(p + vec3(0.0, 0.0, BESIDE), 0.0, false, thin_)) - bodyEdge + 1e-7);
+              calmHere = calmWas; vapourHere = vapourWas; clayHere = clayWas; lensHere = lensWas; mistPair = mistWas;
+              sheenBand = mix(0.45, 1.0, smoothstep(0.38, 0.62, texture(pattern, own(p) * 0.21 + time * vec3(0.0031, 0.0017, -0.0023)).a));
+              haveOut = 1.0; slopes++; cameIn = false;
+            }
+`)}            float pass = exp(-amount * THICKNESS * pace);
+            seen += through * (1.0 - pass) * lightAt(p, sight, amount, inFold);
+            through *= pass;
+            t += pace;
+          }
+        }
+        seen = seen / pow(1.0 + pow(seen, vec3(3.5)), vec3(1.0 / 3.5));     // a gentle roll-off, so the whites keep their shading
+        vec3 colour = pow(seen + through * pow(behind, vec3(2.2)), vec3(1.0 / 2.2));
+        colour += (grain(gl_FragCoord.yx + tick * 3.3) - 0.5) / 255.0;       // hides banding in smooth tones
+        result = vec4(colour, 1.0);
+      }`;
+
+    // Everything the drawing system holds is made here, so it can be made again if the device takes it away.
+    let pattern, cloud, table;
+    const send = {};
+    function setUp() {
+      try {
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        pattern = makePattern(); cloud = program(CLOUD);
+        table = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, table);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, SPIKES, 2);
+        for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, name, value);
+        gl.activeTexture(gl.TEXTURE0);
+      } catch (e) { stop('The cloud could not be set up on this device: ' + e.message); return false; }
+      if (!pattern) { stop('This device could not make the detail pattern the cloud needs.'); return false; }
+      gl.useProgram(cloud);
+      for (const name of ['frame', 'time', 'tick', 'setBall', 'turned', 'skin', 'seed', 'seedMore', 'lensAt', 'lensLine', 'lensMore', 'lensSide', 'bendNow', 'mouth', 'hand', 'darkBelow',
+                          ...(SMOOTH ? ['mouthWas'] : []), ...(LIVE ? ['SKY_TOP', 'SKY_BOTTOM', 'SUN_LIGHT', 'SKY_LIGHT', 'SHEEN_TINT', 'REST', 'FIRM', 'VOLUMES', 'MIST', 'SHEEN', 'GLOW'] : [])])
+        send[name] = gl.getUniformLocation(cloud, name);
+      gl.uniform1i(gl.getUniformLocation(cloud, 'pattern'), 0);
+      gl.uniform1i(gl.getUniformLocation(cloud, 'spikeTable'), 1);
+      return true;
+    }
+    if (!setUp()) return;
+    document.body.style.background = SKY.page;
+
+    // ---------- The loop ----------
+    const asked = new URLSearchParams(location.search);
+    let darkBelow = asked.get('dark') === null ? clamp(LOOK.dark, 0, 1) : Math.max(0, Math.min(1, +asked.get('dark')));   // for testing: ?dark= fixes it
+    // The viewer turns the cloud by hand, if the page carries the turning (turn.js). The finger is taken to hold
+    // the cloud about where its surface is, so what is under the finger follows it.
+    const HOLD_AT = 0.80;   // how far from its heart, in the cloud's own measure
+    const turning = typeof Turning === 'undefined' ? null : Turning.start(canvas, { radius: () => HOLD_AT / (VIEW_WIDTH * Math.hypot(EYE[0] - LOOK_AT[0], EYE[1] - LOOK_AT[1], EYE[2] - LOOK_AT[2])) * Math.min(canvas.clientWidth, canvas.clientHeight) });
+    if (turning && asked.get('turned')) {   // for testing: a pose, in degrees down and right, or as the four numbers a turning is written down in
+      const given = asked.get('turned').split(',').map(Number);
+      if (given.length === 4) turning.set(Turning.fromFour(given));
+      else turning.turnBy((given[0] || 0) * Math.PI / 180, (given[1] || 0) * Math.PI / 180);
+    }
+    const askedSharpness = asked.get('sharpness');   // for testing: fixes the sharpness
+    const askedMoment = asked.get('moment');         // for testing: holds the cloud still at that many seconds; two numbers hold the clock of the masses and the clock of the surface apart
+    const heldAt = askedMoment ? askedMoment.split(',').map(Number) : null;
+    const fullSharpness = Math.min(window.devicePixelRatio || 1, LIVE ? Math.min(START_SHARPNESS, 1.5) : START_SHARPNESS);   // a little coarser where the look can be changed, since that working is slower
+    let sharpness = askedSharpness ? +askedSharpness : fullSharpness;
+
+    function fit() {
+      const w = Math.max(1, Math.round(canvas.clientWidth * sharpness));
+      const h = Math.max(1, Math.round(canvas.clientHeight * sharpness));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    }
+
+    const roots = new Float32Array(SPIKES * 4), tips = new Float32Array(SPIKES * 4), balls = new Float32Array(SETS.length * 4);
+    let last = performance.now(), innerTime = 40, formTime = 20, count = 0, slowSum = 0, slowCount = 0, shown = 0;
+    let steady = 0, patience = STEADY_FOR, raisedAt = -1e9, drawn = '', label = '', next = 0, wasLong = false;
+    let watcher = null;   // is told of each picture, if anything has asked to watch (the readout)
+    let realTime = formTime / MASSES_PACE, looked = 0;   // the real seconds so far, counted apart where the pace can be changed; and how often the look has been
+    function draw(now) {
+      next = requestAnimationFrame(draw);
+      if (!watcher) { picture(now); return; }
+      const began = performance.now();
+      picture(now);
+      watcher(now, performance.now() - began, sharpness, canvas.width, canvas.height);   // the time, how long the page itself worked, the sharpness, the picture's size
+    }
+    function picture(now) {
+      const passed = now - last; last = now;
+      innerTime += Math.min(passed, 100) / 1000 * INNER_SPEED;   // a long pause never makes the cloud jump
+      formTime  += Math.min(passed, 100) / 1000 * MASSES_PACE;   // the clock of the masses; the spikes take theirs from it
+      realTime  += Math.min(passed, 100) / 1000;
+      if (heldAt) { formTime = heldAt[0]; innerTime = heldAt.length > 1 ? heldAt[1] : heldAt[0]; realTime = formTime / MASSES_PACE; }
+      fit();
+
+      // nothing moving and nothing changed: the picture on screen is already right, so leave it
+      if (turning) { turning.step(now); NOW.hand = turning.matrix(); }
+      const state = [innerTime, formTime, canvas.width, canvas.height, NOW.hand, darkBelow, looked].join();
+      if (state === drawn) return;
+      drawn = state;
+      count++;
+
+      // if the device can't keep up, make the picture coarser; if it has room again, finer
+      const long = passed > PAUSE_MS, pause = long && !wasLong;   // one long gap is a pause; one after another is a slow device
+      wasLong = long;
+      if (pause) { slowSum = 0; slowCount = 0; }               // a pause says nothing about the device
+      else if (count > 15) { slowSum += passed; slowCount++; }
+      if (slowCount === 10) {
+        const average = slowSum / slowCount;
+        if (!askedSharpness && average > SLOW_FRAME_MS && sharpness > 0.5) {
+          sharpness = Math.max(0.5, sharpness * Math.min(0.9, Math.max(0.5, Math.sqrt(SLOW_FRAME_MS / average))));
+          if (count - raisedAt < 300) patience = Math.min(patience * 2, 2000);   // finer didn't hold: wait longer before trying again
+          steady = 0;
+        } else if (!askedSharpness && average < SLOW_FRAME_MS * 0.7 && sharpness < fullSharpness) {
+          if (++steady >= patience) { sharpness = Math.min(fullSharpness, sharpness * 1.15); steady = 0; raisedAt = count; }
+        } else steady = 0;
+        shown = Math.round(1000 / average);
+        slowSum = 0; slowCount = 0;
+      }
+      const text = [shown, canvas.width, canvas.height].join();
+      if (text !== label) { label = text; report({ rate: shown, width: canvas.width, height: canvas.height }); }
+
+      bodyNow(formTime, LIVE ? realTime : undefined);
+      spikesAt(formTime, roots, tips, balls);
+      if (SMOOTH && count === 1) { bodyNow(formTime, LIVE ? realTime : undefined); spikesAt(formTime, roots, tips, balls); }   // the mist of a seam goes by the spikes standing in it, and those are known only once they have been placed: so the first picture is worked out twice
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(send.frame, canvas.width, canvas.height);
+      gl.uniform1f(send.time, innerTime);
+      gl.uniform1f(send.tick, count % 64);
+      { const G = NOW.G; gl.uniformMatrix3fv(send.turned, false, [G[0], G[3], G[6], G[1], G[4], G[7], G[2], G[5], G[8]]); }
+      gl.uniform4f(send.skin, NOW.skin[0], NOW.skin[1], NOW.skin[2], Math.max(0, Math.min(1, NOW.press)));
+      gl.uniform4fv(send.seed, NOW.seeds); gl.uniform4fv(send.seedMore, NOW.more);
+      gl.uniform4fv(send.lensAt, NOW.lensAt); gl.uniform4fv(send.lensLine, NOW.lensLine); gl.uniform4fv(send.lensMore, NOW.lensMore); gl.uniform4fv(send.lensSide, NOW.lensSide);
+      gl.uniform4fv(send.bendNow, NOW.bend);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, table);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPIKES, 1, gl.RGBA, gl.FLOAT, roots);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1, SPIKES, 1, gl.RGBA, gl.FLOAT, tips);
+      gl.uniform4fv(send.mouth, NOW.mouths);
+      if (SMOOTH) gl.uniform4fv(send.mouthWas, NOW.mouthsWas);
+      if (LIVE) {
+        gl.uniform3fv(send.SKY_TOP, SKY.top); gl.uniform3fv(send.SKY_BOTTOM, SKY.bottom); gl.uniform3fv(send.SUN_LIGHT, SKY.sun); gl.uniform3fv(send.SKY_LIGHT, SKY.light); gl.uniform3fv(send.SHEEN_TINT, SKY.sheen);
+        gl.uniform1f(send.REST, LOOK.rest); gl.uniform1f(send.FIRM, LOOK.firm); gl.uniform1f(send.VOLUMES, LOOK.volumes); gl.uniform1f(send.MIST, LOOK.mist); gl.uniform1f(send.SHEEN, LOOK.sheen); gl.uniform1f(send.GLOW, LOOK.glow);
+      }
+      gl.uniformMatrix3fv(send.hand, false, NOW.hand);   // sent row for column, which undoes it
+      gl.uniform1f(send.darkBelow, darkBelow);
+      gl.uniform4fv(send.setBall, balls);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_3D, pattern);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    next = requestAnimationFrame(draw);
+
+    // A phone can take the drawing system away while the page is in the background, and hand it back later.
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); cancelAnimationFrame(next); });
+    canvas.addEventListener('webglcontextrestored', () => {
+      if (!setUp()) return;
+      drawn = ''; last = performance.now();
+      next = requestAnimationFrame(draw);
+    });
+    // The name of the device's graphics, as the browser gives it. Asked only when something wants to know.
+    let graphics = null;
+    function graphicsName() {
+      if (graphics === null && !gl.isContextLost()) { const more = gl.getExtension('WEBGL_debug_renderer_info'); graphics = String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); }
+      return graphics || 'not known';
+    }
+    return {
+      turning,
+      // the setting, to read or to change: 1 keeps all the dark underneath, 0 almost none
+      darkBelow: to => { if (to !== undefined && isFinite(to)) darkBelow = Math.max(0, Math.min(1, +to)); return darkBelow; },
+      // a number of the look, to read; and, where the cloud was started to allow it, to change while it runs
+      look: (name, to) => {
+        if (LIVE && to !== undefined && isFinite(to) && typeof LOOK[name] === 'number') {
+          LOOK[name] = +to; looked++;
+          if (name === 'pace') MASSES_PACE = Math.max(0.001, LOOK.pace);
+          if (name === 'dark') darkBelow = clamp(LOOK.dark, 0, 1);
+          if (name === 'sky' || name === 'blue') { skyNow(); document.body.style.background = SKY.page; }
+        }
+        return LOOK[name];
+      },
+      // for the readout: `watch` names what is to be told of each picture, and `facts` is what may be asked at any moment
+      watch: told => { watcher = told; },
+      facts: () => ({ sharpness, width: canvas.width, height: canvas.height, form: formTime, inner: innerTime, hand: NOW.hand, doing: turning ? turning.doing() : 'none', lost: gl.isContextLost(), graphics: graphicsName() })
+    };
+  }
+
+  return { start };
+})();
+</script>
+<script>
+// Turning by hand.
+// One finger, or the mouse held down, turns an object any way round, with no limit: the thing under the finger
+// follows it, as if held. Let go while moving and it drifts on and settles. It keeps the pose it is left in.
+// This file knows nothing of what is turned. It listens on one element and hands out a turning; the piece uses
+// that turning as it likes. Two fingers are left alone, for whatever a piece wants them for.
+//
+//   const turning = Turning.start(element, { radius: () => pixels });
+//   each picture:  if (turning.step(now)) ...the pose changed...;  turning.matrix()
+//
+// matrix() gives nine numbers, three rows of three: where a direction fixed on the object now points for the
+// viewer (right, up, toward the viewer). Read by columns it is the same turning undone.
+const Turning = (function () {
+  // ---------- Settings ----------
+  const FOLLOW_S     = 0.05;   // how closely the object follows the finger: it closes two thirds of the gap in this many seconds
+  const DRIFT_S      = 0.60;   // after letting go, the drift loses two thirds of its speed in this many seconds
+  const BRAKE        = 0.40;   // and a steady braking besides (radians a second, each second), so the drift comes to rest and does not creep
+  const FASTEST      = 10.5;   // the fastest drift, in radians a second: a hard flick carries a little under one whole turn
+  const FLICK        = [0.8, 3.0];   // letting go slower than the first leaves no drift, so the object stays where it is put; from the second on, the whole drift
+  const JUDGED_MS    = 100;    // the speed at letting go is judged over the last this many thousandths of a second
+  const STILL_MS     = 80;     // a finger that has rested this long before lifting leaves no drift
+  const ROUND_SHARE  = 0.30;   // with no radius given, the object is taken to reach this share of the element's short side from its middle
+  // ------------------------------
+
+  // The turning about a line (given as a direction whose length is the angle), as three rows of three
+  function about(v) {
+    const a = Math.hypot(v[0], v[1], v[2]);
+    if (a < 1e-9) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const x = v[0] / a, y = v[1] / a, z = v[2] / a, c = Math.cos(a), s = Math.sin(a), t = 1 - c;
+    return [t * x * x + c, t * x * y - s * z, t * x * z + s * y,
+            t * x * y + s * z, t * y * y + c, t * y * z - s * x,
+            t * x * z - s * y, t * y * z + s * x, t * z * z + c];
+  }
+  function times(a, b) {
+    const m = [];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]);
+    return m;
+  }
+  // Small errors gather over thousands of turns; this makes the three rows square to each other again
+  function squared(m) {
+    const unit = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const x = unit([m[0], m[1], m[2]]), z = unit(cross(x, [m[3], m[4], m[5]])), y = cross(z, x);
+    return [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
+  }
+
+  // A turning written down as four numbers, the shortest way that loses nothing, and read back from them
+  function asFour(m) {
+    const sum = m[0] + m[4] + m[8];
+    if (sum > 0) { const s = 0.5 / Math.sqrt(sum + 1); return [(m[7] - m[5]) * s, (m[2] - m[6]) * s, (m[3] - m[1]) * s, 0.25 / s]; }
+    if (m[0] > m[4] && m[0] > m[8]) { const s = 2 * Math.sqrt(1 + m[0] - m[4] - m[8]); return [0.25 * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s]; }
+    if (m[4] > m[8]) { const s = 2 * Math.sqrt(1 + m[4] - m[0] - m[8]); return [(m[1] + m[3]) / s, 0.25 * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s]; }
+    const s = 2 * Math.sqrt(1 + m[8] - m[0] - m[4]);
+    return [(m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25 * s, (m[3] - m[1]) / s];
+  }
+  function fromFour(four) {
+    const l = Math.hypot(four[0], four[1], four[2], four[3]);
+    if (!(l > 0)) return [1, 0, 0, 0, 1, 0, 0, 0, 1];   // four numbers that are no turning: unturned
+    const x = four[0] / l, y = four[1] / l, z = four[2] / l, w = four[3] / l;
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+  }
+
+  function start(element, options) {
+    options = options || {};
+    const radius = () => Math.max(1, options.radius ? options.radius() : ROUND_SHARE * Math.min(element.clientWidth, element.clientHeight));
+    let pose = [1, 0, 0, 0, 1, 0, 0, 0, 1];   // the object's turning so far
+    let owed = [0, 0];        // turning the finger has asked for and the object has not yet made: about the level line, about the upright line
+    let spin = [0, 0];        // the drift after letting go, in radians a second
+    let held = null;          // the finger or mouse button that holds it
+    let down = 0;             // how many are down in all
+    let at = [0, 0], moves = [], last = 0, steps = 0;
+
+    function let_go(drift) {
+      if (drift && moves.length) {
+        const now = performance.now(), recent = moves.filter(m => now - m.t <= JUDGED_MS);
+        if (recent.length && now - recent[recent.length - 1].t <= STILL_MS) {
+          const over = Math.max(now - recent[0].t, 40) / 1000;
+          spin = [recent.reduce((s, m) => s + m.v[0], 0) / over, recent.reduce((s, m) => s + m.v[1], 0) / over];
+          const fast = Math.hypot(spin[0], spin[1]);
+          const u = Math.max(0, Math.min(1, (fast - FLICK[0]) / (FLICK[1] - FLICK[0]))), keep = fast > 0 ? u * u * (3 - 2 * u) * Math.min(fast, FASTEST) / fast : 0;
+          spin = [spin[0] * keep, spin[1] * keep];
+        }
+      }
+      held = null; moves = [];
+    }
+    function pressed(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      down++;
+      if (down > 1) { if (held !== null) let_go(false); return; }   // a second finger: the turning lets go, and leaves the two to the piece
+      held = e.pointerId; at = [e.clientX, e.clientY]; moves = []; spin = [0, 0];   // taking hold stops any drift
+      if (element.setPointerCapture) try { element.setPointerCapture(e.pointerId); } catch (error) {}
+      e.preventDefault();
+    }
+    function moved(e) {
+      if (e.pointerId !== held) return;
+      const r = radius(), v = [(e.clientY - at[1]) / r, (e.clientX - at[0]) / r];   // down tips the near side down; right carries it right
+      at = [e.clientX, e.clientY];
+      owed[0] += v[0]; owed[1] += v[1];
+      moves.push({ t: performance.now(), v });
+      if (moves.length > 40) moves.shift();
+      e.preventDefault();
+    }
+    function lifted(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      down = Math.max(0, down - 1);
+      if (e.pointerId === held) let_go(e.type === 'pointerup');
+    }
+    const heard = [['pointerdown', pressed], ['pointermove', moved], ['pointerup', lifted], ['pointercancel', lifted]];
+    for (const [name, fn] of heard) element.addEventListener(name, fn);
+    // the page must not scroll, zoom or select while a finger turns the object
+    const before = { touchAction: element.style.touchAction, userSelect: element.style.userSelect, webkitUserSelect: element.style.webkitUserSelect, webkitTouchCallout: element.style.webkitTouchCallout };
+    element.style.touchAction = 'none'; element.style.userSelect = 'none'; element.style.webkitUserSelect = 'none'; element.style.webkitTouchCallout = 'none';
+
+    function turn(v) {
+      pose = times(about([v[0], v[1], 0]), pose);
+      if (++steps % 200 === 0) pose = squared(pose);
+    }
+    return {
+      // Call once for each picture, with the time in thousandths of a second. Says whether the pose changed.
+      step(now) {
+        const passed = last ? Math.max(0, (now - last) / 1000) : 0; last = now;
+        let changed = false;
+        if (Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6) {
+          const share = passed > 0 ? 1 - Math.exp(-passed / FOLLOW_S) : 0, v = [owed[0] * share, owed[1] * share];
+          owed = [owed[0] - v[0], owed[1] - v[1]];
+          if (Math.abs(owed[0]) + Math.abs(owed[1]) < 2e-4) { v[0] += owed[0]; v[1] += owed[1]; owed = [0, 0]; }
+          if (v[0] || v[1]) { turn(v); changed = true; }
+        }
+        const fast = Math.hypot(spin[0], spin[1]);
+        if (held === null && fast > 0) {
+          // the drift over the time passed, worked out whole, so a slow device ends where a quick one does
+          const drag = BRAKE * DRIFT_S, rest = DRIFT_S * Math.log((fast + drag) / drag), t = Math.min(passed, rest);
+          const far = (fast + drag) * DRIFT_S * (1 - Math.exp(-t / DRIFT_S)) - drag * t;
+          const now_ = passed >= rest ? 0 : (fast + drag) * Math.exp(-t / DRIFT_S) - drag;
+          if (far > 0) { turn([spin[0] / fast * far, spin[1] / fast * far]); changed = true; }
+          spin = [spin[0] / fast * now_, spin[1] / fast * now_];
+        }
+        return changed;
+      },
+      matrix() { return pose; },
+      held() { return held !== null; },
+      // What it is doing now: 'drag' while a finger holds it, 'drift' while it still moves after one, 'idle' at rest
+      doing() { return held !== null ? 'drag' : Math.hypot(spin[0], spin[1]) > 0 || Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6 ? 'drift' : 'idle'; },
+      // Turns it at once: down by one angle, then right by another (in radians). For a piece that sets a pose.
+      turnBy(down_, right) { pose = times(about([0, right, 0]), times(about([down_, 0, 0]), pose)); },
+      // Sets the pose outright, from nine numbers as matrix() gives them
+      set(m) { pose = squared(m); owed = [0, 0]; spin = [0, 0]; },
+      stop() {
+        for (const [name, fn] of heard) element.removeEventListener(name, fn);
+        Object.assign(element.style, before);
+      }
+    };
+  }
+
+  return { start: start, about: about, times: times, asFour: asFour, fromFour: fromFour };
+})();
+</script>
+<script>
+// The readout: notes on how the page is running, for finding a fault on a device that is not at hand.
+// It is off unless the page's address asks for it: ?readout shows it, ?readout=quiet keeps the notes and shows nothing.
+// About once a second it notes how many pictures were drawn, the longest wait between two, the longest the page
+// itself worked on one, how many finger moves arrived, and the sharpness. It notes the moment of anything that may
+// matter: the page hidden or shown, the drawing system taken away or handed back, the page or the picture changing
+// size, an error, and each picture that took very long, with the pose and the clocks, so the same picture can be set
+// up again. Of the long pictures it keeps the latest, and apart from them the longest of the whole visit.
+// The notes stay on the device, in the browser's own store for this page, and are sent nowhere. A few earlier
+// visits are kept beside the one running, so a visit that ended badly can be read on the next.
+//
+//   const readout = Readout.start(canvas, quiet);     before the piece starts
+//   const piece = Storm.start(canvas, readout.told);  so a piece that could not start is noted too
+//   readout.watch(piece);                             it needs piece.watch(fn) and piece.facts()
+const Readout = (function () {
+  // ---------- Settings ----------
+  const SECONDS_KEPT  = 180;   // the latest seconds kept, one line to a second
+  const MOMENTS_KEPT  = 200;   // the latest moments kept
+  const LONGS_KEPT    = 60;    // the latest long pictures kept
+  const WORST_KEPT    = 20;    // and the longest of the whole visit, kept apart, so a long visit does not lose them
+  const LONG_MS       = 120;   // a picture the viewer waited longer than this for is a long one
+  const VISITS_KEPT   = 4;     // earlier visits kept beside the one running
+  const WORTH_KEEPING = 3;     // a visit of fewer seconds than this is dropped, unless something went wrong in it
+  const SAME_WITHIN_S = 2;     // the same kind of change again within this goes on the one line (a page changes size many times as a bar slides away)
+  const LOOK = `
+    .readout { position: fixed; left: calc(8px + env(safe-area-inset-left)); top: calc(6px + env(safe-area-inset-top)); z-index: 2; max-width: calc(100vw - 16px);
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font: 11px/1.3 ui-monospace, Menlo, Consolas, monospace; color: rgba(255, 255, 255, 0.66);
+      pointer-events: none; user-select: none; -webkit-user-select: none; }
+    .readout span { flex-basis: 100%; }
+    .readout button { pointer-events: auto; font: inherit; color: inherit; background: rgba(18, 20, 24, 0.35); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 6px; padding: 6px 10px; }
+    .readout-notes { position: fixed; left: 8px; right: 8px; top: calc(74px + env(safe-area-inset-top)); bottom: 28%; z-index: 2; box-sizing: border-box; padding: 8px; border-radius: 8px;
+      overflow: auto; -webkit-overflow-scrolling: touch; white-space: pre; font: 11px/1.35 ui-monospace, Menlo, Consolas, monospace; color: #E4E6EA; background: rgba(18, 20, 24, 0.86);
+      user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+    .readout-notes[hidden] { display: none; }`;
+  // ------------------------------
+  const KEY = 'readout:' + location.pathname;
+  const short = (value, places) => +(+value).toFixed(places === undefined ? 2 : places);
+  const wentWrong = moment => moment[1] === 'surface lost' || moment[1] === 'error' || moment[1] === 'no start';
+  const worth = visit => visit && Array.isArray(visit.seconds) && Array.isArray(visit.moments) && (visit.seconds.length >= WORTH_KEEPING || visit.open || visit.moments.some(wentWrong));
+
+  function start(canvas, quiet) {
+    const began = performance.now(), since = () => short((performance.now() - began) / 1000);
+    let store = 'ok';   // whether the browser lets the notes be kept
+    const read = name => { try { return JSON.parse(localStorage.getItem(KEY + name)); } catch (e) { store = 'notes not read (' + e.name + ')'; return null; } };
+    const write = (name, value) => { try { localStorage.setItem(KEY + name, JSON.stringify(value)); store = 'ok'; } catch (e) { store = 'notes not saved (' + e.name + ')'; } };
+
+    // the visit before this one joins the earlier ones, if it is worth keeping
+    let past = read(':past');
+    if (!Array.isArray(past)) past = [];
+    const before = read(':now');
+    if (worth(before)) { past.unshift(before); past = past.slice(0, VISITS_KEPT); write(':past', past); }
+
+    const view = () => window.visualViewport ? [short(visualViewport.width, 1), short(visualViewport.height, 1), short(visualViewport.scale, 3)].join('x') : 'none';
+    const page = () => innerWidth + 'x' + innerHeight;
+    const visit = { at: new Date().toISOString(), quiet: !!quiet, open: true, showing: !document.hidden, ran: 0, store,
+      head: { browser: navigator.userAgent, screen: screen.width + 'x' + screen.height, density: short(window.devicePixelRatio || 1, 3), page: page(), view: view(), picture: '', sharpness: 0, graphics: '' },
+      seconds: [], moments: [], longs: [], worst: [] };
+
+    let facts = null;   // what the piece says of itself, once it is watched
+    // where the cloud is: what the hand is doing, the two clocks, the turning as four numbers, the sharpness
+    function where() {
+      if (!facts) return [];
+      const f = facts(), turned = typeof Turning === 'undefined' ? f.hand : Turning.asFour(f.hand);
+      return [f.doing, short(f.form), short(f.inner), turned.map(v => short(v, 4)).join(','), short(f.sharpness, 3), f.lost ? 'surface gone' : 'surface there'];
+    }
+    function note(name, ...more) {
+      visit.moments.push([since(), name, ...more]);
+      if (visit.moments.length > MOMENTS_KEPT) visit.moments.shift();
+    }
+    // a change that may come many times in a row is one line: from what, to what, how many times, until when
+    const latest = {};
+    function change(name, from, to) {
+      const line = latest[name], t = since();
+      if (line && t - line[5] <= SAME_WITHIN_S) { line[3] = to; line[4]++; line[5] = t; }
+      else { note(name, from, to, 1, t); latest[name] = visit.moments[visit.moments.length - 1]; }
+    }
+    function save() { visit.ran = Math.round(since()); visit.store = store; write(':now', visit); visit.store = store; }
+
+    // ---------- Each picture, and each second ----------
+    let pictures = 0, wait = 0, work = 0, moves = 0, lastPicture = 0, lastSecond = 0, sharp = 0, size = '';
+    let excuse = 'at the start';   // why the next wait may be long through no fault of the picture: the first one, the return from being hidden, the drawing system handed back
+    function pictured(now, worked, sharpness, wide, high) {
+      const waited = lastPicture ? now - lastPicture : 0;
+      lastPicture = now; pictures++;
+      if (waited > wait) wait = waited;
+      if (worked > work) work = worked;
+      const sharpNow = short(sharpness, 3), sizeNow = wide + 'x' + high;
+      if (sharpNow !== sharp) { if (sharp) note('sharpness', sharp, sharpNow); sharp = sharpNow; }
+      if (sizeNow !== size) { if (size) change('picture size', size, sizeNow); else visit.head.picture = sizeNow; size = sizeNow; }
+      if (waited > LONG_MS) {
+        const long = [since(), Math.round(waited), Math.round(worked), ...where(), excuse];
+        visit.longs.push(long);
+        if (visit.longs.length > LONGS_KEPT) visit.longs.shift();
+        if (!excuse) {   // the longest of the visit, longest first
+          const worst = visit.worst;
+          if (worst.length < WORST_KEPT || waited > worst[worst.length - 1][1]) { worst.push(long); worst.sort((a, b) => b[1] - a[1]); if (worst.length > WORST_KEPT) worst.pop(); }
+        }
+      }
+      if (waited) excuse = '';
+    }
+    function second() {
+      // with no picture this second, the wait is the one still running
+      const waiting = pictures || !lastPicture ? wait : Math.max(wait, performance.now() - lastPicture);
+      const t = since(), rate = short(pictures / Math.max(t - lastSecond, 0.5), 1);   // a page hard at work is not always told of each second on time, so the speed goes by the time that really passed
+      lastSecond = t;
+      const row = [short(t, 1), pictures, Math.round(waiting), Math.round(work), moves, sharp], last = visit.seconds[visit.seconds.length - 1];
+      if (!pictures && !moves && last && !last[1] && !last[4]) { last[2] = row[2]; last[6] = row[0]; }   // seconds with nothing in them run together as one line, so they never push the telling ones out
+      else { visit.seconds.push(row); if (visit.seconds.length > SECONDS_KEPT) visit.seconds.shift(); }
+      if (line) line.textContent = rate + ' pictures/s · wait ' + row[2] + ' ms · work ' + row[3] + ' ms · sharpness ' + sharp + ' · ' + (store === 'ok' ? 'notes kept' : store) + (past.length ? ' · ' + past.length + ' earlier' : '');
+      pictures = 0; wait = 0; work = 0; moves = 0;
+      save();
+    }
+    setInterval(second, 1000);
+
+    // ---------- The moments ----------
+    document.addEventListener('visibilitychange', () => { visit.showing = !document.hidden; if (document.hidden) excuse = 'after being hidden'; note(document.hidden ? 'hidden' : 'shown'); save(); });
+    addEventListener('pagehide', e => { note('page left', e.persisted ? 'kept by the browser' : ''); visit.open = false; save(); });
+    addEventListener('pageshow', e => { if (e.persisted) { visit.open = true; note('page back'); save(); } });
+    canvas.addEventListener('webglcontextlost', e => { note('surface lost', e.statusMessage || '', ...where()); save(); });
+    canvas.addEventListener('webglcontextrestored', () => { excuse = 'after the surface came back'; note('surface back'); save(); });
+    addEventListener('error', e => { note('error', String(e.message), String(e.filename || '').split('/').pop() + ':' + (e.lineno || 0)); save(); });
+    addEventListener('unhandledrejection', e => { note('error', String(e.reason && e.reason.message || e.reason)); save(); });
+    let pageNow = page(), viewNow = view();
+    addEventListener('resize', () => { const to = page(); if (to !== pageNow) { change('page size', pageNow, to); pageNow = to; } });
+    if (window.visualViewport) visualViewport.addEventListener('resize', () => { const to = view(); if (to !== viewNow) { change('view', viewNow, to); viewNow = to; } });
+    // the finger: moves are counted; a finger the device takes for itself, or a hold that ends with no lift, is a moment
+    const lifted = new Set();
+    canvas.addEventListener('pointermove', () => { moves++; }, { passive: true });
+    canvas.addEventListener('pointerup', e => { lifted.add(e.pointerId); });
+    canvas.addEventListener('pointercancel', e => { lifted.add(e.pointerId); note('finger taken', ...where()); });
+    canvas.addEventListener('lostpointercapture', e => { if (!lifted.delete(e.pointerId)) note('hold lost', ...where()); });
+
+    // ---------- The notes, written out ----------
+    function written() {
+      const all = [visit].concat(past), out = [document.title + ' readout, ' + all.length + (all.length > 1 ? ' visits, newest first' : ' visit')];
+      all.forEach((v, n) => {
+        const head = v.head || {};
+        out.push('', '=== visit ' + (n + 1) + (n ? '' : ' (running now)') + ' ===',
+          'started ' + v.at + ', ran ' + v.ran + ' s' + (v.quiet ? ', quiet' : '') + (n ? ', ended: ' + (v.open ? 'NOT closed, the page was ' + (v.showing ? 'showing' : 'hidden') : 'closed properly') : ''),
+          'browser: ' + head.browser,
+          'screen ' + head.screen + ', density ' + head.density + ', page ' + head.page + ', view ' + head.view,
+          'picture ' + head.picture + ' at sharpness ' + head.sharpness + ', graphics: ' + head.graphics,
+          'store: ' + v.store,
+          'moments (seconds from the start; what; more):');
+        (v.moments || []).forEach(m => out.push('  ' + m.join(' | ')));
+        out.push('longest pictures of the visit, longest first (seconds from the start | wait ms | work ms | hand | masses clock | surface clock | turning | sharpness | surface):');
+        (v.worst || []).forEach(l => out.push('  ' + l.join(' | ')));
+        out.push('latest long pictures (the same):');
+        (v.longs || []).forEach(l => out.push('  ' + l.join(' | ')));
+        out.push('about each second (seconds from the start; pictures since the line before; longest wait ms; longest work ms; finger moves; sharpness):');
+        (v.seconds || []).forEach(s => out.push('  ' + (s[6] ? s[0] + '..' + s[6] : s[0]) + ' ' + s.slice(1, 6).join(' ')));
+      });
+      return out.join('\n');
+    }
+
+    // ---------- What shows ----------
+    let line = null;
+    if (!quiet) {
+      const look = document.createElement('style'); look.textContent = LOOK; document.head.appendChild(look);
+      const bar = document.createElement('div'); bar.className = 'readout';
+      line = document.createElement('span'); line.textContent = 'readout on'; bar.appendChild(line);
+      const notes = document.createElement('div'); notes.className = 'readout-notes'; notes.hidden = true;   // plain text in a box: it can be selected by hand, and takes no typing, so a phone brings up no keys
+      const button = (name, pressed) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.addEventListener('click', () => pressed(b)); bar.appendChild(b); return b; };
+      const open = () => { notes.textContent = written(); notes.hidden = false; show.textContent = 'hide'; };
+      const say = (b, text, back) => { b.textContent = text; clearTimeout(b.timer); b.timer = setTimeout(() => { b.textContent = back; }, 4000); };
+      button('copy', b => {
+        // if the browser will not take the text directly: the notes are opened and selected, and copied the older way; failing that too, they stand selected to be copied by hand
+        const failed = () => {
+          open(); getSelection().selectAllChildren(notes);
+          let done = false; try { done = document.execCommand('copy'); } catch (e) {}
+          say(b, done ? 'copied' : 'copy it below', 'copy');
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(written()).then(() => say(b, 'copied', 'copy'), failed); else failed();
+      });
+      const show = button('show', () => { if (notes.hidden) open(); else { notes.hidden = true; show.textContent = 'show'; } });
+      button('clear', b => {   // asks once more, since the notes cannot be brought back
+        if (b.textContent !== 'sure?') { say(b, 'sure?', 'clear'); return; }
+        past = []; write(':past', past);
+        visit.seconds = []; visit.moments = []; visit.longs = []; visit.worst = []; save();
+        if (!notes.hidden) notes.textContent = written();
+        say(b, 'cleared', 'clear');
+      });
+      document.body.append(bar, notes);
+    }
+    save();
+
+    return {
+      // for the piece to say why it could not start
+      told(said) { if (said && said.failed) { note('no start', said.failed); save(); } },
+      watch(piece) {
+        facts = piece.facts;
+        const f = facts();
+        visit.head.sharpness = short(f.sharpness, 3); visit.head.graphics = f.graphics;
+        piece.watch(pictured);
+        save();
+      },
+      written
+    };
+  }
+
+  return { start };
+})();
+</script>
+<script>
+// Sliders for the look of a cloud. A page shows them only where its address asks for them.
+const Sliders = (function () {
+  // ---------- Settings ----------
+  // Each row: the name shown, and which number of the cloud's look it moves. Every one runs from 0 to 1, shown as 0 .. 100.
+  const ROWS = [
+    ['Clay',              'clay'],
+    ['Grain on the rest', 'rest'],
+    ['Firmness',          'firm'],
+    ['Volumes',           'volumes'],
+    ['Seam mist',         'mist'],
+    ['Sheen',             'sheen'],
+    ['Edge glow',         'glow'],
+    ['Pace',              'pace'],
+    ['Dark underneath',   'dark'],
+    ['Sky',               'sky'],
+    ['Blue',              'blue']
+  ];
+  const KNOB = 16;   // how wide the knob of a track is, in screen points
+  const LOOKS = `
+    .sliders { position: fixed; left: 0; bottom: 0; z-index: 3; box-sizing: border-box; width: min(100%, 430px);
+      padding: 4px calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+      font: 12px/1 system-ui, -apple-system, sans-serif; color: rgba(255, 255, 255, 0.9); background: rgba(18, 20, 24, 0.5);
+      user-select: none; -webkit-user-select: none; touch-action: none; }
+    .sliders-head { display: flex; align-items: center; gap: 8px; height: 34px; }
+    .sliders-press { padding: 7px 10px; border: 1px solid rgba(255, 255, 255, 0.32); border-radius: 6px; background: rgba(18, 20, 24, 0.4); cursor: pointer; }
+    .sliders-row { display: flex; align-items: center; height: 28px; }
+    .sliders-name { flex: none; width: 112px; }
+    .sliders-number { flex: none; width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+    .sliders-track { flex: 1; position: relative; height: 28px; touch-action: none; cursor: pointer; }
+    .sliders-track::before { content: ''; position: absolute; left: 0; right: 0; top: 13px; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.35); }
+    .sliders-knob { position: absolute; top: ${14 - KNOB / 2}px; width: ${KNOB}px; height: ${KNOB}px; margin-left: ${-KNOB / 2}px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 0 3px rgba(0, 0, 0, 0.5); pointer-events: none; }
+    .sliders-said { padding: 4px 0 6px; line-height: 1.35; user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+    .sliders-said[hidden] { display: none; }
+    .sliders.folded { width: auto; background: none; }
+    .sliders.folded .sliders-row, .sliders.folded .sliders-copy, .sliders.folded .sliders-said { display: none; }`;
+  // ------------------------------
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // `piece` is what the cloud hands back when it starts: its `look(name, to)` reads one number of the look, or changes it.
+  function start(piece) {
+    const make = (kind, name, text) => { const e = document.createElement(kind); e.className = name; if (text) e.textContent = text; return e; };
+    const looks = make('style'); looks.textContent = LOOKS; document.head.appendChild(looks);
+    const panel = make('div', 'sliders'), head = make('div', 'sliders-head'), said = make('div', 'sliders-said');
+    const fold = make('div', 'sliders-press', 'hide sliders'), copy = make('div', 'sliders-press sliders-copy', 'copy numbers');
+    said.hidden = true;
+    head.append(fold, copy); panel.append(head, said);
+
+    // the numbers as they stand, in words that can be pasted anywhere
+    const written = () => document.title + ': ' + ROWS.map(([name, key]) => name + ' ' + Math.round(piece.look(key) * 100)).join(', ');
+
+    for (const [name, key] of ROWS) {
+      const row = make('div', 'sliders-row'), track = make('div', 'sliders-track'), knob = make('div', 'sliders-knob'), number = make('div', 'sliders-number');
+      const show = () => { const v = clamp(piece.look(key), 0, 1); knob.style.left = 'calc(' + KNOB / 2 + 'px + ' + v + ' * (100% - ' + KNOB + 'px))'; number.textContent = Math.round(v * 100); };
+      // the finger sets the number by where it is along the track, and keeps hold of the track wherever it goes
+      const to = e => {
+        const box = track.getBoundingClientRect();
+        piece.look(key, Math.round(clamp((e.clientX - box.left - KNOB / 2) / Math.max(box.width - KNOB, 1), 0, 1) * 100) / 100);
+        show();
+        if (!said.hidden) said.textContent = written();
+      };
+      let held = null;
+      track.addEventListener('pointerdown', e => { e.preventDefault(); held = e.pointerId; try { track.setPointerCapture(held); } catch (x) {} to(e); });
+      track.addEventListener('pointermove', e => { if (e.pointerId === held) to(e); });
+      for (const over of ['pointerup', 'pointercancel', 'lostpointercapture']) track.addEventListener(over, e => { if (e.pointerId === held) held = null; });
+      track.appendChild(knob);
+      row.append(make('div', 'sliders-name', name), track, number);
+      panel.appendChild(row);
+      show();
+    }
+
+    // On a narrow screen the open sliders lie across the whole foot of the page. The page is told how much of it they
+    // take (as --under), so it can keep the cloud clear of them.
+    const under = () => document.documentElement.style.setProperty('--under', !panel.classList.contains('folded') && panel.offsetWidth >= innerWidth - 1 ? panel.offsetHeight + 'px' : '0px');
+    fold.addEventListener('click', () => { fold.textContent = panel.classList.toggle('folded') ? 'sliders' : 'hide sliders'; under(); });
+    addEventListener('resize', under);
+    const say = (text, back) => { copy.textContent = text; clearTimeout(copy.timer); copy.timer = setTimeout(() => { copy.textContent = back; }, 4000); };
+    copy.addEventListener('click', () => {
+      // if the browser will not take the text directly: it is shown and selected, and copied the older way; failing that too, it stands selected to be copied by hand
+      const failed = () => {
+        said.textContent = written(); said.hidden = false; getSelection().selectAllChildren(said);
+        let done = false; try { done = document.execCommand('copy'); } catch (e) {}
+        say(done ? 'copied' : 'copy it below', 'copy numbers');
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(written()).then(() => say('copied', 'copy numbers'), failed); else failed();
+    });
+    document.body.appendChild(panel);
+    under();
+    return { written };
+  }
+
+  return { start };
+})();
+</script>
+<script>
+// The smooth cloud: the storm cloud's body turned to pale stone, with light gliding over it and mist in its seams.
+const LOOK = { smooth: true, clay: 0.90, rest: 0.40, firm: 0.70, volumes: 1.00, mist: 0.50, sheen: 0.50, glow: 0.50, pace: 0.35, dark: 0.50, sky: 0.00, blue: 0.00 };
+// The readout is off unless the address asks for it: ?readout, or ?readout=quiet. The sliders too: ?sliders
+const sky = document.getElementById('sky'), asks = new URLSearchParams(location.search), wanted = asks.get('readout'), sliders = asks.get('sliders') !== null;
+const readout = wanted === null ? null : Readout.start(sky, wanted === 'quiet');
+const piece = Storm.start(sky, readout ? readout.told : undefined, LOOK, sliders);
+if (readout && piece) readout.watch(piece);
+if (sliders && piece) Sliders.start(piece);
+</script>
+</body>
+</html>
