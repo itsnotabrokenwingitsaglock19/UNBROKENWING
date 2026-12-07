@@ -549,6 +549,10 @@ const Storm = (function () {
   function spikesAt(t, roots, tips, balls) {
     NOW.spiking.fill(0);
     const leastOther = (l, a, b) => { const [from, to] = level(a); let least = 1e9, who = -1; for (let c = from; c < to; c++) if (c !== a && c !== b) { const f = claim(c, l); if (f < least) { least = f; who = c; } } return [least, who]; };
+    // How far a place on a smooth mass is from its creases, all of them counted as in the picture: the nearest, and
+    // where another is about as near, both.
+    const fromCreases = (l, a) => { const [from, to] = level(a), own = claim(a, l), far = []; for (let c = from; c < to; c++) if (c !== a) far.push((claim(c, l) - own) / 2);
+      const least = Math.min(...far); return least > 1e-5 ? least * Math.pow(far.reduce((sum, f) => sum + Math.pow(least / f, 8), 0), -1 / 8) : least; };
     // How much of the back's own masses there is at a place: none off the ground of the mass behind, and none round
     // toward the side the viewer first sees, where the back is the plain mass it was (as in the picture).
     const ofBack = l => { let least = 1e9; for (let c = 0; c < NSEED; c++) if (c !== BACK) least = Math.min(least, claim(c, l));
@@ -615,7 +619,7 @@ const Storm = (function () {
         if (!set.jets && run.on === undefined) { const out = Math.min(up, 1) * shows * (1 - Math.min(left, 1)); NOW.spiking[a] = Math.max(NOW.spiking[a], out); NOW.spiking[b] = Math.max(NOW.spiking[b], out); }
         // as one thins away or leaves the cloud it grows slighter
         const root = spike.root * (set.jets ? ease(0, 0.25, up) : Math.sqrt(Math.min(up, 1))) * (0.4 + 0.6 * shows) * (1 - 0.5 * Math.min(left, 1));
-        const far = Math.hypot(l[0], l[1], l[2]), rise = run.on !== undefined ? NOW.more[a * 4] * 0.8 * (1 - Math.pow(1 - Math.min((leastOther(l, a, a)[0] - claim(a, l)) / 2 / ROUND, 1), 2)) : 0;   // as far as its mass stands proud just there, so it never floats
+        const far = Math.hypot(l[0], l[1], l[2]), rise = run.on !== undefined ? NOW.more[a * 4] * 0.8 * (1 - Math.pow(1 - Math.min((LOOK.smooth ? fromCreases(l, a) : (leastOther(l, a, a)[0] - claim(a, l)) / 2) / ROUND, 1), 2)) : 0;   // as far as its mass stands proud just there, so it never floats
         const footIn = l.map(v => v * (far + rise - root * 0.6) / far);
         // out of the crease, the way it opens between the masses that press on it there
         const sa = seedAt(a), oa = unit(l.map((v, k) => v - sa[k] * 0.6));
@@ -826,10 +830,12 @@ const Storm = (function () {
       ${['REST', 'FIRM', 'VOLUMES', 'MIST', 'SHEEN', 'GLOW'].map((name, k) => LIVE ? `uniform float ${name};` : `const float ${name} = ${number(LOOK[['rest', 'firm', 'volumes', 'mist', 'sheen', 'glow'][k]])};`).join(' ')}
       const float CLAY_BILLOW = 0.12;   // how much of the large billows the stone keeps
       const float CLAY_SOFT   = 0.55;   // how soft its edge is where it is least firm
+      // The wisps at a soft edge leave by degrees as a mass turns to stone: stone has a calm skin, however soft it is.
+      float frays(float clay) { return 1.0 - smoothstep(0.82, 0.95, clay); }
       const float CLAY_TONE   = 0.84;   // how pale it is: a notch below white, so what lies on it can stand brighter
       const float SHEEN_BROAD = 12.0;   // how broad the sun's sheen lies: the lower, the broader
       const float SHEEN_FULL  = 1.6;    // how strong it is at its fullest, against the sunlight
-      const float GLOW_FULL   = 1.6;    // and the glow along the turning edges, against the sky it catches
+      const float GLOW_FULL   = 1.6;    // and how far the turning edges take on the colour of the sky they catch
       const float MIST_HIGH   = 0.14;   // how far above the floor of a seam its mist reaches
       const float MIST_WIDE   = 0.18;   // and how far to either side of it
       const float MIST_THICK  = 12.0;   // how quickly the mist hides what is behind it
@@ -933,12 +939,21 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         vec3 u = q / skin.xyz, v = u / skin.xyz;
         float k0 = length(u), e = k0 * (k0 - 1.0) / max(length(v), 1e-5);
         if (e > 1.2) { calmHere = 0.0; vapourHere = 0.0; ${S('clayHere = 0.0; lensHere = 0.0; mistPair = 0.0; ')}if (keep) { creaseGap = 1.0; crownEdge = 1.0; outHere = normalize(p - HEART); } return e - 0.75; }
-        float first = 1e9, second = 1e9; int who = 0, next = 0;
+        float first = 1e9, second = 1e9; int who = 0, next = 0;${S(`
+        float claimOf[ALL]; bool backKnown = false;   // how much each mass claims this place, kept for what follows`)}
         for (int i = 0; i < SEEDS; i++) {
-          float f = length(q - seed[i].xyz) - seed[i].w;
+          float f = length(q - seed[i].xyz) - seed[i].w;${S(`
+          claimOf[i] = f;`)}
           if (f < first) { second = first; next = who; first = f; who = i; } else if (f < second) { second = f; next = i; }
         }
-        float s = 0.5 * (second - first);
+        float s = 0.5 * (second - first);${S(`
+        // A smooth mass rises from all its creases at once: by how near the nearest is, and where another is about
+        // as near, by both. So no line runs over it where its nearest crease changes from one to the next.
+        if (s > 1e-5) {
+          float sum = 0.0;
+          for (int i = 0; i < SEEDS; i++) { if (i == who) continue; float r = 2.0 * s / max(claimOf[i] - first, 2.0 * s); r *= r; r *= r; sum += r * r; }
+          s *= inversesqrt(inversesqrt(inversesqrt(sum)));
+        }`)}
         ${S('vec4 mine = massOf(who), others = massOf(next); vec3 middle = seed[who].xyz;', 'vec3 mine = vec3(seedMore[who].xy, 0.0), others = vec3(seedMore[next].xy, 0.0), middle = seed[who].xyz;')}   // how proud and how calm it is here, and the mass beside it; where its middle lies
         // On the ground of the mass behind, the back's own masses press against each other in the same way. A point
         // there is as near a crease as the nearer of the two: the old one where the back meets the masses above,
@@ -948,16 +963,30 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         if (who == BACK || next == BACK) {
           float nearest = 1e9, second_ = 1e9; int a = SEEDS, b = SEEDS;
           for (int i = SEEDS; i < ALL; i++) {
-            float f = length(q - seed[i].xyz) - seed[i].w;
+            float f = length(q - seed[i].xyz) - seed[i].w;${S(`
+            claimOf[i] = f;`)}
             if (f < nearest) { second_ = nearest; b = a; nearest = f; a = i; } else if (f < second_) { second_ = f; b = i; }
           }
           float in_ = smoothstep(BACK_FROM.x, BACK_FROM.y, -fromHeart.z / skin.z);
           ${S('vec4 own_ = mix(massOf(BACK), massOf(a), in_);', 'vec3 own_ = mix(vec3(seedMore[BACK].xy, 0.0), vec3(seedMore[a].xy, 0.0), in_);')}
+          ${S(`backKnown = true;
           if (who == BACK) {
+            // the back's own creases in the same way, and the nearer of the two kinds taken smoothly
+            float within = 0.5 * (second_ - nearest);
+            if (within > 1e-5) {
+              float sum = 0.0;
+              for (int i = SEEDS; i < ALL; i++) { if (i == a) continue; float r = 2.0 * within / max(claimOf[i] - nearest, 2.0 * within); r *= r; r *= r; sum += r * r; }
+              within *= inversesqrt(inversesqrt(inversesqrt(sum)));
+            }
+            mine = own_; middle = mix(middle, seed[a].xyz, in_);
+            if (in_ > 0.0 && within < s) others = mix(mine, massOf(b), in_);
+            float least = min(s, within), r = least / max(max(s, within), 1e-5); r *= r; r *= r;
+            s = mix(s, least * inversesqrt(inversesqrt(inversesqrt(1.0 + r * r))), in_);
+          } else others = own_;`, `if (who == BACK) {
             float within = mix(s, 0.5 * (second_ - nearest), in_);
             mine = own_; middle = mix(middle, seed[a].xyz, in_);
-            if (within < s) { s = within; others = mix(mine, ${S('massOf(b)', 'vec3(seedMore[b].xy, 0.0)')}, in_); }
-          } else others = own_;   // a mass above, at its crease with the back: the mass beside it is the back's own just there
+            if (within < s) { s = within; others = mix(mine, vec3(seedMore[b].xy, 0.0), in_); }
+          } else others = own_;`)}   // a mass above, at its crease with the back: the mass beside it is the back's own just there
         }
         float low = 1.0 - min(s / ROUND, 1.0);
         float d = e - mine.x * (1.0 - low * low);
@@ -989,9 +1018,15 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         calmHere = calm / sum; vapourHere = alone * vapour / sum;${S(`
         clayHere = clay / sum; lensHere = lens / sum;
         if (keep && MIST > 0.0) {   // the leaning to mist of the masses that claim this place, each by how nearly it does: so it changes smoothly from seam to seam
-          float claims = 0.0, leans = 0.0;
-          for (int i = 0; i < SEEDS; i++) { float w = exp((first - length(q - seed[i].xyz) + seed[i].w) * 16.0); leans += w * seedMore[i].w; claims += w; }
-          mistPair = leans / claims;
+          float claims = 0.0, leans = 0.0, behind = 0.0, leanBehind = seedMore[BACK].w;
+          for (int i = 0; i < SEEDS; i++) { float w = exp((first - claimOf[i]) * 16.0); if (i == BACK) behind = w; else leans += w * seedMore[i].w; claims += w; }
+          float round_ = smoothstep(BACK_FROM.x, BACK_FROM.y, -fromHeart.z / skin.z);
+          if (behind > 0.003 * claims && round_ > 0.0) {   // on the ground of the mass behind, its own masses lean each their own way
+            float all_ = 0.0, lean_ = 0.0;
+            for (int i = SEEDS; i < ALL; i++) { float w = exp((first - (backKnown ? claimOf[i] : length(q - seed[i].xyz) - seed[i].w)) * 16.0); lean_ += w * seedMore[i].w; all_ += w; }
+            leanBehind = mix(leanBehind, lean_ / max(all_, 1e-30), round_);
+          }
+          mistPair = (leans + behind * leanBehind) / claims;
         }`)}
         if (keep) { creaseGap = 2.0 * s + 0.25 * calmHere; crownEdge = e - 0.5 * (mine.x + others.x); outHere = (normalize(out_) * turned) * hand; }
         return d;
@@ -1082,7 +1117,7 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
           vec4 small = texture(pattern, own(p) * 1.9 + vec3(time * 0.004, -time * 0.018, 0.0));
           float soft = ${S('mix(1.0 - CRISP + CALM_SOFT * calm, CLAY_SOFT * (1.0 - FIRM), clay)', '1.0 - CRISP + CALM_SOFT * calm')};
           depth += ((small.g - LEVEL.g) * 0.060 + (small.b - LEVEL.b) * 0.028) * (0.7 + 0.3 * CRISP) * ${S('(1.0 - clay) * mix(0.25 * mix(REST, 1.0, max(onSpike, lensHere)), 1.0, grainy)', 'mix(0.25, 1.0, grainy)')} * mix(thin, 1.0, 0.4) * mix(1.0, mix(0.45, 1.6, slight), onSpike);   // a long spike wears more of the fine grain, so its sides are cloud and not flat faces
-          depth += (small.a - 0.5) * 0.40 * soft * soft * (1.0 - smoothstep(0.0, 0.25, depth));   // a soft cloud frays into wisps at the edge
+          depth += (small.a - 0.5) * 0.40 * soft * soft * ${S('frays(clay) * ')}(1.0 - smoothstep(0.0, 0.25, depth));   // a soft cloud frays into wisps at the edge
           fold *= mix(1.0, mix(0.93, 1.0, smoothstep(0.48, 0.72, small.g)), grainy);
         }
         return depth;
@@ -1161,8 +1196,10 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         lit *= mix(1.0, CLAY_TONE, clay);
         if (clay > 0.0 && haveOut > 0.5) {
           float lies = clay * sheenBand * smoothstep(0.0, 0.06, gap);
-          vec3 skyThere = pow(mix(SKY_BOTTOM, SKY_TOP, smoothstep(-0.2, 0.8, reflect(sight, trueOut).y)), vec3(2.2)) + SKY_LIGHT * 0.3;   // the sky's own colour, and never quite dark
-          lit += skyThere * GLOW * GLOW_FULL * lies * pow(1.0 - max(dot(trueOut, -sight), 0.0), 3.0) * exp(-above * THICKNESS * 0.15);
+          vec3 skyThere = max(pow(mix(SKY_BOTTOM, SKY_TOP, smoothstep(-0.2, 0.8, reflect(sight, trueOut).y)), vec3(2.2)), SKY_LIGHT * 0.35);   // the sky's own colour, and never quite dark
+          // the edge takes on the sky's colour where that is lighter than the stone there, and never goes past it
+          float turned_ = 1.0 - max(dot(trueOut, -sight), 0.0); turned_ *= turned_;
+          lit = mix(lit, max(lit, skyThere), min(GLOW * GLOW_FULL * lies * turned_ * turned_ * exp(-above * THICKNESS * 0.15), 0.85));
           lit += SUN_LIGHT * SHEEN_TINT * SHEEN * SHEEN_FULL * lies * pow(max(dot(trueOut, normalize(SUN_FROM - sight)), 0.0), SHEEN_BROAD) * exp(-beyond * THICKNESS * mix(0.6, 1.5, DARK));
         }
         return lit;`)}
@@ -1174,7 +1211,8 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
       const float VIEW_WIDTH = ${number(VIEW_WIDTH)};
       const vec3  ROOM_LOW   = vec3(-2.4, -1.30, -1.8); // the space the cloud lives in
       const vec3  ROOM_HIGH  = vec3( 2.4,  2.80,  1.8);
-      const float STEP       = 0.018;                   // how finely the cloud is examined along each line of sight
+      const float STEP       = 0.018;                   // how finely the cloud is examined along each line of sight${S(`
+      const float LAND_STEEP = 0.30;                    // how steeply a line of sight must come into stone for its crossing to be found`)}
       const float SPIKE_STEP = 0.008;                   // and how finely where a spike is near, so thin tips are not stepped over
 
       float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
@@ -1197,11 +1235,11 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         float through = 1.0;     // how much of the sky still shows through
         if (far > near) {
           float t = near + STEP * grain(gl_FragCoord.xy + tick * 5.588);${S(`
-          bool cameIn = true; int slopes = 0, lands = 0; float depthWas = -1.0, strideWas = STEP; haveOut = 0.0; sheenBand = 1.0; mistPair = 0.0;`)}
+          bool cameIn = true; int slopes = 0, lands = 0; float depthWas = 1.0, strideWas = STEP; haveOut = 0.0; sheenBand = 1.0; mistPair = 0.0;`)}
           for (int i = 0; i < 220 && t < far && through > 0.01; i++) {
             vec3 p = EYE + sight * t;
             form(p);
-            if (clearAir > STEP) { t += clearAir; continue; }                   // empty air: stride across it
+            if (clearAir > STEP) { ${S('depthWas = 1.0; ')}t += clearAir; continue; }                   // empty air: stride across it
             float pace = spikeEdge < 0.03 ? SPIKE_STEP : STEP;
             float inFold;
             float depth = depthFrom(p, bodyEdge, spikeEdge, true, inFold);
@@ -1226,11 +1264,15 @@ ${S(`            if (depth <= 0.0) {
             }
             // Stone has no grain to hide how finely the line of sight is stepped along. So where it comes into stone,
             // it goes back to where it crossed the surface and starts from just inside: every line then looks at the
-            // stone at the same depths, and its skin is even.
-            if (lands < 2 && depthWas <= 0.0 && clayEdge > 0.05) {
-              float back = strideWas * depth / (depth - depthWas) - 0.25 * STEP;
-              lands++; depthWas = 1.0;
-              if (back > 0.0) { t -= back; continue; }
+            // stone at the same depths, and its skin is even. Only straight after a step outside: a line that came in
+            // through a spike or a grainy mass has no surface to go back to. And not where it only skims the
+            // surface, where the crossing cannot be told from two steps.
+            if (depthWas <= 0.0) {
+              float rose = depth - depthWas;
+              bool lands_ = lands < 2 && clayEdge > 0.05;
+              float back = strideWas * depth / rose - 0.25 * STEP;
+              depthWas = 1.0;
+              if (lands_) { lands++; if (rose > LAND_STEEP * strideWas && back > 0.0) { t -= back; continue; } }
             }
 `, `            if (depth <= 0.0) { t += max(pace, -depth * 0.3); continue; }       // near the cloud: smaller strides
 `)}            float inside = smoothstep(0.0, 0.016, -spikeEdge);
@@ -1869,11 +1911,13 @@ const Sliders = (function () {
     copy.addEventListener('click', () => {
       // if the browser will not take the text directly: it is shown and selected, and copied the older way; failing that too, it stands selected to be copied by hand
       const failed = () => {
-        said.textContent = written(); said.hidden = false; getSelection().selectAllChildren(said);
+        said.textContent = written(); said.hidden = false; under(); getSelection().selectAllChildren(said);
         let done = false; try { done = document.execCommand('copy'); } catch (e) {}
         say(done ? 'copied' : 'copy it below', 'copy numbers');
       };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(written()).then(() => say('copied', 'copy numbers'), failed); else failed();
+      // copied directly, the text need not be shown: if it was showing from an earlier try, it is put away again
+      const copied = () => { said.hidden = true; under(); say('copied', 'copy numbers'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(written()).then(copied, failed); else failed();
     });
     document.body.appendChild(panel);
     under();
