@@ -830,8 +830,6 @@ const Storm = (function () {
       ${['REST', 'FIRM', 'VOLUMES', 'MIST', 'SHEEN', 'GLOW'].map((name, k) => LIVE ? `uniform float ${name};` : `const float ${name} = ${number(LOOK[['rest', 'firm', 'volumes', 'mist', 'sheen', 'glow'][k]])};`).join(' ')}
       const float CLAY_BILLOW = 0.12;   // how much of the large billows the stone keeps
       const float CLAY_SOFT   = 0.55;   // how soft its edge is where it is least firm
-      // The wisps at a soft edge leave by degrees as a mass turns to stone: stone has a calm skin, however soft it is.
-      float frays(float clay) { return 1.0 - smoothstep(0.82, 0.95, clay); }
       const float CLAY_TONE   = 0.84;   // how pale it is: a notch below white, so what lies on it can stand brighter
       const float SHEEN_BROAD = 12.0;   // how broad the sun's sheen lies: the lower, the broader
       const float SHEEN_FULL  = 1.6;    // how strong it is at its fullest, against the sunlight
@@ -1112,12 +1110,13 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         float grainy = ${S('GRAIN * mix(REST, 1.0, max(onSpike, lensHere)) * max(0.0, 1.0 - clay - calm * (1.0 - CALM_GRAIN));   // stone has no grain; the rest of the body keeps a share of its own; spikes and the flat forms keep all of theirs', 'GRAIN * mix(1.0, CALM_GRAIN, calm);')}
         depth += ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * ride * grainy * thin * mix(1.0, mix(0.7, 1.2, slight), onSpike);
         depth = mix(depth, max(depth, -whole - 0.35 * spikeGirth), onSpike);   // a fold between billows takes a third of a spike's thickness at most, so it never cuts one through
-        fold = mix(1.0, mix(0.72, 1.0, smoothstep(0.48, 0.72, big.g)) * mix(0.90, 1.0, smoothstep(0.46, 0.72, big.b)), grainy);
-        if (fine && depth > -0.07${S(' && clay < 0.95')}) {
+        fold = mix(1.0, mix(0.72, 1.0, smoothstep(0.48, 0.72, big.g)) * mix(0.90, 1.0, smoothstep(0.46, 0.72, big.b)), grainy);${S(`
+        float soft = mix(1.0 - CRISP + CALM_SOFT * calm, CLAY_SOFT * (1.0 - FIRM), clay);   // how soft the edge is here: the stone's own softness where it is stone`)}
+        if (fine && depth > -0.07${S(' && (clay < 0.95 || soft > 0.18)')}) {
           vec4 small = texture(pattern, own(p) * 1.9 + vec3(time * 0.004, -time * 0.018, 0.0));
-          float soft = ${S('mix(1.0 - CRISP + CALM_SOFT * calm, CLAY_SOFT * (1.0 - FIRM), clay)', '1.0 - CRISP + CALM_SOFT * calm')};
+          ${S('', 'float soft = 1.0 - CRISP + CALM_SOFT * calm;')}
           depth += ((small.g - LEVEL.g) * 0.060 + (small.b - LEVEL.b) * 0.028) * (0.7 + 0.3 * CRISP) * ${S('(1.0 - clay) * mix(0.25 * mix(REST, 1.0, max(onSpike, lensHere)), 1.0, grainy)', 'mix(0.25, 1.0, grainy)')} * mix(thin, 1.0, 0.4) * mix(1.0, mix(0.45, 1.6, slight), onSpike);   // a long spike wears more of the fine grain, so its sides are cloud and not flat faces
-          depth += (small.a - 0.5) * 0.40 * soft * soft * ${S('frays(clay) * ')}(1.0 - smoothstep(0.0, 0.25, depth));   // a soft cloud frays into wisps at the edge
+          depth += (small.a - 0.5) * 0.40 * soft * soft * ${S('max(1.0 - smoothstep(0.82, 0.95, clay), smoothstep(0.18, 0.26, soft)) * ')}(1.0 - smoothstep(0.0, 0.25, depth));   // a soft cloud frays into wisps at the edge
           fold *= mix(1.0, mix(0.93, 1.0, smoothstep(0.48, 0.72, small.g)), grainy);
         }
         return depth;
