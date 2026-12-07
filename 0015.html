@@ -79,11 +79,12 @@ const Storm = (function () {
   //   firm:    how crisp the edge of the stone is: 0 soft as fog .. 1 crisp
   //   volumes: how far the masses stand proud of their creases, against the storm cloud's
   //   size:    how large the volumes are, and so how few: 0 five smaller ones at once .. 1 two large ones, in whole volumes
-  //   mist:    how much mist lies in the seams that carry no spikes
+  //   mist:    how much mist lies in the seams: up to half denser, beyond that fuller as well: higher and wider
+  //   seam:    how much the seams glow, in the sky's light: 0 not at all (a seam is a dark line) .. 1 in full
   //   sheen:   how strong the sun's sheen on the stone is      glow: and the glow along its turning edges
   //   pace:    the pace of the masses                          dark: how much of the dark underneath is kept
   //   sky:     0 the storm's grey .. 1 white                   blue: 0 as it is .. 1 blue
-  const LOOK = { smooth: false, clay: 0, rest: 1, firm: 0, volumes: 1, size: 0.67, mist: 0, sheen: 0, glow: 0, pace: 0.35, dark: DARK_BELOW, sky: 0, blue: 0 };
+  const LOOK = { smooth: false, clay: 0, rest: 1, firm: 0, volumes: 1, size: 0.67, mist: 0, seam: 0, sheen: 0, glow: 0, pace: 0.35, dark: DARK_BELOW, sky: 0, blue: 0 };
 
   const mix = (a, b, t) => a + (b - a) * t;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -162,7 +163,7 @@ const Storm = (function () {
   const NALL   = NSEED;
   const level  = a => [0, NSEED];   // the volumes a given one presses against: all of them
   const DISCS     = 0;          // how much of the flat calm forms there is: 0 none .. 1 as they are made
-  const SEAM_MIST = 0;          // how much of the seams' mist there is: 0 none .. 1 as the look asks
+  const SEAM_MIST = 1;          // how much of the seams' mist there is: 0 none .. 1 as the look asks
   const SPIKES_OUT = 0;         // how far the spikes come out: 0 not at all .. 1 as they are made
   const LENSES = 3;
   const chance = (a, b, c) => { const x = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return x - Math.floor(x) - 0.5; };   // -0.5 .. 0.5
@@ -943,16 +944,24 @@ const Storm = (function () {
       ${LIVE ? 'uniform vec3 SKY_LIGHT;' : `const vec3  SKY_LIGHT  = vec3(${SKY.light.map(number)});`}     // the light the sky throws on the cloud's shaded side${S(`
       // The smooth look (see The look). Its numbers:
       ${LIVE ? 'uniform vec3 SHEEN_TINT;' : `const vec3  SHEEN_TINT = vec3(${SKY.sheen.map(number)});`}   // the colour of the sun's sheen on the stone
-      ${['REST', 'FIRM', 'VOLUMES', 'MIST', 'SHEEN', 'GLOW'].map((name, k) => LIVE ? `uniform float ${name};` : `const float ${name} = ${number(LOOK[['rest', 'firm', 'volumes', 'mist', 'sheen', 'glow'][k]])};`).join(' ')}
+      ${['REST', 'FIRM', 'VOLUMES', 'MIST', 'SEAM', 'SHEEN', 'GLOW'].map((name, k) => LIVE ? `uniform float ${name};` : `const float ${name} = ${number(LOOK[['rest', 'firm', 'volumes', 'mist', 'seam', 'sheen', 'glow'][k]])};`).join(' ')}
       const float CLAY_BILLOW = 0.12;   // how much of the large billows the stone keeps
       const float CLAY_SOFT   = 0.55;   // how soft its edge is where it is least firm
       const float CLAY_TONE   = 0.84;   // how pale it is: a notch below white, so what lies on it can stand brighter
       const float SHEEN_BROAD = 12.0;   // how broad the sun's sheen lies: the lower, the broader
       const float SHEEN_FULL  = 1.6;    // how strong it is at its fullest, against the sunlight
       const float GLOW_FULL   = 1.6;    // and how far the turning edges take on the colour of the sky they catch
-      const float MIST_HIGH   = 0.14;   // how far above the floor of a seam its mist reaches
-      const float MIST_WIDE   = 0.18;   // and how far to either side of it
-      const float MIST_THICK  = 12.0;   // how quickly the mist hides what is behind it
+      // The seams. Mist lies in every one of them and a glow with it, and one slow drifting field moves both (see
+      // seamDrift). Up to half of its setting the mist only grows denser; beyond that it grows fuller as well.
+      #define MIST_MORE  clamp(2.0 * MIST - 1.0, 0.0, 1.0)
+      #define MIST_HIGH  mix(0.14, 0.24, MIST_MORE)   // how far above the floor of a seam its mist reaches
+      #define MIST_WIDE  mix(0.18, 0.26, MIST_MORE)   // and how far to either side of it
+      #define MIST_THICK mix(12.0, 20.0, MIST_MORE)   // how quickly the mist hides what is behind it
+      const float SEAM_PARTS  = 0.7;    // how quickly two volumes part across an ordinary seam: the widths below are measured on such a one
+      const float MIST_LEAST  = 0.5;    // every seam has at least this share of its mist, whichever volumes lie beside it
+      const float GLOW_WIDE   = 0.14;   // how far to either side of a seam its glow lies on the body
+      const float GLOW_LEVEL  = 1.0;    // how bright the glow makes the floor of a seam at its fullest, against the light of the sky; never brighter
+      const float GLOW_MIST   = 0.5;    // and how much brighter than that light it can make the mist
       float clayHere;     // how much of the surface at the point last looked at is stone
       float clayEdge;     // the same, as the detail last found it: none on a spike
       float lensHere;     // how much of the cloud there is one of the flat calm forms
@@ -998,6 +1007,7 @@ const Storm = (function () {
       float bodyEdge;     // how far from the body alone (negative = inside)
       float spikeEdge;    // how far from the nearest spike, if a set of them is near
       float creaseGap;    // how nearly equal the two nearest masses are: nothing on the floor of a crevice
+      float seamGap;      // how far the point is from the seam between the volumes, across it: a true distance, alike on every seam
       float seamGrown;    // how grown the seam beside the point is: 0 one that has only just opened .. 1 one between two whole volumes
       vec3  spikeSide;    // the way out from the middle line of the nearest spike
       float spikeGirth;   // how thick that spike is there
@@ -1051,7 +1061,7 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         spreadThin = 0.0;
         vec3 u = q / skin.xyz, v = u / skin.xyz;
         float k0 = length(u), e = k0 * (k0 - 1.0) / max(length(v), 1e-5);
-        if (e > 1.2) { calmHere = 0.0; vapourHere = 0.0; ${S('clayHere = 0.0; lensHere = 0.0; mistPair = 0.0; ')}if (keep) { creaseGap = 1.0; seamGrown = 1.0; crownEdge = 1.0; outHere = normalize(p - HEART); } return e - 0.75; }
+        if (e > 1.2) { calmHere = 0.0; vapourHere = 0.0; ${S('clayHere = 0.0; lensHere = 0.0; mistPair = 0.0; ')}if (keep) { creaseGap = 1.0; seamGap = 1.0; seamGrown = 1.0; crownEdge = 1.0; outHere = normalize(p - HEART); } return e - 0.75; }
         float first = 1e9, second = 1e9; int who = 0, next = 0;${S(`
         float claimOf[SEEDS];   // how much each volume claims this place, kept for what follows`)}
         for (int i = 0; i < SEEDS; i++) {
@@ -1064,26 +1074,47 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         float s = 0.5 * (second - first);${S(`
         // A smooth mass rises from all its creases at once: by how near the nearest is, and where another is about
         // as near, by both. So no line runs over it where its nearest crease changes from one to the next.
+        // Two volumes whose middles lie close together part only slowly across their seam, and two that lie far
+        // apart quickly: "parts" is how quickly here, so that what lies along a seam (its mist, its glow) can be as
+        // wide on the one as on the other.
+        float parts = SEAM_PARTS;
         if (s > 1e-5) {
-          float sum = 0.0;
-          for (int i = 0; i < SEEDS; i++) { if (i == who) continue; float r = 2.0 * s / max(claimOf[i] - first, 2.0 * s); r *= r; r *= r; sum += r * r; }
+          float sum = 0.0, all = 0.0; vec3 mineOut = keep ? normalize(q - seed[who].xyz + 1e-7) : vec3(0.0);
+          for (int i = 0; i < SEEDS; i++) {
+            if (i == who) continue;
+            float r = 2.0 * s / max(claimOf[i] - first, 2.0 * s); r *= r; r *= r; r *= r; sum += r;
+            if (keep && r > 1e-4) all += r * length(normalize(q - seed[i].xyz + 1e-7) - mineOut);
+          }
+          if (keep) parts = all / sum;
           s *= inversesqrt(inversesqrt(inversesqrt(sum)));
         }`)}
-        ${S('vec4 mine = massOf(who), others = massOf(next); vec3 middle = seed[who].xyz;', 'vec3 mine = vec3(seedMore[who].xy, 0.0), others = vec3(seedMore[next].xy, 0.0), middle = seed[who].xyz;')}   // how proud and how calm it is here, and the mass beside it; where its middle lies
+        ${S('vec4 mine = massOf(who), blent = mine; vec3 middle = seed[who].xyz;', 'vec3 mine = vec3(seedMore[who].xy, 0.0), blent = 0.5 * (mine + vec3(seedMore[next].xy, 0.0)), middle = seed[who].xyz;')}   // how proud and how calm it is here; the same with the masses beside it blent in; where its middle lies
         float low = 1.0 - min(s / roundNow, 1.0);
         float d = e - mine.x * (1.0 - low * low * low);${S(`
         // A seam is as grown as the youngest of the volumes about it: every volume counts, the one this place belongs
         // to and the others alike, each by how nearly it claims the place. So both sides of a seam find it equally
         // grown, and one that has only just opened is not pressed tight yet, anywhere across its breadth.
-        float grown = 1.0;
-        for (int i = 0; i < SEEDS; i++) { float near_ = (claimOf[i] - first) / 0.12; grown *= 1.0 - exp(-near_ * near_) * (1.0 - seedLife[i].y); }`, `
+        // In the same pass the surface is blent across the seams: how proud, how calm and how much stone it is, and
+        // where its middle lies, are each volume's own by how nearly it claims the place. Deep in a volume its own
+        // alone; on a seam both alike; where three meet, all three alike: so nothing steps there. (Across a plain
+        // seam between two this is the blend it always was, and as wide.)
+        float grown = 1.0, shares = 1.0;
+        for (int i = 0; i < SEEDS; i++) {
+          float gap = claimOf[i] - first, near_ = gap / 0.12;
+          grown *= 1.0 - exp(-near_ * near_) * (1.0 - seedLife[i].y);
+          if (i == who || gap >= 0.16) continue;
+          float u = 1.0 - smoothstep(0.0, 0.16, gap), k = u / (2.0 - u);
+          blent += k * massOf(i); shares += k;
+          if (keep) middle += k * seed[i].xyz;
+        }
+        blent /= shares; middle /= shares;`, `
         float grown = 1.0;`)}
         // the floor of a crease is pressed tight: deeper here, slighter there, and harder as the cloud gathers
         d += TIGHT * grown * ${S('mix(0.15, 1.0, VOLUMES) * ')}(0.6 + 0.6 * skin.w) * exp(-s * s / (0.03 * 0.03)) * (0.55 + 0.45 * sin(dot(q, vec3(3.1, 2.3, 2.7)) + bendNow.w));
         float nearBody = 0.03 + max(d, 0.0), weigh = 1.0 / (nearBody * nearBody * nearBody), vapour = 0.0, sum = weigh;
-        float calm = weigh * mix(0.5 * (mine.y + others.y), mine.y, smoothstep(0.0, 0.08, s));   // each mass has its own surface${S(`
-        float clay = weigh * mix(0.5 * (mine.z + others.z), mine.z, smoothstep(0.0, 0.08, s)), lens = 0.0;`)}
-        vec3 out_ = keep ? normalize(mix(normalize(q), normalize(q - middle * 0.6), 0.8)) * weigh : vec3(0.0);
+        float calm = weigh * ${S('blent.y', 'mix(blent.y, mine.y, smoothstep(0.0, 0.08, s))')};   // each mass has its own surface${S(`
+        float clay = weigh * blent.z, lens = 0.0;`)}
+        vec3 out_ = keep ? normalize(mix(normalize(q + 1e-7), normalize(q - middle * 0.6 + 1e-7), 0.8)) * weigh : vec3(0.0);
         float alone = smoothstep(-0.02, 0.06, d);   // outside the body, where only a flat form can be the cloud
         for (int k = 0; k < LENSES; k++) {
           vec3 r = q - lensAt[k].xyz, line = lensLine[k].xyz;
@@ -1110,7 +1141,7 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
           for (int i = 0; i < SEEDS; i++) { float w = exp((first - claimOf[i]) * 16.0); leans += w * seedMore[i].w; claims += w; }
           mistPair = leans / claims;
         }`)}
-        if (keep) { creaseGap = 2.0 * s + 0.25 * calmHere; seamGrown = grown; crownEdge = e - 0.5 * (mine.x + others.x); outHere = (normalize(out_) * turned) * hand; }
+        if (keep) { creaseGap = 2.0 * s + 0.25 * calmHere; seamGap = 2.0 * s${S(' * SEAM_PARTS / max(parts, 0.15)')}; seamGrown = grown; crownEdge = e - blent.x; outHere = (normalize(out_) * turned) * hand; }
         return d;
       }
       // How far a point is from the edge of the form (negative = inside). Away from every set the spikes are not
@@ -1239,9 +1270,20 @@ ${S(`      // Which way the body's own surface faces at a point, creases and all
       const float SPIKE_LIT    = 0.34;   // and this much sunlight finds it, come round the body through the thin air
       const float CREASE_DARK = ${number(CREASE_DARK)};
 
-      vec3 lightAt(vec3 p, vec3 sight, float amount, float inFold) {
+${S(`      // The seams' own slow weather: one field drifting through the body, finer and broader at once, that the mist
+      // and the glow of the seams both follow. So along a seam they thicken and brighten together, here more and
+      // there less, never evenly and in no rhythm. The first number is the mist's, with more of the fine; the second
+      // the glow's, with more of the broad.
+      vec2 seamDrift(vec3 p) {
+        vec3 o = own(p);
+        float fine = texture(pattern, o * 1.4 - vec3(0.0, time * 0.025, 0.0)).a, broad = texture(pattern, o * 0.7 + vec3(time * 0.009, -time * 0.006, 0.37)).a;
+        return vec2(mix(fine, broad, 0.35), mix(fine, broad, 0.8));
+      }
+
+`)}      vec3 lightAt(vec3 p, vec3 sight, float amount, float inFold) {
         // what form() found here, taken before the sums below look at other points
         float gap = creaseGap, young = 1.0 - seamGrown, onSpike = 1.0 - smoothstep(-0.02, 0.02, spikeEdge - bodyEdge);${S(`
+        float seam = seamGap;                  // how far the point is from the seam, across it`)}${S(`
         float clay = clayEdge, beyond = 0.0;   // how much stone there is here; and what stands in the sun's way further off than the stone's own skin`)}
         float sharp = spikeSharp, standsOut = smoothstep(0.0, 0.11, bodyEdge), calm = calmHere, leftDark = onSpike * smoothstep(0.0, 0.10, bodyEdge);
         float clear = mix(1.0, smoothstep(-0.10, 0.08, crownEdge), step(0.001, spikeCone.x));   // a fat cone is as dark as its hollow until it rises above the masses beside it
@@ -1279,7 +1321,7 @@ ${S(`      // Which way the body's own surface faces at a point, creases and all
         float kick = pow(max(0.0, dot(facing, kickFrom)), 1.4) * (1.0 - 0.5 * amount) * exp(-above * THICKNESS * 0.2);
         // the floor of a crevice sits darker; a spike standing in it is as dark as the crevice at its root and
         // comes into the light as it reaches out
-        float crease = mix(mix(mix(CREASE_DARK, 1.0, max(CALM_CREASE * calm, young)), 1.0, smoothstep(0.0, 0.11, gap)), 1.0, onSpike * standsOut * clear) * rootShade;
+        float crease = mix(mix(${S('mix(mix(CREASE_DARK, 1.0, max(CALM_CREASE * calm, young)), 1.0, SEAM)', 'mix(CREASE_DARK, 1.0, max(CALM_CREASE * calm, young))')}, 1.0, smoothstep(0.0, 0.11, gap)), 1.0, onSpike * standsOut * clear) * rootShade;   // a seam that glows is so much less dark
         // what stands out of the cloud is open to the sky all round, so the light of the shade reaches it more freely
         float exposed = 1.0 + EXPOSED * onSpike * standsOut * clear;
         ${S('vec3 lit =', 'return')} ((SUN_LIGHT * (sun * 1.25 + below) + SKY_LIGHT * open * 0.50 * exposed) * inFold + SKY_LIGHT * kick * KICK * exposed) * crease;   // folds between billows sit darker too${S(`
@@ -1287,6 +1329,11 @@ ${S(`      // Which way the body's own surface faces at a point, creases and all
         // colour of the sky that lies behind them, and where it turns the sun toward the eye a softer sheen. Both
         // follow its true slope, so they run over the shoulders and break off at the seams.
         lit *= mix(1.0, CLAY_TONE, clay);
+        // A seam glows, in the light of the sky: its floor is lifted toward a set brightness, more where the drifting
+        // field is high, and never past it. So a seam in shade shows a soft light, and one in full sun, already
+        // brighter than that, only loses its dark line. Not on what stands out of the body.
+        float glows = SEAM * (1.0 - smoothstep(0.0, GLOW_WIDE, seam)) * (1.0 - onSpike * standsOut * clear);
+        if (glows > 0.002) lit = mix(lit, max(lit, SKY_LIGHT * GLOW_LEVEL * (0.4 + 0.6 * smoothstep(0.30, 0.70, seamDrift(p).y))), glows);
         if (clay > 0.0 && haveOut > 0.5) {
           float lies = clay * sheenBand * smoothstep(0.0, 0.06, gap);
           vec3 skyThere = max(pow(mix(SKY_BOTTOM, SKY_TOP, smoothstep(-0.2, 0.8, reflect(sight, trueOut).y)), vec3(2.2)), SKY_LIGHT * 0.35);   // the sky's own colour, and never quite dark
@@ -1341,15 +1388,25 @@ ${S(`            if (depth <= 0.0) {
               // from the stone beside it, and lit as vapour is, by the sky and the sun through it.
               float stride = max(pace, -depth * 0.3);
               cameIn = true;
-              if (MIST > 0.0 && mistPair > 0.01 && bodyEdge > 0.0 && bodyEdge < MIST_HIGH && creaseGap < MIST_WIDE) {
-                stride = min(stride, 0.03);
-                float wisp = texture(pattern, own(p) * 1.4 - vec3(0.0, time * 0.025, 0.0)).a;
-                float mist = MIST * smoothstep(0.15, 0.75, mistPair) * (1.0 - smoothstep(0.05, MIST_WIDE, creaseGap)) * (1.0 - smoothstep(0.03, MIST_HIGH, bodyEdge)) * smoothstep(0.32, 0.68, wisp) * smoothstep(0.02, 0.10, spikeEdge);
-                if (mist > 0.001) {
-                  float passMist = exp(-mist * MIST_THICK * stride), forward = pow(max(0.0, dot(SUN_FROM, sight)), 3.0);
-                  vec3 mistLight = SKY_LIGHT * (0.55 + 0.35 * outHere.y) + SUN_LIGHT * (0.25 + 0.45 * smoothstep(-0.4, 0.7, dot(outHere, SUN_FROM)) + 0.35 * forward);
-                  seen += through * (1.0 - passMist) * mistLight * mix(0.35, 1.0, smoothstep(-0.20, 0.02, crownEdge));   // dim deep in its seam, brighter as it rises out
-                  through *= passMist;
+              // It lies in every seam, whichever volumes are beside it and however calm they are: by how near the
+              // seam is across it and how low above its floor; some volumes breathe more of it than others. Not on
+              // a flat form, and not about a spike. Where it can be is worked out first, and the drifting field is
+              // looked up only there.
+              float over = max(bodyEdge, 0.0);
+              if (MIST > 0.0 && over < MIST_HIGH && seamGap < MIST_WIDE) {
+                stride = min(stride, MIST_HIGH / 5.0);
+                float lies = MIST * mix(MIST_LEAST, 1.0, mistPair) * (1.0 - smoothstep(0.05, MIST_WIDE, seamGap)) * (1.0 - smoothstep(0.03, MIST_HIGH, over)) * smoothstep(0.02, 0.10, spikeEdge) * (1.0 - lensHere);
+                if (lies > 0.002) {
+                  vec2 drift = seamDrift(p);
+                  float mist = lies * smoothstep(0.32, 0.68, drift.x);
+                  if (mist > 0.001) {
+                    float passMist = exp(-mist * MIST_THICK * stride), forward = pow(max(0.0, dot(SUN_FROM, sight)), 3.0);
+                    vec3 mistLight = SKY_LIGHT * (0.55 + 0.35 * outHere.y) + SUN_LIGHT * (0.25 + 0.45 * smoothstep(-0.4, 0.7, dot(outHere, SUN_FROM)) + 0.35 * forward);
+                    // the seam's glow shines through the mist that lies low in it: up to a set brightness in the sky's light, never past it
+                    mistLight = mix(mistLight, max(mistLight, SKY_LIGHT * (1.0 + GLOW_MIST * smoothstep(0.30, 0.70, drift.y))), SEAM * (1.0 - smoothstep(0.0, MIST_HIGH, over)));
+                    seen += through * (1.0 - passMist) * mistLight * mix(mix(0.35, 1.0, smoothstep(-0.20, 0.02, crownEdge)), 1.0, SEAM);   // dim deep in its seam, brighter as it rises out; with the glow it is not dimmed there
+                    through *= passMist;
+                  }
                 }
               }
               depthWas = depth; strideWas = stride;
@@ -1412,7 +1469,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       if (!pattern) { stop('This device could not make the detail pattern the cloud needs.'); return false; }
       gl.useProgram(cloud);
       for (const name of ['frame', 'time', 'tick', 'setBall', 'turned', 'skin', 'seed', 'seedMore', 'seedLife', 'roundNow', 'lensAt', 'lensLine', 'lensMore', 'lensSide', 'bendNow', 'mouth', 'hand', 'darkBelow',
-                          ...(SMOOTH ? ['mouthWas'] : []), ...(LIVE ? ['SKY_TOP', 'SKY_BOTTOM', 'SUN_LIGHT', 'SKY_LIGHT', 'SHEEN_TINT', 'REST', 'FIRM', 'VOLUMES', 'MIST', 'SHEEN', 'GLOW'] : [])])
+                          ...(SMOOTH ? ['mouthWas'] : []), ...(LIVE ? ['SKY_TOP', 'SKY_BOTTOM', 'SUN_LIGHT', 'SKY_LIGHT', 'SHEEN_TINT', 'REST', 'FIRM', 'VOLUMES', 'MIST', 'SEAM', 'SHEEN', 'GLOW'] : [])])
         send[name] = gl.getUniformLocation(cloud, name);
       gl.uniform1i(gl.getUniformLocation(cloud, 'pattern'), 0);
       gl.uniform1i(gl.getUniformLocation(cloud, 'spikeTable'), 1);
@@ -1511,7 +1568,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       if (SMOOTH) gl.uniform4fv(send.mouthWas, NOW.mouthsWas);
       if (LIVE) {
         gl.uniform3fv(send.SKY_TOP, SKY.top); gl.uniform3fv(send.SKY_BOTTOM, SKY.bottom); gl.uniform3fv(send.SUN_LIGHT, SKY.sun); gl.uniform3fv(send.SKY_LIGHT, SKY.light); gl.uniform3fv(send.SHEEN_TINT, SKY.sheen);
-        gl.uniform1f(send.REST, LOOK.rest); gl.uniform1f(send.FIRM, LOOK.firm); gl.uniform1f(send.VOLUMES, LOOK.volumes); gl.uniform1f(send.MIST, LOOK.mist); gl.uniform1f(send.SHEEN, LOOK.sheen); gl.uniform1f(send.GLOW, LOOK.glow);
+        gl.uniform1f(send.REST, LOOK.rest); gl.uniform1f(send.FIRM, LOOK.firm); gl.uniform1f(send.VOLUMES, LOOK.volumes); gl.uniform1f(send.MIST, LOOK.mist); gl.uniform1f(send.SEAM, LOOK.seam); gl.uniform1f(send.SHEEN, LOOK.sheen); gl.uniform1f(send.GLOW, LOOK.glow);
       }
       gl.uniformMatrix3fv(send.hand, false, NOW.hand);   // sent row for column, which undoes it
       gl.uniform1f(send.darkBelow, darkBelow);
@@ -1932,6 +1989,7 @@ const Sliders = (function () {
     ['Volumes',           'volumes'],
     ['Volume size',       'size'],
     ['Seam mist',         'mist'],
+    ['Seam glow',         'seam'],
     ['Sheen',             'sheen'],
     ['Edge glow',         'glow'],
     ['Pace',              'pace'],
@@ -2019,7 +2077,7 @@ const Sliders = (function () {
 </script>
 <script>
 // The smooth cloud whose volumes come and go: a few large volumes of pale stone in one skin, each rising out of a seam and sinking back into one.
-const LOOK = { smooth: true, clay: 0.90, rest: 0.40, firm: 0.70, volumes: 1.00, size: 0.67, mist: 0.50, sheen: 0.50, glow: 0.50, pace: 0.35, dark: 0.50, sky: 0.00, blue: 0.00 };
+const LOOK = { smooth: true, clay: 0.90, rest: 0.40, firm: 0.70, volumes: 1.00, size: 0.67, mist: 0.50, seam: 0.50, sheen: 0.50, glow: 0.50, pace: 0.35, dark: 0.50, sky: 0.00, blue: 0.00 };
 // The readout is off unless the address asks for it: ?readout, or ?readout=quiet. The sliders too: ?sliders
 const sky = document.getElementById('sky'), asks = new URLSearchParams(location.search), wanted = asks.get('readout'), sliders = asks.get('sliders') !== null;
 const readout = wanted === null ? null : Readout.start(sky, wanted === 'quiet');
