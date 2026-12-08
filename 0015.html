@@ -133,6 +133,7 @@ const Storm = (function () {
   // two meet, and each volume stands proud of its seams like fruit pressed together. The volumes come and go: one
   // sinks back into the seams and another rises out of a seam elsewhere. The whole gathers slowly and lets go quickly.
   const ASKED    = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+  const NO_SPIKES = ASKED.get('spikes') === 'none';   // for testing on a phone: the drawing is built without its spikes part, and no table of spikes is made
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
   let   MASSES_PACE = ASKED.get('masses') === null ? LOOK.pace : Math.max(0.001, +ASKED.get('masses'));   // the masses: how they wander, gather, boil up
@@ -1631,7 +1632,7 @@ ${S('', `          d += lensMore[k].x * smoothstep(-0.3, 0.5, dot(normalize(q), 
         float thin, d = skinOver(p, 0.0, true, thin);
         bodyEdge = d;
         float exact = 1e9, atLeast = 1e9;
-        spikeGirth = 0.0; spikeSharp = 0.0; spikeJet = 0.0; spikeShows = 1.0; spikeAlong = 0.0; spikeWisp = 0.5; spikeCone = vec3(0.0); coneEdge = vec2(0.0);
+        spikeGirth = 0.0; spikeSharp = 0.0; spikeJet = 0.0; spikeShows = 1.0; spikeAlong = 0.0; spikeWisp = 0.5; spikeCone = vec3(0.0); coneEdge = vec2(0.0);${NO_SPIKES ? '' : `
         for (int g = 0; g < SETS; g++) {
           float away = length(p - setBall[g].xyz) - setBall[g].w;
           if (away > NEAR_A_SET) { atLeast = min(atLeast, away); continue; }
@@ -1644,7 +1645,7 @@ ${S('', `          d += lensMore[k].x * smoothstep(-0.3, 0.5, dot(normalize(q), 
             float s = spike(p, root, tip.xyz, KIND[k], CONE[k], CONE[k].x > 0.0 ? mouth[CONE_N[k] / 4][CONE_N[k] % 4] : 0.0, side, girth, far);
             if (s < exact) { exact = s; spikeCone = CONE[k]; coneEdge = EDGE[k]; spikeSide = side; spikeGirth = girth; spikeSharp = min(KIND[k], 1.0); spikeJet = step(1.5, KIND[k]); spikeShows = tip.w; spikeAlong = far; }
           }
-        }
+        }`}
         spikeEdge = exact;
         clearAir = min((d - REACH) * 0.8, min(exact, atLeast) * 0.85);
         return min(d, min(exact, atLeast));
@@ -1945,12 +1946,14 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
         gl.enableVertexAttribArray(0);
         gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
         pattern = makePattern(); cloud = program(CLOUD);
-        table = gl.createTexture();
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, table);
-        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, SPIKES, 2);
-        for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, name, value);
-        gl.activeTexture(gl.TEXTURE0);
+        if (!NO_SPIKES) {
+          table = gl.createTexture();
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, table);
+          gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, SPIKES, 2);
+          for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, name, value);
+          gl.activeTexture(gl.TEXTURE0);
+        }
       } catch (e) { stop('The cloud could not be set up on this device: ' + e.message); return false; }
       if (!pattern) { stop('This device could not make the detail pattern the cloud needs.'); return false; }
       gl.useProgram(cloud);
@@ -2036,7 +2039,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       if (text !== label) { label = text; report({ rate: shown, width: canvas.width, height: canvas.height }); }
 
       bodyNow(formTime, LIVE ? realTime : undefined);
-      const tableNow = !(TABLE_ONCE && tableSent);
+      const tableNow = !NO_SPIKES && !(TABLE_ONCE && tableSent);
       if (tableNow) spikesAt(formTime, roots, tips, balls);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(send.frame, canvas.width, canvas.height);
@@ -2047,8 +2050,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       gl.uniform4fv(send.seed, NOW.seeds); gl.uniform4fv(send.seedMore, NOW.more); gl.uniform4fv(send.seedLife, NOW.life); gl.uniform1f(send.roundNow, NOW.round);
       gl.uniform4fv(send.lensAt, NOW.lensAt); gl.uniform4fv(send.lensLine, NOW.lensLine); gl.uniform4fv(send.lensMore, NOW.lensMore); gl.uniform4fv(send.lensSide, NOW.lensSide); gl.uniform4fv(send.creaseNow, NOW.crease); gl.uniform3fv(send.creaseSide, NOW.creaseSide);
       gl.uniform4fv(send.bendNow, NOW.bend);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, table);
+      if (!NO_SPIKES) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, table); }
       if (tableNow) {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPIKES, 1, gl.RGBA, gl.FLOAT, roots);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1, SPIKES, 1, gl.RGBA, gl.FLOAT, tips);
