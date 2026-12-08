@@ -165,7 +165,7 @@ const Storm = (function () {
   const level  = a => [0, NSEED];   // the volumes a given one presses against: all of them
   const DISCS     = 1;          // how much of the flat calm forms there is: 0 none .. 1 as they are made
   const SEAM_MIST = 1;          // how much of the seams' mist there is: 0 none .. 1 as the look asks
-  const SPIKES_OUT = 0;         // how far the spikes come out: 0 not at all .. 1 as they are made
+  const SPIKES_OUT = 1;         // how far the spikes come out: 0 not at all .. 1 as they are made
   const LENSES = 3;
   const chance = (a, b, c) => { const x = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return x - Math.floor(x) - 0.5; };   // -0.5 .. 0.5
   const spring = v => { const u = mix(v, v * v * (3 - 2 * v), 0.6); return 1 - Math.exp(-5 * u) * Math.cos(7 * u) * (1 - u); };   // gathers, lets go, goes a little too far, settles
@@ -469,8 +469,8 @@ const Storm = (function () {
   // where none will even then, in the largest there is, and it stays as that seam was while it was still there.
   // Once flung it keeps the way it lay. Kept, since it is asked for at every picture; worked out again when the
   // look changes how many volumes there are.
-  let SEAMS_FOR = null, SEAM_OF = {}, BODY_OF = {};
-  const kept = () => { if (SEAMS_FOR !== LOOK.size) { SEAMS_FOR = LOOK.size; SEAM_OF = {}; BODY_OF = {}; BODIES.clear(); LONG.clear(); } };
+  let SEAMS_FOR = null, SEAM_OF = {}, BODY_OF = {}, BOUND = null;
+  const kept = () => { if (SEAMS_FOR !== LOOK.size) { SEAMS_FOR = LOOK.size; SEAM_OF = {}; BODY_OF = {}; BOUND = null; BODIES.clear(); LONG.clear(); } };
   function seamOf(n) {
     kept();
     if (SEAM_OF[n]) return SEAM_OF[n];
@@ -613,7 +613,7 @@ const Storm = (function () {
     // of the look moves nothing at once; for the rest a seat is taken or it is not, and no volume stands half risen.
     const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many), part = ease(0.35, 0.65, many - full), fuller = mix(1.25, 1.0, ease(2, SEATS, full + part));
     // Who is in the body and where, and how far each has come; then how far each is held back (see settle).
-    const here = bodyHere(t, NOW.skin);
+    const here = NOW.here = bodyHere(t, NOW.skin);
     let present = 0; const used = new Array(NSEED).fill(false);
     for (const one of here) {
       const { v, p, list: at, off, has } = one;
@@ -669,13 +669,12 @@ const Storm = (function () {
   // The tallest of a tuft, and most fat cones, stay out long and only breathe; a few cones thin away where they
   // stand, and a few come and go as the needles do, only never abruptly. Before the cloud lets go the pressure
   // lifts the whole tuft to full; after it they sink back.
-  function spikeLife(run, spike, t) {
+  function spikeBurst(run, spike, t) {
     const seconds = REAL === null ? t / MASSES_PACE * SPIKES_PACE : REAL * SPIKES_PACE;   // the spikes' own seconds
     const slow = spike.life ? spike.life !== 'brief' : spike.stays, every = run.grows * (slow ? 2 : spike.own < 0.4 ? 0.5 : 1);   // some come twice as often as their tuft bursts
     const c = seconds / every + run.turn * 3.7 + (slow ? 0.5 : 0), n = Math.floor(c), into = (c - n) * every;
     const tuft = k => chance(run.turn * 41 + n, k, 3) + 0.5, own = k => chance(spike.seed * 3.1 + n * 7.3, k, 9) + 0.5;
     let life = [0, 1, 0], tall = 1;
-    const since = sinceLetGo(run, t), pressed = ease(-3.5, -0.2, since) * (1 - ease(0.1, 1.6, since));
     if (slow || own(1) < 0.75 + 0.25 * tuft(1)) {   // nearly the whole tuft comes out each time; a weak burst leaves one or two behind
       const begins = 0.12 * every * tuft(2) + (slow ? 0 : 0.10 * every * Math.pow(own(2), 1.5)), room = every - begins - 0.2;
       let rise, hold, end, ending;
@@ -697,9 +696,30 @@ const Storm = (function () {
       tall = (slow ? 0.80 : 0.60) + (slow ? 0.20 : 0.40) * own(7);                // never twice the same height
       if (slow) tall *= 0.88 + 0.12 * sway(seconds, 0.33, spike.seed * 2.1);   // one that stays breathes
     }
+    return { life, tall, n };
+  }
+  // `how`, if given, is what the run's keeping to a volume asks of this spike just now (see howOf): how far through
+  // its closing it is and in which way it closes, what it was as that began, and how far it has come out again.
+  function spikeLife(run, spike, t, how) {
+    const burst = spikeBurst(run, spike, t), life = burst.life, since = sinceLetGo(run, t), closing = how && how.c > 0;
+    let pressed = ease(-3.5, -0.2, since) * (1 - ease(0.1, 1.6, since));
+    if (closing) {
+      // one that was not out as its closing began stays in, and none bursts anew; the pressure no longer lifts it
+      if (how.was.life[0] <= 0.001 || how.was.n !== burst.n) { life[0] = 0; life[1] = 1; life[2] = 0; }
+      pressed *= 1 - how.c;
+    }
     // how tall it stands above its crevice is a thing apart from how far out it has come
     life[0] = mix(life[0], 1, pressed);
-    life[3] = mix(tall, 1.08, pressed) * (1 - spike.sinks * ease(0.1, 1.6, since) * (1 - ease(3.5, 7.5, since)));
+    life[3] = mix(burst.tall, 1.08, pressed) * (1 - spike.sinks * ease(0.1, 1.6, since) * (1 - ease(3.5, 7.5, since)));
+    if (closing) {
+      const c = how.c;
+      if (how.was.life[2] > 0 || how.was.life[1] < 1) life[1] *= 1 - c;   // one already on its way off only thins: it does not fly twice
+      else if (how.ending === 2) life[0] *= 1 - c;
+      else if (how.ending === 3) { life[1] *= 1 - c; life[0] *= 1 + 0.20 * c; }
+      else if (how.ending === 1) { life[1] *= 1 - ease(0.25, 1, c); life[2] += 0.9 * c * c; life[0] *= 1 + 0.30 * c; }
+      else { life[1] *= 1 - c; life[0] *= 1 + 0.15 * c; life[2] += 0.12 * c; }
+    }
+    if (how) { life[0] *= how.open; life[2] *= ease(0.7, 1, how.open); }
     return life;
   }
   // A jet is shot out when the cloud lets go: each time it ends another way too.
@@ -715,22 +735,49 @@ const Storm = (function () {
   const claim = (i, l) => Math.hypot(l[0] - NOW.seeds[i * 4], l[1] - NOW.seeds[i * 4 + 1], l[2] - NOW.seeds[i * 4 + 2]) - NOW.seeds[i * 4 + 3] + NOW.life[i * 4];   // the smaller, the more mass i claims that place; one held back claims every place less by that much
   const onSkin = way => { const far = 1 / Math.hypot(way[0] / NOW.skin[0], way[1] / NOW.skin[1], way[2] / NOW.skin[2]); return [way[0] * far, way[1] * far, way[2] * far]; };
 
-  // The spikes. They burst out of the dark crevices in tufts, like pressure escaping: a tuft comes from one deep
-  // place in a crease and fans out along it, one or two long, a few short, each leaning its own way. A few tufts
-  // only, unlike in size; the rest of the creases stay bare and dark. Most of the creases that face the viewer
-  // are the ones round the masses that boil up, so those carry tufts too, and they come and go with them.
-  // A few single needles stand off open surfaces.
-  //   between: the two masses   at: where along that crease the tuft sits
-  //   near: a place as the viewer sees it; the tuft sits at the point of its crease nearest to it
-  //   boil: a volume whose own seam it bursts from, and `round` where about that volume
-  //   on: a mass whose open surface it stands on, and `lean` where on it   strewn: its spikes stand loosely about that place, this far, and not in a row
+  // The spikes. They burst out of the seams in tufts, like pressure escaping: a tuft comes from one place in a seam
+  // and fans out along it, one or two long, a few short, each leaning its own way. Tufts unlike in size, and a seam
+  // may carry several. A few stand off open surfaces, alone or in a small cluster, so that it is not only the seams.
+  // The volumes come and go, so no tuft is tied to a pair of them. Each has a place of its own on the body, written
+  // by hand: all round it, never evenly spaced. It keeps to the volume that holds that place, on that volume's rim
+  // (see Which volume a run keeps to), and when that volume goes it ends and comes out again where its place lies then.
+  //   seam: its place, as a way out from the heart in the body's own frame; the tuft stands on the seam round the volume that holds it
+  //   open: the same for one that stands on the open surface of that volume   strewn: its spikes stand loosely about that place, this far, and not in a row
   //   swept: a way, as the viewer sees it before turning the cloud, that all its spikes lean toward, and how far   splay: how far the spikes of a strewn cluster lean apart
-  //   spikes, tall, jets: how many, how tall the tallest, how many jets at the let-go   tilt: which way along the crease the whole tuft leans
+  //   spikes, tall, jets: how many, how tall the tallest, how many jets at the let-go   tilt: which way along the seam the whole tuft leans
   //   cones: which of its spikes are fat soft cones and not needles: [which spike, counted from the tallest (0), and which of the seven
   //          looks spread over the range it takes (0 .. 6)]   drop: which needles make way for them
   //   more: further spikes of it that are cones: [which spike, and the name of its row in MORE_CONES]
   const RUNS = [
-    { on: 0, lean: [ 0.15,  0.60, -0.3], spikes: 1, tall: 0.50, jets: 0, more: [[0, 'mistiest']] }   // one alone, on an open surface
+    { seam: [ 0.45, -0.05,  0.90], spikes: 5, tall: 1.00, jets: 2, tilt:  0.50, more: [[2, 'slimSmoky']] },
+    { seam: [ 0.05, -0.90,  0.45], spikes: 4, tall: 0.80, jets: 1, tilt: -0.55, cones: [[2, 0]], more: [[3, 'tallRagged']] },
+    { seam: [-0.40, -0.05,  0.90], spikes: 4, tall: 0.80, jets: 2, tilt: -0.40, cones: [[3, 1]], more: [[2, 'smallBud']] },
+    { seam: [ 0.85, -0.15,  0.50], spikes: 4, tall: 0.75, jets: 1, tilt:  0.45, cones: [[1, 2]], drop: [3] },
+    { seam: [ 0.10,  0.75,  0.65], spikes: 5, tall: 0.95, jets: 1, tilt:  0.50, cones: [[2, 3]], drop: [4] },
+    { seam: [-0.75,  0.45,  0.50], spikes: 2, tall: 0.55, jets: 0, tilt: -0.40, more: [[0, 'slightMisty']] },
+    { seam: [ 0.95,  0.35, -0.05], spikes: 4, tall: 0.85, jets: 2, tilt: -0.50, cones: [[3, 4]] },
+    { seam: [-0.98, -0.10,  0.15], spikes: 2, tall: 0.50, jets: 0, tilt:  0.35 },
+    { seam: [-0.30,  0.95,  0.05], spikes: 3, tall: 0.80, jets: 2, tilt:  0.45, more: [[1, 'bigFirm']] },
+    { seam: [ 0.50,  0.85, -0.25], spikes: 2, tall: 0.55, jets: 0, tilt: -0.35, more: [[1, 'smallSwollen']] },
+    { seam: [ 0.60,  0.60,  0.50], spikes: 3, tall: 0.90, jets: 1, tilt:  0.35, cones: [[0, 5]] },
+    { seam: [-0.70, -0.60,  0.40], spikes: 2, tall: 0.60, jets: 1, tilt: -0.40, more: [[1, 'squatPuff']] },
+    { seam: [ 0.55, -0.75, -0.30], spikes: 2, tall: 0.70, jets: 0, tilt:  0.40, cones: [[1, 6]] },
+    { open: [-0.15,  0.50,  0.85], spikes: 2, tall: 0.50, jets: 0 },                                // a pair, on an open surface
+    { open: [ 0.30,  0.90,  0.35], spikes: 1, tall: 0.50, jets: 0, more: [[0, 'mistiest']] },       // one alone
+    { open: [ 0.90,  0.20,  0.40], spikes: 1, tall: 0.70, jets: 0, more: [[0, 'smallCrisp']] },
+    { open: [-0.85, -0.25,  0.50], spikes: 3, tall: 0.65, jets: 0, strewn: 0.07, splay: 1.3 },      // a small loose cluster
+    // those on the far side of the body
+    { seam: [ 0.00,  0.05, -1.00], spikes: 4, tall: 1.00, jets: 2, tilt:  0.45, swept: [ 0.0,  0.0, -0.7], more: [[2, 'backStout'], [3, 'backBud']] },
+    { seam: [ 0.40,  0.45, -0.85], spikes: 3, tall: 0.80, jets: 1, tilt: -0.40, swept: [-0.5,  0.0, -1.2], more: [[1, 'backKnob']] },
+    { seam: [-0.45, -0.40, -0.80], spikes: 2, tall: 0.70, jets: 0, tilt:  0.35, swept: [ 0.4,  0.0, -1.0] },
+    { seam: [-0.80,  0.30, -0.55], spikes: 2, tall: 0.60, jets: 0, tilt: -0.40, swept: [ 0.0,  0.3, -1.0] },
+    { seam: [ 0.80, -0.20, -0.60], spikes: 3, tall: 0.85, jets: 0, tilt:  0.40, swept: [ 0.0,  0.0, -0.6], more: [[1, 'backLowSoft']] },
+    { seam: [-0.25, -0.85, -0.50], spikes: 2, tall: 0.55, jets: 0, tilt: -0.35, swept: [ 0.0,  0.0, -0.8] },
+    { open: [ 0.35, -0.45,  0.85], spikes: 2, tall: 0.60, jets: 0, strewn: 0.08, splay: 1.6 },
+    { open: [-0.30,  0.70, -0.65], spikes: 1, tall: 0.70, jets: 0, more: [[0, 'backPlume']] },
+    { open: [-0.60, -0.05, -0.80], spikes: 1, tall: 0.50, jets: 0 },
+    { open: [ 0.20, -0.60, -0.80], spikes: 1, tall: 0.60, jets: 0 },
+    { open: [-0.55,  0.80,  0.25], spikes: 2, tall: 0.55, jets: 0 }
   ];
   const FAN    = 0.85;   // how wide a tuft fans along its crease, either side of the way it leans
   const ASIDE  = 0.38;   // and how far its spikes stray to either side of the crease
@@ -769,7 +816,7 @@ const Storm = (function () {
     const random = (i, k) => chance(i, k, 1) + 0.5;
     let counted = 0;
     const planted = RUNS.map((run, r) => {
-      const spikes = [], jets = [], tuft = run.on === undefined;
+      const spikes = [], jets = [], tuft = !run.open;
       for (let i = 0; i < run.spikes; i++) {
         const seed = r * 17 + i;
         // where in the fan it stands: unevenly, never a comb. The tall ones stand where the tuft leans, the short ones to either side.
@@ -820,7 +867,10 @@ const Storm = (function () {
           late: 1.8 * Math.pow(random(seed, 15), 1.6), quick: mix(0.30, 0.90, puff),
           length: JET_LENGTH * mix(1.25, 0.50, puff) * (0.75 + 0.5 * random(seed, 16)) + 0.04, root: JET_ROOT * mix(0.65, 1.9, puff) });
       }
-      return { run, spikes, jets, delay: 4.5 * Math.pow(random(r, 41), 1.5), grows: GROW_S * (1 + 0.17 * (r % 6)), turn: r * 0.31 };
+      const site = unit(run.seam || run.open);
+      return { run, r, spikes, jets, delay: 4.5 * Math.pow(random(r, 41), 1.5), grows: GROW_S * (1 + 0.17 * (r % 6)), turn: r * 0.31,
+        site, across: unit(cross(site, unit([chance(r, 27, 3), chance(r, 29, 5), chance(r, 31, 7) + 1e-3]))),   // its place, and a way across that place to count its own row from
+        reach: 0.045 + 0.016 * run.spikes };   // how much of a seam it takes up, either way
     });
     NOW.mouths = new Float32Array(Math.ceil(counted / 4) * 4);   // for each cone, how far along it leaves its hollow: 0 at its foot .. 1 at its tip
     NOW.mouthsWas = new Float32Array(NOW.mouths.length);
@@ -843,110 +893,352 @@ const Storm = (function () {
     const middle = [0, 1, 2].map(k => points.reduce((sum, e) => sum + e[k], 0) / points.length);
     return [middle[0], middle[1], middle[2], Math.max(...points.map(e => Math.hypot(e[0] - middle[0], e[1] - middle[1], e[2] - middle[2]) + (e[3] || 0)))];
   }
+  // ---------- Which volume a run keeps to ----------
+  // The middle of the patch of skin each volume of a body holds: every place it holds counts by how surely it is its
+  // own. A place comes into a patch counting for nothing, so the middle makes its way and never leaps; and a volume
+  // that holds next to nothing has its middle where it lies itself.
+  function crownsOf(all, skin) {
+    const sums = all.map(o => [o.at[0] / skin[0] * 2e-4, o.at[1] / skin[1] * 2e-4, o.at[2] / skin[2] * 2e-4]), rest = skin === SKIN;
+    const sx = skin[0] / SKIN[0], sy = skin[1] / SKIN[1], sz = skin[2] / SKIN[2], l = [0, 0, 0];
+    for (let p = 0; p < SKIN_PTS.length; p += 2) {   // every other place is enough
+      const q = SKIN_PTS[p];
+      if (rest) { l[0] = q[0]; l[1] = q[1]; l[2] = q[2]; } else { l[0] = q[0] * sx; l[1] = q[1] * sy; l[2] = q[2] * sz; }
+      let a = 1e9, b = 1e9, who = -1;
+      for (let i = 0; i < all.length; i++) { const f = claimBy(all[i], l); if (f < a) { b = a; a = f; who = i; } else if (f < b) b = f; }
+      const lead = Math.min(b - a, 1), w = lead * lead / Math.hypot(l[0], l[1], l[2]), sum = sums[who];
+      sum[0] += l[0] * w; sum[1] += l[1] * w; sum[2] += l[2] * w;
+    }
+    return sums.map(unit);
+  }
+  // By how much a volume leads at a place: above nothing it holds the place, below it another does
+  const leadOf = (all, me, l) => { let least = 1e9; for (const o of all) if (o !== me) { const f = claimBy(o, l); if (f < least) least = f; } return least - claimBy(me, l); };
+  // The way along the skin from a volume's middle toward a given way
+  const toward = (to, crown) => { const lies = dot(to, crown); return unit([to[0] - crown[0] * lies, to[1] - crown[1] * lies, to[2] - crown[2] * lies]); };
+  // The rim of a volume at a place on the skin: by how much the volume leads there, which way along the skin its
+  // lead grows fastest and how fast, and which way the skin faces. (The other volumes are taken together, each by
+  // how nearly it claims the place, so the way never flips where two of them claim it alike.)
+  function rimAt(all, me, skin, l) {
+    let least = 1e9;
+    for (let i = 0; i < all.length; i++) { const o = all[i]; if (o !== me) { const f = claimBy(o, l); if (f < least) least = f; } }
+    let sx = 0, sy = 0, sz = 0, weight = 0;
+    for (let i = 0; i < all.length; i++) { const o = all[i]; if (o === me) continue;
+      const far = Math.hypot(l[0] - o.at[0], l[1] - o.at[1], l[2] - o.at[2]) || 1, f = far - o.weight + o.off - least;
+      if (f > 0.3) continue;   // one that claims the place far less has no say
+      const w = Math.exp(-f / 0.03) / far; weight += w * far; sx += w * (l[0] - o.at[0]); sy += w * (l[1] - o.at[1]); sz += w * (l[2] - o.at[2]); }
+    const mine = Math.hypot(l[0] - me.at[0], l[1] - me.at[1], l[2] - me.at[2]) || 1, faces = unit([l[0] / (skin[0] * skin[0]), l[1] / (skin[1] * skin[1]), l[2] / (skin[2] * skin[2])]);
+    const grows = weight > 0 ? [sx / weight - (l[0] - me.at[0]) / mine, sy / weight - (l[1] - me.at[1]) / mine, sz / weight - (l[2] - me.at[2]) / mine] : [0, 0, 0], off = dot(grows, faces);
+    grows[0] -= faces[0] * off; grows[1] -= faces[1] * off; grows[2] -= faces[2] * off;
+    return { lead: least - (mine - me.weight + me.off), grows, steep: Math.hypot(grows[0], grows[1], grows[2]), faces };
+  }
+  // From a place near a volume's rim, onto the rim: the nearest way, in a set number of steady steps
+  function ontoRim(all, me, skin, l, steps) {
+    let rim = rimAt(all, me, skin, l);
+    for (let n = 0; n < steps; n++) {
+      const far = clamp(rim.lead / Math.max(rim.steep, 0.25), -0.15, 0.15) / Math.max(rim.steep, 0.05);
+      l = skinAt([l[0] - rim.grows[0] * far, l[1] - rim.grows[1] * far, l[2] - rim.grows[2] * far], skin);
+      rim = rimAt(all, me, skin, l);
+    }
+    rim.l = l;
+    return rim;
+  }
+  // The place on a volume's rim, out from its middle a given way along the skin. It sets out that way from within
+  // the patch and keeps on outward, turning toward the rim wherever the rim runs alongside: so it comes to the rim
+  // squarely, and never slides far along a seam that only passes by. A set number of steady steps, never a search,
+  // so the place never leaps as the volumes change.
+  function rimOf(all, me, skin, crown, way, steps) {
+    const from = 0.6 * clamp(leadOf(all, me, skinAt(crown, skin)) / 0.9, 0, Math.PI) + 0.03, c0 = Math.cos(from), s0 = Math.sin(from);
+    let l = skinAt([crown[0] * c0 + way[0] * s0, crown[1] * c0 + way[1] * s0, crown[2] * c0 + way[2] * s0], skin), rim = rimAt(all, me, skin, l);
+    for (let n = 0; n < steps; n++) {
+      const far = Math.hypot(l[0], l[1], l[2]), lies = (l[0] * crown[0] + l[1] * crown[1] + l[2] * crown[2]) / far;
+      const out = unit([l[0] / far * lies - crown[0], l[1] / far * lies - crown[1], l[2] / far * lies - crown[2]]), pull = 0.7 / Math.max(rim.steep, 0.1);   // outward from the middle, and toward the rim
+      const goes = [out[0] - rim.grows[0] * pull, out[1] - rim.grows[1] * pull, out[2] - rim.grows[2] * pull], long = Math.hypot(goes[0], goes[1], goes[2]) || 1;
+      const falls = -dot(rim.grows, goes) / long, step = clamp(rim.lead / Math.max(falls, 0.25), -0.2, 0.2) / long;
+      l = skinAt([l[0] + goes[0] * step, l[1] + goes[1] * step, l[2] + goes[2] * step], skin);
+      rim = rimAt(all, me, skin, l);
+    }
+    rim.l = l;
+    return rim;
+  }
+  // A run keeps to one volume for a stretch of time. As the cloud begins, that is the volume that holds the run's
+  // place. From then on:
+  //   When a volume arrives, a few tufts whose places lie nearest are taken for it: how many by chance, and never the
+  //   last of the volume they kept to. They close as it first shows, and come out again on its rim once it holds
+  //   about a third of its ground. So a new seam is never bare for long.
+  //   When a volume begins to go, what keeps to it closes, over the first part of its going, and comes out again on
+  //   whichever volume holds its place then, among those that stay.
+  // All of it follows from the times the seats change and from nothing else, so it can be worked out again for any
+  // moment. The stretches are kept; worked out again when the look changes how many volumes there are.
+  const comesTo = x => { let lo = 0, hi = 0.62; for (let n = 0; n < 40; n++) { const u = (lo + hi) / 2; if (ease(0, 0.62, u) < x) lo = u; else hi = u; } return lo * CHANGE; };
+  const SHOWS_AFTER = comesTo(UNSEEN), GIVEN_AFTER = comesTo(UNSEEN + 0.35 * (1 - UNSEEN));   // after its seat changes: when an arriving volume first shows, and when it holds about a third of its ground
+  const LEAVES_AFTER = 0.38 * CHANGE, CLOSED_AFTER = LEAVES_AFTER + 0.6 * 0.62 * CHANGE;      // when the one leaving begins to go, and when all that kept to it has closed
+  let BOUND_TO = 0, BOUND_NEXT = 0;
+  const lastOf = r => BOUND[r][BOUND[r].length - 1];
+  const stretchAt = (r, t) => { const list = BOUND[r]; let n = list.length - 1; while (n > 0 && list[n].from > t) n--; return list[n]; };
+  const seatsCounted = () => { const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many); return full + (ease(0.35, 0.65, many - full) >= 0.5 ? 1 : 0); };
+  // The volume that holds a place at time T, among those that are staying
+  function holderOf(site, T) {
+    const body = bodyAtRest(T), l = skinAt(site, SKIN), counted = seatsCounted();
+    for (const [grown, stays] of [[0.3, 8], [0.3, 0], [0, 0]]) {
+      let best = null, least = 1e9;
+      for (const o of body) { if (o.v.k >= counted || T + stays >= leavesAt(o.v) || o.has < grown) continue; const f = claimBy(o, l); if (f < least) { least = f; best = o.v; } }
+      if (best) return best;
+    }
+    return body.length ? body[0].v : null;
+  }
+  // A run is given to volume v at time T. A tuft stands on v's rim, out from v's middle toward the run's own place;
+  // where another tuft already stands there, on this volume's side of the seam or the other's, a little further
+  // round, as near as is clear. That is where it comes out; from then on it is carried along with its seam (see
+  // spikesAt). One on an open surface stands as far from v's middle as its place lies, or nearer where that would
+  // put it in a seam.
+  function bindRun(r, v, T, from) {
+    const planted = PLANTED[r], site = planted.site, body = bodyAtRest(T), crowns = crownsOf(body, SKIN), i = body.findIndex(o => o.v === v);
+    const stretch = { from, v, closes: null, next: null, seat: skinAt(site, SKIN), offset: [0, 0, 0] };
+    if (i >= 0 && planted.run.open) {
+      const me = body[i], crown = crowns[i];
+      for (const share of [1, 0.75, 0.5, 0.3, 0.15]) {
+        const offset = site.map((x, c) => (x - crown[c]) * share);
+        if (leadOf(body, me, skinAt(unit([crown[0] + offset[0], crown[1] + offset[1], crown[2] + offset[2]]), SKIN)) >= 0.10) { stretch.offset = offset; break; }
+      }
+    } else if (i >= 0) {
+      const me = body[i], crown = crowns[i], lies = dot(site, crown);
+      const first = Math.hypot(site[0] - crown[0] * lies, site[1] - crown[1] * lies, site[2] - crown[2] * lies) > 0.15 ? toward(site, crown) : toward(planted.across, crown), side = cross(crown, first);
+      const others = [];
+      BOUND.forEach((list, q) => {
+        if (q === r || PLANTED[q].run.open || !list.length) return;
+        const theirs = list[list.length - 1], live = PLANTED[q].live;
+        if (body.some(o => o.v === theirs.v)) others.push([live && live.s === theirs ? live.p : theirs.seat, PLANTED[q].reach]);
+      });
+      let most = -1e9;
+      for (let n = 0; n < 19 && most < 0; n++) {
+        const turn = Math.ceil(n / 2) * 0.35 * (n % 2 ? 1 : -1) * (r % 2 ? 1 : -1), c = Math.cos(turn), s = Math.sin(turn);
+        const way = [first[0] * c + side[0] * s, first[1] * c + side[1] * s, first[2] * c + side[2] * s], seat = ontoRim(body, me, SKIN, rimOf(body, me, SKIN, crown, way, 12).l, 3);
+        let clear = 0;
+        for (const [l, reach] of others) clear = Math.min(clear, Math.hypot(seat.l[0] - l[0], seat.l[1] - l[1], seat.l[2] - l[2]) - reach - planted.reach);
+        if (Math.abs(seat.lead) > 0.03 || seat.steep < 0.3) clear -= 1;   // no seam lies that way
+        if (clear > most) { most = clear; stretch.seat = seat.l; }
+      }
+    }
+    BOUND[r].push(stretch);
+  }
+  // The stretches, worked out as far as time T
+  function boundUntil(T) {
+    kept();
+    if (!BOUND) { BOUND = PLANTED.map(() => []); PLANTED.forEach(planted => { planted.live = null; }); PLANTED.forEach((planted, r) => bindRun(r, holderOf(planted.site, 0), 0, -1e9)); BOUND_TO = 0; BOUND_NEXT = 0; }
+    if (T < BOUND_NEXT) return;
+    const counted = seatsCounted(), events = []; let next = 1e9;
+    for (let k = 0; k < counted; k++) for (let n = 1; ; n++) {
+      const change = changeAt(k, n);
+      [SHOWS_AFTER, GIVEN_AFTER, LEAVES_AFTER, CLOSED_AFTER].forEach((after, kind) => { const at = change + after; if (at > T) next = Math.min(next, at); else if (at > BOUND_TO) events.push({ at, kind, k, n, change }); });
+      if (change > T) break;
+    }
+    events.sort((a, b) => a.at - b.at || a.k - b.k);
+    for (const e of events) {
+      const comes = volume(e.k, e.n), goes = volume(e.k, e.n - 1);
+      if (e.kind === 0) {   // one arrives: a few tufts nearest to it are taken for it
+        const lies = placed(comes, e.change + GIVEN_AFTER, SKIN).way, near = r => dot(PLANTED[r].site, lies);
+        const free = PLANTED.map((_, r) => r).filter(r => !PLANTED[r].run.open && !lastOf(r).closes).sort((a, b) => near(b) - near(a));
+        const has = new Map(); free.forEach(r => has.set(lastOf(r).v, (has.get(lastOf(r).v) || 0) + 1));
+        let take = 2 + Math.floor(3 * oneIn(comes.who, 7, 3));
+        for (const r of free) {
+          if (!take || near(r) < 0.45) break;
+          const s = lastOf(r);
+          if (has.get(s.v) <= 1) continue;
+          has.set(s.v, has.get(s.v) - 1); s.closes = [e.at, e.change + GIVEN_AFTER]; s.next = comes; take--;
+        }
+      } else if (e.kind === 1) {   // it holds ground enough: they come out on its rim
+        PLANTED.forEach((_, r) => { if (lastOf(r).next === comes) bindRun(r, comes, e.at, e.at); });
+      } else if (e.kind === 2) {   // one begins to go: what keeps to it closes
+        PLANTED.forEach((_, r) => { const s = lastOf(r); if (s.v === goes && !s.closes) s.closes = [e.at, e.change + CLOSED_AFTER]; });
+      } else {                     // and comes out again where its place lies now
+        PLANTED.forEach((planted, r) => { const s = lastOf(r); if (s.v === goes && s.closes && !s.next) bindRun(r, holderOf(planted.site, e.at), e.at, e.at); });
+      }
+    }
+    BOUND_TO = Math.max(BOUND_TO, T); BOUND_NEXT = next;
+  }
+  // Is a place found for a spike on a seam: where its volume leads by nothing, and parts from another squarely
+  const onSeam = rim => (1 - ease(0.03, 0.12, Math.abs(rim.lead))) * ease(0.04, 0.14, rim.steep);
+  // What its run's keeping to a volume asks of one spike at time t, in the stretch `s`.
+  // Closing: each spike ends at a moment of its own in the first part of the closing, in one of the four ways a
+  // spike ends, by chance in the shares they have otherwise (a fat cone only draws back or thins away), as quickly
+  // as it would otherwise. Coming out again: each after a wait of its own, as quickly as it rises otherwise.
+  //   c: how far through its closing (0 not begun .. 1 gone)   ending: in which way   at: when its closing begins
+  //   open: how far it has come out again (0 .. 1)   opened: when it is wholly out
+  function howOf(spike, s, t) {
+    const pace = MASSES_PACE / SPIKES_PACE, how = { c: 0, ending: 2, at: 1e9, open: 1, opened: -1e9, was: null };   // `pace`: the clock of the masses, for each of the spikes' own seconds
+    if (s.from > -1e8) {
+      if (!s.opens) s.opens = {};
+      let o = s.opens[spike.seed];
+      if (!o) { const own = k => oneIn(spike.seed * 1.9 + 0.7, s.from, k); o = s.opens[spike.seed] = [0.1 + 2.4 * Math.pow(own(1), 1.5), (0.45 + 1.3 * own(2) * own(2)) * (spike.cone ? 1.4 : 1)]; }   // in the spikes' own seconds
+      const waits = o[0] * pace, rises = o[1] * pace;
+      how.open = ease(s.from + waits, s.from + waits + rises, t); how.opened = s.from + waits + rises;
+    }
+    if (s.closes) {
+      const [start, until] = s.closes;
+      if (!s.ends) s.ends = {};
+      let e = s.ends[spike.seed];
+      if (!e) { const own = k => oneIn(spike.seed * 1.7 + 0.3, start, k), pick = own(3), ending = spike.cone ? (pick < 0.5 ? 2 : 3) : pick < 0.28 ? 0 : pick < 0.55 ? 1 : pick < 0.86 ? 2 : 3;
+        e = s.ends[spike.seed] = [ending, start + 0.6 * (until - start) * own(1), [mix(0.25, 0.60, own(6)), mix(0.9, 2.6, own(6)), mix(0.5, 2.2, own(6)), mix(1.0, 3.0, own(6))][ending] * (spike.cone ? 1.4 : 1)]; }
+      how.ending = e[0]; how.at = e[1];
+      how.c = ease(how.at, Math.min(how.at + e[2] * pace, until), t);
+    }
+    return how;
+  }
+  // Something as it was at an earlier moment `then`, asked at time t
+  const asThen = (then, t, ask) => { const keep = REAL; if (REAL !== null) REAL -= (t - then) / MASSES_PACE; const was = ask(); REAL = keep; return was; };
+
   // Where every spike and jet stands at time t, on the body as it is then (bodyNow must have been called).
-  // A spike in a crease stands where its two masses claim the body equally, and rides with that crease. If a
-  // third mass has come up over the place, the spike sinks into it.
+  // A tuft stands on the rim of the volume its run keeps to, where another volume claims the body as much, and
+  // rides with that seam as the volumes change. One on an open surface rides with its volume; where a seam comes
+  // to run over its place, it sinks into it.
   function spikesAt(t, roots, tips, balls) {
     NOW.spiking.fill(0);
-    const leastOther = (l, a, b) => { const [from, to] = level(a); let least = 1e9, who = -1; for (let c = from; c < to; c++) if (c !== a && c !== b) { const f = claim(c, l); if (f < least) { least = f; who = c; } } return [least, who]; };
+    boundUntil(t);
+    const all = NOW.here, skin = NOW.skin, crowns = crownsOf(all, skin), n = lastLetGo(t);
     // How far a place on a smooth mass is from its creases, all of them counted as in the picture: the nearest, and
     // where another is about as near, both.
-    const fromCreases = (l, a) => { const [from, to] = level(a), own = claim(a, l), far = []; for (let c = from; c < to; c++) if (c !== a) far.push((claim(c, l) - own) / 2);
+    const fromCreases = (l, me) => { const own = claimBy(me, l), far = []; for (const o of all) if (o !== me) far.push((claimBy(o, l) - own) / 2);
+      if (!far.length) return 1;
       const least = Math.min(...far); return least > 1e-5 ? least * Math.pow(far.reduce((sum, f) => sum + Math.pow(least / f, 8), 0), -1 / 8) : least; };
-    SETS.forEach((set, g) => {
-      const ends = [], planted = set.run, run = planted.run;
-      let middle, across, a, b, alive = 1;
-      const boils = run.boil !== undefined;
-      if (run.between) {
-        a = run.between[0]; b = run.between[1];
-        const sa = seedAt(a), sb = seedAt(b);
-        across = unit([0, 1, 2].map(k => sb[k] - sa[k]));
-        const between = [0, 1, 2].map(k => (sa[k] + sb[k]) / 2), lies = dot(between, across);
-        middle = unit(between.map((v, k) => v - across[k] * lies));
-      } else {
-        a = b = run.on !== undefined ? run.on : run.boil;
-        const lean = run.lean ? turnedBack(run.lean) : [0, 0, 0], to = unit(seedAt(a).map((v, k) => v / NOW.skin[k]));
-        middle = unit(to.map((v, k) => v + lean[k] * 0.8));
-        across = unit(cross(middle, [0.3, 1, 0.2]));
-      }
-      const along_ = cross(across, middle);
-      // a place on the skin, `x` along the run and `y` across it
-      const placed = (x, y) => onSkin(unit([0, 1, 2].map(k => middle[k] * Math.cos(x) * Math.cos(y) + along_[k] * Math.sin(x) * Math.cos(y) + across[k] * Math.sin(y))));
-      // a place on the skin, `far` from the middle and `round_` about it
-      const ringed = (far, round_) => onSkin(unit([0, 1, 2].map(k => middle[k] * Math.cos(far) + (along_[k] * Math.cos(round_) + across[k] * Math.sin(round_)) * Math.sin(far))));
-      // where a spike of the run stands
-      const floor = (x, i) => {
-        if (run.between) {   // across the run, the place where the two masses claim equally: the floor of their crease
-          let lo = -0.9, hi = 0.9;
-          for (let n = 0; n < 12; n++) { const y = (lo + hi) / 2, l = placed(x, y); if (claim(a, l) < claim(b, l)) lo = y; else hi = y; }
-          return placed(x, (lo + hi) / 2);
+    // Each run: the volume it keeps to, where on it the run stands, and what its closing or coming out asks of each spike
+    const stands = PLANTED.map((planted, r) => {
+      let s = stretchAt(r, t), i = all.findIndex(o => o.v === s.v), rim = null;
+      if (i >= 0 && !planted.run.open) {
+        // Its place is carried along from one picture to the next: from where it stood, onto the seam as it lies
+        // now, the nearest way. So it rides with its seam however the volumes change, and never leaps. (Kept in the
+        // skin at rest, which the skin as it is now is a pressed or stretched copy of.)
+        const carried = () => {
+          let live = planted.live;
+          if (!live || live.s !== s || t < live.t || t - live.t > 2) live = planted.live = { s, p: s.seat, t, sure: 0, fresh: true };
+          const stood = [live.p[0] * skin[0] / SKIN[0], live.p[1] * skin[1] / SKIN[1], live.p[2] * skin[2] / SKIN[2]];
+          const rim = ontoRim(all, all[i], skin, stood, live.fresh ? 8 : 2);
+          live.stood = stood; live.may = live.fresh ? 1e9 : 3.4 * (t - live.t);   // where it stood, and how far it may be carried in this one picture (see below)
+          // how surely it has a seam under it: lost at once, and won back only by and by, so nothing comes out all at once
+          live.sure = live.fresh ? onSeam(rim) : Math.min(onSeam(rim), live.sure + (t - live.t) / 0.8);
+          live.fresh = false; live.t = t;
+          return rim;
+        };
+        rim = carried();
+        // A seam can close up under a tuft: a volume that goes may be an island in another, and its seam then
+        // shrinks to nothing. The tuft draws in with it; and then comes out again where its place lies now.
+        if (planted.live.sure < 0.02 && t - s.from > 1 && !s.closes && s === lastOf(r)) {
+          bindRun(r, t + 8 < leavesAt(s.v) ? s.v : holderOf(planted.site, t), t, t);
+          s = lastOf(r); i = all.findIndex(o => o.v === s.v);
+          if (i >= 0) rim = carried();
         }
-        if (run.on !== undefined) return placed(x, set.all[i].y);
-        // round a boiling mass: out from its crown to where another mass claims the body as much: its crease
-        const round_ = run.round + x * 5;
-        // (found by a few steady steps, never a search, so the place never leaps as its neighbours change)
-        const lead = l => leastOther(l, a, a)[0] - claim(a, l);
-        let far = clamp(lead(onSkin(middle)) / 0.9, 0, 1.2);
-        for (let n = 0; n < 3; n++) far = clamp(far + clamp(lead(ringed(far, round_)) / 1.3, -0.15, 0.15), 0, 1.3);
-        return ringed(far, round_);
-      };
-      // The dark crevices lie where a crease passes under the mass above it, on the side turned to the viewer. A
-      // tuft is given such a place to stand `near`, and sits at the point of its crease nearest to it: found by a
-      // few steady steps, never a search, so it rides there smoothly while the masses wander.
-      let at0 = run.at || 0;
-      if (run.near) {
-        const to = unit(turnedBack(run.near)), nearness = x => dot(unit(floor(x, 0)), to);
-        for (let n = 0; n < 6; n++) at0 = clamp(at0 + clamp((nearness(at0 + 0.05) - nearness(at0 - 0.05)) / 0.1 * 0.9, -0.2, 0.2), -1.4, 1.4);
       }
-      if (boils) {   // it has spikes only while it holds a patch of the surface
-        const crown = onSkin(middle);
-        alive = ease(0.0, 0.10, leastOther(crown, a, a)[0] - claim(a, crown));
+      if (i < 0) return null;
+      const me = all[i], crown = crowns[i], how = planted.spikes.map(spike => howOf(spike, s, t));
+      let least = 1, most = 0, opened = -1e9;
+      for (const h of how) { least = Math.min(least, h.c); most = Math.max(most, h.open); opened = Math.max(opened, h.opened); }
+      // its jets are shot only by a let-go that finds the tuft wholly out and not closing; any still out as it begins to close are held
+      let jets = LET_GOS[n] >= opened && (!s.closes || LET_GOS[n] < s.closes[0]) ? 1 : 0;
+      if (s.closes) jets *= 1 - ease(s.closes[0], s.closes[0] + 0.15 * (s.closes[1] - s.closes[0]), t);
+      const stand = { s, me, crown, how, jets, alive: 1, weight: 0 };
+      if (!planted.run.open) {
+        stand.alive = ease(0, 0.05, leadOf(all, me, skinAt(crown, skin)));   // it has spikes only while its volume holds a patch of the surface
+        stand.rim = rim;
+        stand.alive *= planted.live.sure;
+        stand.weight = stand.alive * (1 - least) * most;   // how much it is there, for its neighbours to make room for
       }
-      const mid = onSkin(middle);
+      return stand;
+    });
+    // Two tufts never stand in one place: where two are nearer than both have room for, each gives way along the
+    // seam, by as much as both are there. Only then: tufts that have room keep their uneven spacing.
+    for (let pass = 0; pass < 3; pass++) {
+      const moves = stands.map(() => [0, 0, 0]);
+      for (let i = 0; i < stands.length; i++) for (let j = i + 1; j < stands.length; j++) {
+        const a = stands[i], b = stands[j];
+        if (!a || !b || !(a.weight * b.weight > 0)) continue;
+        const gap = [a.rim.l[0] - b.rim.l[0], a.rim.l[1] - b.rim.l[1], a.rim.l[2] - b.rim.l[2]], far = Math.hypot(gap[0], gap[1], gap[2]), room = PLANTED[i].reach + PLANTED[j].reach;
+        if (far >= room) continue;
+        const push = 0.5 * (room - far) * a.weight * b.weight, way = far > 1e-4 ? gap.map(x => x / far) : unit(cross(a.rim.faces, a.rim.grows));
+        for (let c = 0; c < 3; c++) { moves[i][c] += way[c] * push; moves[j][c] -= way[c] * push; }
+      }
+      stands.forEach((a, i) => { const move = moves[i]; if (a && a.rim && (move[0] || move[1] || move[2])) a.rim = ontoRim(all, a.me, skin, skinAt([a.rim.l[0] + move[0], a.rim.l[1] + move[1], a.rim.l[2] + move[2]], skin), 2); });
+    }
+    // The last sliver of a volume that goes closes very quickly, and its seam with it; and tufts that come together
+    // there give way to each other. A tuft is carried no faster than a set pace: where its seam outruns it, it
+    // stands behind for a moment, draws in (see onSeam), and follows.
+    stands.forEach((a, i) => {
+      if (!a || !a.rim) return;
+      const live = PLANTED[i].live, stood = live.stood, went = Math.hypot(a.rim.l[0] - stood[0], a.rim.l[1] - stood[1], a.rim.l[2] - stood[2]);
+      if (went > live.may) { const l = skinAt([0, 1, 2].map(c => stood[c] + (a.rim.l[c] - stood[c]) * live.may / went), skin); a.rim = rimAt(all, a.me, skin, l); a.rim.l = l; a.rim.behind = true; }
+      live.p = [a.rim.l[0] * SKIN[0] / skin[0], a.rim.l[1] * SKIN[1] / skin[1], a.rim.l[2] * SKIN[2] / skin[2]];
+      // The way its seam runs there, which its spikes stand along: that too turns no faster than a set pace, so
+      // where a seam swings round all at once the spikes do not swing with it.
+      const runs = unit(cross(a.rim.faces, a.rim.grows)), had = live.runs, turn = live.may / 3.4 * 6;
+      if (!had || turn > 3) live.runs = runs;
+      else {
+        const lies = clamp(dot(had, runs), -1, 1), angle = Math.acos(lies);
+        if (angle <= turn) live.runs = runs;
+        else { let aside = [runs[0] - had[0] * lies, runs[1] - had[1] * lies, runs[2] - had[2] * lies]; if (Math.hypot(aside[0], aside[1], aside[2]) < 1e-6) aside = cross(a.rim.faces, had);
+          aside = unit(aside); const c = Math.cos(turn), sn = Math.sin(turn), off = [0, 1, 2].map(k => had[k] * c + aside[k] * sn), out = dot(off, a.rim.faces);
+          live.runs = unit([off[0] - a.rim.faces[0] * out, off[1] - a.rim.faces[1] * out, off[2] - a.rim.faces[2] * out]); }
+      }
+      a.runs = live.runs;
+    });
+    SETS.forEach((set, g) => {
+      const ends = [], planted = set.run, run = planted.run, stand = stands[planted.r], open = !!run.open;
+      if (!stand) { roots.fill(0, FROM[g] * 4, (FROM[g] + set.all.length) * 4); tips.fill(0, FROM[g] * 4, (FROM[g] + set.all.length) * 4); balls.set(ballRound(ends), g * 4); return; }
+      const { me, crown, s } = stand, a = me.list;
+      let floor, mid = null;
+      if (open) {
+        const middle = unit([crown[0] + s.offset[0], crown[1] + s.offset[1], crown[2] + s.offset[2]]), across = unit(cross(middle, planted.across)), along_ = cross(across, middle);
+        mid = skinAt(middle, skin);
+        // a place on the skin, `x` along its row and `y` across it
+        floor = (x, i) => { const y = set.all[i].y || 0; return { l: skinAt([0, 1, 2].map(k => middle[k] * Math.cos(x) * Math.cos(y) + along_[k] * Math.sin(x) * Math.cos(y) + across[k] * Math.sin(y)), skin) }; };
+      } else {
+        // along the seam from the tuft's own place, and onto the seam there
+        const rim = stand.rim, runs = stand.runs;
+        floor = x => ontoRim(all, me, skin, skinAt([rim.l[0] + runs[0] * x * 0.75, rim.l[1] + runs[1] * x * 0.75, rim.l[2] + runs[2] * x * 0.75], skin), rim.behind ? 0 : 2);   // (one whose seam has outrun it stands as its tuft does, behind)
+      }
       set.all.forEach((spike, i) => {
         const at = (FROM[g] + i) * 4;
-        const l = floor(at0 + spike.x, i);
-        let theirs = 1;
-        if (!boils) theirs = ease(-0.07, 0.03, leastOther(l, a, b)[0] - claim(a, l));   // is the place still theirs? a third mass over it sinks the spike
-        const life = set.jets ? jetLife(planted, spike, t) : spikeLife(planted, spike, t);
-        const up = life[0] * theirs * alive * SPIKES_OUT, shows = life[1], left = life[2];
+        const seat = floor(spike.x, i), l = seat.l;
+        // is the place still its own? a seam that has come over one on an open surface sinks it; one of a tuft needs its seam
+        const theirs = open ? ease(-0.07, 0.03, leadOf(all, me, l)) : onSeam(seat);
+        let life;
+        if (set.jets) { life = jetLife(planted, spike, t); life[0] *= stand.jets; }
+        else {
+          const how = stand.how[i];
+          if (how.c > 0) how.was = asThen(how.at, t, () => spikeBurst(planted, spike, how.at));
+          life = spikeLife(planted, spike, t, how);
+        }
+        const up = life[0] * theirs * stand.alive * SPIKES_OUT, shows = life[1], left = life[2];
         if (up <= 0.001 || shows <= 0.003) { roots.fill(0, at, at + 4); tips.fill(0, at, at + 4); return; }
-        if (!set.jets && run.on === undefined) { const out = Math.min(up, 1) * shows * (1 - Math.min(left, 1)); NOW.spiking[a] = Math.max(NOW.spiking[a], out); NOW.spiking[b] = Math.max(NOW.spiking[b], out); }
+        if (!set.jets && !open) NOW.spiking[a] = Math.max(NOW.spiking[a], Math.min(up, 1) * shows * (1 - Math.min(left, 1)));
         // as one thins away or leaves the cloud it grows slighter
         const root = spike.root * (set.jets ? ease(0, 0.25, up) : Math.sqrt(Math.min(up, 1))) * (0.4 + 0.6 * shows) * (1 - 0.5 * Math.min(left, 1));
-        const far = Math.hypot(l[0], l[1], l[2]), rise = run.on !== undefined ? NOW.more[a * 4] * 0.8 * (1 - Math.pow(1 - Math.min((LOOK.smooth ? fromCreases(l, a) : (leastOther(l, a, a)[0] - claim(a, l)) / 2) / NOW.round, 1), 3)) : 0;   // as far as its mass stands proud just there, so it never floats
+        const far = Math.hypot(l[0], l[1], l[2]), rise = open ? NOW.more[a * 4] * 0.8 * (1 - Math.pow(1 - Math.min((LOOK.smooth ? fromCreases(l, me) : leadOf(all, me, l) / 2) / NOW.round, 1), 3)) : 0;   // as far as its mass stands proud just there, so it never floats
         const footIn = l.map(v => v * (far + rise - root * 0.6) / far);
-        // out of the crease, the way it opens between the masses that press on it there
-        const sa = seedAt(a), oa = unit(l.map((v, k) => v - sa[k] * 0.6));
+        // out of the seam, the way it opens between the volumes that press on it there
+        const oa = unit(l.map((v, k) => v - me.at[k] * 0.6));
         let aim;
-        if (run.on !== undefined) {   // off an open surface: straight out, loosely, the pair leaning apart
+        if (open) {   // off an open surface: straight out, loosely, the pair leaning apart
           const away = [0, 1, 2].map(k => l[k] - mid[k]), gap = Math.hypot(away[0], away[1], away[2]) || 1;
           aim = unit([0, 1, 2].map(k => 2 * oa[k] + spike.loose[k] + away[k] / gap * (run.splay || SPLAY_ALONG) * Math.min(1, gap / (run.strewn ? 0.05 : 0.22))));
         } else {
-          let ob;
-          if (!boils) { const sb = seedAt(b); ob = unit(l.map((v, k) => v - sb[k] * 0.6)); }
-          else {   // round a boiling mass the other side of the crease is whichever masses press on it there, each by how nearly it claims the place
-            const least = leastOther(l, a, a)[0], sum = [0, 0, 0];
-            for (let c = level(a)[0]; c < level(a)[1]; c++) if (c !== a) { const w = Math.exp(-(claim(c, l) - least) / 0.05), sc = seedAt(c), o = unit(l.map((v, k) => v - sc[k] * 0.6)); for (let k = 0; k < 3; k++) sum[k] += o[k] * w; }
-            ob = unit(sum);
-          }
-          // a tuft fans out in the plane of its crease, as what escapes a slit does: each spike leans its own way
-          // along the crease, and strays a little to one side of it
+          // the other side of the seam is whichever volumes press on it there, each by how nearly it claims the place
+          let least = 1e9; for (const o of all) if (o !== me) least = Math.min(least, claimBy(o, l));
+          const sum = [0, 0, 0];
+          for (const o of all) if (o !== me) { const w = Math.exp(-(claimBy(o, l) - least) / 0.05), way = unit(l.map((v, k) => v - o.at[k] * 0.6)); for (let k = 0; k < 3; k++) sum[k] += way[k] * w; }
+          const ob = unit(sum);
+          // a tuft fans out in the plane of its seam, as what escapes a slit does: each spike leans its own way
+          // along the seam, and strays a little to one side of it
           const out = unit([0, 1, 2].map(k => oa[k] + ob[k]));
-          const next = floor(at0 + spike.x + 0.04, i), lie = dot(next.map((v, k) => v - l[k]), out);
-          const runs = unit(next.map((v, k) => v - l[k] - out[k] * lie)), over = cross(out, runs);
-          const fan = spike.fan;
-          const cf = Math.cos(fan), sf = Math.sin(fan), ca = Math.cos(spike.aside), sd = Math.sin(spike.aside);
+          const seam = cross(seat.faces, seat.grows), lie = dot(seam, out);
+          const runs = unit(seam.map((v, k) => v - out[k] * lie)), over = cross(out, runs);
+          const cf = Math.cos(spike.fan), sf = Math.sin(spike.fan), ca = Math.cos(spike.aside), sd = Math.sin(spike.aside);
           aim = unit([0, 1, 2].map(k => ca * (cf * out[k] + sf * runs[k]) + sd * over[k] + spike.loose[k] * 0.4));
         }
-        // some lean all one way, as swept: what stands on the rim of the back leans toward the back
+        // some lean all one way, as swept
         if (run.swept) { const to = turnedBack(run.swept), far = set.jets ? 2 : spike.swept !== undefined ? spike.swept : 1; aim = unit(aim.map((v, k) => v + to[k] * far)); }
         const way = turnedOut(aim);
-        const deep = run.on !== undefined ? 0 : (NOW.more[a * 4] + NOW.more[b * 4]) / 2 + DEEP, whole = (spike.base || 0) * deep + spike.length * life[3];   // the depth of its crevice to climb, and then what stands above
+        const deep = open ? 0 : NOW.more[a * 4] + DEEP, whole = (spike.base || 0) * deep + spike.length * life[3];   // the depth of its crevice to climb, and then what stands above
         // a fat cone is fattest where it leaves its hollow: how far along it that is, as it stands now
         if (spike.cone) NOW.mouths[spike.coneN] = clamp((spike.base || 0) * deep / Math.max(whole * up, 1e-4), 0, 0.8);
         // and how far along that would be in the storm cloud, whose masses stand as proud as they are made: a cone keeps the breadth it has there
-        if (spike.cone && LOOK.smooth) { const deepWas = run.on !== undefined ? 0 : (NOW.was[a] + NOW.was[b]) / 2 + DEEP; NOW.mouthsWas[spike.coneN] = clamp((spike.base || 0) * deepWas / Math.max(((spike.base || 0) * deepWas + spike.length * life[3]) * up, 1e-4), 0, 0.8); }
+        if (spike.cone && LOOK.smooth) { const deepWas = open ? 0 : NOW.was[a] + DEEP; NOW.mouthsWas[spike.coneN] = clamp((spike.base || 0) * deepWas / Math.max(((spike.base || 0) * deepWas + spike.length * life[3]) * up, 1e-4), 0, 0.8); }
         const foot = along(outside(footIn), way, whole * left);   // one that leaves the cloud travels on, the way it points
         const tip = along(foot, way, whole * up + 0.001);
         roots.set([foot[0], foot[1], foot[2], root], at);
