@@ -81,10 +81,11 @@ const Storm = (function () {
   //   size:    how large the volumes are, and so how few: 0 five smaller ones at once .. 1 two large ones, in whole volumes
   //   mist:    how much mist lies in the seams: up to half denser, beyond that fuller as well: higher and wider
   //   seam:    how much the seams glow, in the sky's light: 0 not at all (a seam is a dark line) .. 1 in full
+  //   disc:    how thick the flat calm forms are: 0 as thin as the storm cloud's .. 1 more than twice that
   //   sheen:   how strong the sun's sheen on the stone is      glow: and the glow along its turning edges
   //   pace:    the pace of the masses                          dark: how much of the dark underneath is kept
   //   sky:     0 the storm's grey .. 1 white                   blue: 0 as it is .. 1 blue
-  const LOOK = { smooth: false, clay: 0, rest: 1, firm: 0, volumes: 1, size: 0.67, mist: 0, seam: 0, sheen: 0, glow: 0, pace: 0.35, dark: DARK_BELOW, sky: 0, blue: 0 };
+  const LOOK = { smooth: false, clay: 0, rest: 1, firm: 0, volumes: 1, size: 0.67, mist: 0, seam: 0, disc: 0, sheen: 0, glow: 0, pace: 0.35, dark: DARK_BELOW, sky: 0, blue: 0 };
 
   const mix = (a, b, t) => a + (b - a) * t;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -162,7 +163,7 @@ const Storm = (function () {
   const NSEED  = SEATS * 2;     // the places in the lists: for each seat, the one leaving and the one arriving
   const NALL   = NSEED;
   const level  = a => [0, NSEED];   // the volumes a given one presses against: all of them
-  const DISCS     = 0;          // how much of the flat calm forms there is: 0 none .. 1 as they are made
+  const DISCS     = 1;          // how much of the flat calm forms there is: 0 none .. 1 as they are made
   const SEAM_MIST = 1;          // how much of the seams' mist there is: 0 none .. 1 as the look asks
   const SPIKES_OUT = 0;         // how far the spikes come out: 0 not at all .. 1 as they are made
   const LENSES = 3;
@@ -377,28 +378,209 @@ const Storm = (function () {
   // whole cloud by hand: it is laid over everything else, last, so nothing below needs to know of it.
   const NOW = { G: aboutX(0), hand: [1, 0, 0, 0, 1, 0, 0, 0, 1], skin: [1, 1, 1], press: 0, seeds: new Float32Array(NALL * 4), more: new Float32Array(NALL * 4),
                 life: new Float32Array(NALL * 4), round: ROUND, present: 0,   // for each place in the lists: how far its volume is held back, and how far it has grown; how far a mass rises from its seams just now; how many volumes are in the body
-                lensAt: new Float32Array(LENSES * 4), lensLine: new Float32Array(LENSES * 4), lensMore: new Float32Array(LENSES * 4), lensSide: new Float32Array(LENSES * 4),
+                lensAt: new Float32Array(LENSES * 4), lensLine: new Float32Array(LENSES * 4), lensMore: new Float32Array(LENSES * 4), lensSide: new Float32Array(LENSES * 4), crease: new Float32Array(4), creaseSide: new Float32Array(3),
                 bend: new Float32Array(4),
                 was: new Float32Array(NALL), spiking: new Float32Array(NALL) };   // how proud each mass would stand in the storm cloud; how fully the spikes in its seams are out
-  // One flat calm form at one stage of its life. It begins as a level crease on one side of the body (tension),
-  // presses out of it as a thick lip (weight), is flung thin at the let-go (calm), and thins away to vapour.
+  // ---------- The flat calm forms ----------
+  // The volumes in the body at time T as the look has them, each where it is in a skin of that reach, how far it has
+  // come and how far it is held back. `list` is its place in the lists the picture is given.
+  function bodyHere(T, skin) {
+    const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many), part = ease(0.35, 0.65, many - full);
+    const here = [];
+    for (let k = 0; k < SEATS; k++) {
+      const taken = k < full ? 1 : k === full ? part : 0;
+      for (const e of seatAt(k, T)) {
+        const x = e.x * taken;
+        if (x <= 0) continue;
+        const v = volume(k, e.j), p = placed(v, T, skin);
+        here.push({ v, p, x, list: k * 2 + e.j % 2, at: p.at, weight: p.weight });
+      }
+    }
+    return settle(here, skin);
+  }
+  const leavesAt = v => changeAt(v.k, v.j + 1) + 0.38 * CHANGE;   // when a volume begins to go
+  const skinPoint = (p, skin) => skin === SKIN ? SKIN_PTS[p] : skinAt(SPHERE[p], skin);
+  // The seam between two volumes of a body, looked at all round the skin: how long it is, where its middle lies,
+  // which way lies straight across it (from the first volume to the second), and where the part of it lies that
+  // faces the viewer most. Every place counts by how nearly the two claim it alike, and not where a third lies over it.
+  function seamBetween(all, a, b, skin) {
+    let length = 0, facing = 0; const mid = [0, 0, 0], across = [0, 0, 0], front = [0, 0, 0];
+    for (let p = 0; p < SPHERE.length; p++) {
+      const l = skinPoint(p, skin), ca = claimBy(a, l), cb = claimBy(b, l), gap = (ca - cb) / 0.05;
+      if (Math.abs(gap) > 2.5) continue;
+      let other = 1e9; for (const o of all) if (o !== a && o !== b) other = Math.min(other, claimBy(o, l));
+      const ua = unit([l[0] - a.at[0], l[1] - a.at[1], l[2] - a.at[2]]), ub = unit([l[0] - b.at[0], l[1] - b.at[1], l[2] - b.at[2]]);
+      const g = [ua[0] - ub[0], ua[1] - ub[1], ua[2] - ub[2]], steep = Math.hypot(g[0], g[1], g[2]);
+      const near = Math.exp(-gap * gap) * steep, w = near * ease(0, 0.08, other - Math.max(ca, cb));   // by how steeply they part: so a seam counts by its length, not by how broad the nearly-alike band is
+      if (!(w > 0)) continue;
+      const f = w * (1 + 0.6 * SPHERE[p][2]);
+      length += w; facing += f;
+      for (let c = 0; c < 3; c++) { mid[c] += w * l[c]; across[c] += w * g[c] / steep; front[c] += f * l[c]; }
+    }
+    if (!(length > 0)) return { length: 0 };
+    const line = Math.hypot(across[0], across[1], across[2]) > 0.2 * length ? unit(across) : unit([b.at[0] - a.at[0], b.at[1] - a.at[1], b.at[2] - a.at[2]]);
+    return { length, mid: mid.map(x => x / length), line, front: front.map(x => x / facing) };
+  }
+  // The body at rest at a moment, and how long a seam is at one, are kept: the forms ask for the same moments again
+  // and again while they choose their seam, and a body takes a while to work out.
+  const BODIES = new Map(), LONG = new Map();
+  function bodyAtRest(T) {
+    const key = Math.round(T * 1000); let body = BODIES.get(key);
+    if (!body) { if (BODIES.size > 120) { BODIES.clear(); LONG.clear(); } body = bodyHere(T, SKIN); BODIES.set(key, body); }
+    return body;
+  }
+  // The body as the picture had it at an earlier moment T, carried back into the skin at rest: in the skin as it
+  // was pressed or sprung just then. A form that is stilled lies as this body has it: so it goes on from exactly
+  // where it lay the moment before. (Where the pace has been changed since, the skin of that moment is not known
+  // exactly, and the form may shift by a hair as it is stilled.)
+  const atRest = (body, skin) => body.map(o => ({ v: o.v, x: o.x, list: o.list, weight: o.weight, off: o.off, has: o.has, at: [o.at[0] * SKIN[0] / skin[0], o.at[1] * SKIN[1] / skin[1], o.at[2] * SKIN[2] / skin[2]] }));
+  function bodyStilled(T) {
+    const n = lastLetGo(T), since = T - LET_GOS[n], x = since / (LET_GOS[n + 1] - LET_GOS[n]), sprung = spring(Math.min(since / MASSES_PACE / LETGO_S, 1));
+    const press = Math.pow(x, 1.4) + (1 - sprung), high = mix(1.07, 0.91, press), wide = mix(0.94, 1.06, press), breath = 1 + 0.02 * sway(T, 2 * Math.PI / 9, 1.0);
+    const skin = [SKIN[0] * wide * breath, SKIN[1] * high * breath, SKIN[2] * Math.sqrt(wide) * breath];
+    return atRest(bodyHere(T, skin), skin);
+  }
+  // How long the seam between two volumes is at time T, in the skin at rest
+  function seamLong(va, vb, T) {
+    const key = va.who + ':' + vb.who + ':' + Math.round(T * 1000);
+    if (!LONG.has(key)) { const all = bodyAtRest(T), a = all.find(o => o.v === va), b = all.find(o => o.v === vb); LONG.set(key, a && b ? seamBetween(all, a, b, SKIN).length : 0); }
+    return LONG.get(key);
+  }
+  const SEAM_LEAST = 2;   // a seam shorter than this is none for a flat form to lie in
+  // The largest seam of the body at time T that lasts until `until`: both its volumes stay, and no third comes to
+  // lie over it. With `anyhow`, the largest there is, and until when it lasts.
+  function largestSeam(T, until, anyhow) {
+    const all = bodyAtRest(T), found = [];
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j], length = seamLong(a.v, b.v, T);
+      if (length > 2 * SEAM_LEAST) found.push({ a: a.v, b: b.v, length, from: T });
+    }
+    found.sort((a, b) => b.length - a.length);
+    for (const one of found) {
+      let lasts = Math.min(until, leavesAt(one.a), leavesAt(one.b));
+      for (let at = T + 2; at < lasts; at += 2) if (seamLong(one.a, one.b, at) < SEAM_LEAST) { lasts = at - 2; break; }
+      if (lasts >= until && seamLong(one.a, one.b, until) < SEAM_LEAST) lasts = until - 2;
+      if (lasts >= until || anyhow) { one.still = Math.max(lasts, T); return one; }
+    }
+    return null;
+  }
+  // Which seam the form flung at let-go n lies in, and from when it gathers there: the largest seam of the body as
+  // it begins that lasts until it is flung. Where no seam will last, it begins a little later, when one will; and
+  // where none will even then, in the largest there is, and it stays as that seam was while it was still there.
+  // Once flung it keeps the way it lay. Kept, since it is asked for at every picture; worked out again when the
+  // look changes how many volumes there are.
+  let SEAMS_FOR = null, SEAM_OF = {}, BODY_OF = {};
+  const kept = () => { if (SEAMS_FOR !== LOOK.size) { SEAMS_FOR = LOOK.size; SEAM_OF = {}; BODY_OF = {}; BODIES.clear(); LONG.clear(); } };
+  function seamOf(n) {
+    kept();
+    if (SEAM_OF[n]) return SEAM_OF[n];
+    const from = n > 0 ? LET_GOS[n - 1] : 0, fling = LET_GOS[n];
+    let found = null;
+    for (let T = from; T <= from + 0.5 * (fling - from) && !found; T += 2) found = largestSeam(T, fling, false);
+    if (!found) found = largestSeam(from, fling, true) || { a: null, b: null, from, still: fling };
+    found.fling = fling;
+    // The side of the body it presses out of: where its seam faces the viewer most as it begins; where the seam
+    // runs evenly all round, a little to the left or right of the front. It keeps to that side all its life.
+    found.side = [n % 2 ? 0.6 : -0.6, 0.1, 1];
+    if (found.a) {
+      const all = bodyAtRest(found.from), s = seamBetween(all, all.find(o => o.v === found.a), all.find(o => o.v === found.b), SKIN);
+      if (s.length > 0) { const far = dot(s.mid, s.line), to = [0, 1, 2].map(c => s.front[c] - s.line[c] * far), along = dot(to, s.line), else_ = unit(found.side);
+        found.side = unit([0, 1, 2].map(c => to[c] - s.line[c] * along + 0.2 * else_[c])); }
+    }
+    for (const key in SEAM_OF) if (+key < n - 2) delete SEAM_OF[key];   // those of forms long gone
+    return SEAM_OF[n] = found;
+  }
+  // Where such a form lies at time t: flat in its seam, tilting with it. `foot` is the place in its flat nearest the
+  // heart, `line` the way straight across it, `side` the way along it toward where it presses out of the body, and
+  // `reach` how far the body reaches that way.
+  const toSkin = (from_, way, skin) => {   // how far it is from a place inside the skin to the skin, a given way
+    let A = 0, B = 0, C = -1;
+    for (let c = 0; c < 3; c++) { A += way[c] * way[c] / (skin[c] * skin[c]); B += 2 * from_[c] * way[c] / (skin[c] * skin[c]); C += from_[c] * from_[c] / (skin[c] * skin[c]); }
+    return C >= 0 ? 0 : (-B + Math.sqrt(B * B - 4 * A * C)) / (2 * A);
+  };
+  // `live` is the body at rest as it is at t. All is worked out in the skin at rest and carried over into the skin
+  // as it is now, which is the same skin a little pressed or stretched; and once the form is stilled, how it lay is kept.
+  function seamFlat(seam, t, seed, live) {
+    if (!seam.a) return null;
+    let s = seam.lay;
+    if (!s) {
+      const all = t < seam.still ? live : bodyStilled(seam.still), a = all.find(o => o.v === seam.a), b = all.find(o => o.v === seam.b);
+      if (!a || !b) return null;
+      s = seamBetween(all, a, b, SKIN); s.pair = a.list + 16 * b.list;
+      if (t >= seam.still) seam.lay = s;
+    }
+    if (!(s.length > 0.5)) return null;
+    const mid = s.mid.map((x, c) => x * NOW.skin[c] / SKIN[c]), line = unit(s.line.map((x, c) => x * SKIN[c] / NOW.skin[c]));
+    const far = dot(mid, line), foot = [line[0] * far, line[1] * far, line[2] * far];
+    // it presses out on the side of the body it began on (see seamOf), along its own flat however that has tilted since
+    const flat = v => { const along = dot(v, line); return [v[0] - line[0] * along, v[1] - line[1] * along, v[2] - line[2] * along]; };
+    const toward = flat(seam.side.map((x, c) => x * NOW.skin[c] / SKIN[c])), else_ = flat([seed % 2 ? 0.6 : -0.6, 0.1, 1]);
+    const side = unit([toward[0] + else_[0] * 0.05, toward[1] + else_[1] * 0.05, toward[2] + else_[2] * 0.05]);
+    return { foot, line, side, reach: toSkin(foot, side, NOW.skin) + 0.20, pair: s.pair };   // the masses stand proud of the skin
+  }
+  // The smaller form presses out of the body of one volume, anywhere on its open surface, in its own time. Which
+  // volume: one that is whole as the form begins and lasts until it is flung, by chance; where none lasts, the one
+  // that lasts longest. It lies flat through that volume's middle and the heart, turned about that line as chance
+  // has it, and turns slowly on as it lives: so it is tied to no seam.
+  // The middle of the patch of skin a volume holds among the others: every place by how surely it is its own.
+  // Another volume counts by how far it has grown, over the ground it will hold when whole: that changes slowly,
+  // where what it claims comes all at once as it first shows. So the middle makes its way, and never leaps.
+  function patchOf(all, me, skin) {
+    const mid = [0, 0, 0]; let has = 0;
+    for (let p = 0; p < SPHERE.length; p++) {
+      const l = skinPoint(p, skin), mine = claimBy(me, l) - me.off; let w = 1;
+      for (const o of all) if (o !== me) { w *= 1 - o.has * (1 - ease(0, 0.10, claimBy(o, l) - o.off - mine)); if (w <= 0) break; }
+      if (w > 0) { has += w; for (let c = 0; c < 3; c++) mid[c] += w * l[c]; }
+    }
+    return { has, out: unit(mid) };
+  }
+  function bodyOf(m, begins, fling) {
+    kept();
+    if (BODY_OF[m]) return BODY_OF[m];
+    const body = bodyAtRest(begins), all = body.filter(o => o.x >= 1), lasting = all.filter(o => leavesAt(o.v) > fling);
+    const v = lasting.length ? lasting[Math.floor(oneIn(m, 13, 4) * lasting.length) % lasting.length].v : all.length ? all.reduce((a, b) => leavesAt(b.v) > leavesAt(a.v) ? b : a).v : null;
+    for (const key in BODY_OF) if (+key < m - 2) delete BODY_OF[key];
+    if (!v) return BODY_OF[m] = { v, still: fling };
+    // the way it is turned is counted from how the volume stands as the form begins: two ways across that
+    const out = patchOf(body, body.find(o => o.v === v), SKIN).out, one = unit(cross(out, unit([chance(m, 17, 3), chance(m, 19, 5), chance(m, 23, 7) + 1e-3])));
+    return BODY_OF[m] = { v, still: Math.min(fling, leavesAt(v)), one, two: cross(out, one) };
+  }
+  function bodyFlat(body, t, seed, live) {
+    if (!body.v) return null;
+    const T = Math.min(t, body.still);
+    let patch = body.lay;
+    if (!patch) {
+      const all = t < body.still ? live : bodyStilled(body.still), me = all.find(o => o.v === body.v);
+      if (!me) return null;
+      patch = patchOf(all, me, SKIN);
+      if (t >= body.still) body.lay = patch;
+    }
+    if (!(patch.has > 3)) return null;
+    const out = unit(patch.out.map((x, c) => x * NOW.skin[c] / SKIN[c])), about = 0.5 * sway(T, 0.05, seed * 1.3), c = Math.cos(about), s = Math.sin(about);
+    const line = unit(cross(out, [c * body.one[0] + s * body.two[0], c * body.one[1] + s * body.two[1], c * body.one[2] + s * body.two[2]]));
+    // It stands out of the volume's own surface half as far as the larger ones stand out of their seams: so its
+    // reach is counted from how proud the volume stands, where theirs is counted from the skin.
+    const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many);
+    const proud = body.v.proud * mix(1.25, 1.0, ease(2, SEATS, full + ease(0.35, 0.65, many - full))) * 1.15 * LOOK.volumes;   // as it stands on the whole: steady, where the volume itself rises and sinks a little
+    return { foot: [0, 0, 0], line, side: out, reach: toSkin([0, 0, 0], out, NOW.skin) + proud + 0.10 };
+  }
+  const DISC_SMALL = 0.5;   // how large the smaller form is against the others
+  // One flat calm form at one stage of its life. It begins as a crease along its seam (tension), presses out of it
+  // as a thick lip (weight), is flung thin at the let-go (calm), and thins away to vapour.
   //   x: how far through its gathering (0 .. 1)   after: seconds since its let-go (below 0 before it)   seed: which one this is
-  function lensInto(k, x, after, seed) {
+  //   flat: where it lies (see seamFlat); none, and it is not there   size: how large it is: 1, or less for the smaller one, which has no crease
+  function lensInto(k, x, after, seed, flat, size) {
+    if (!flat) { NOW.lensAt.fill(0, k * 4, k * 4 + 4); NOW.lensLine.set([0, 1, 0, 0], k * 4); NOW.lensMore.fill(0, k * 4, k * 4 + 4); NOW.lensSide.set([1, 0, 0, 0], k * 4); return; }
     const strength = DISCS * Math.min(1, DRAWINGS / 0.12);
     const flung = ease(0, 2.2, after), gone = ease(3.5, 11, after);
-    const crease = 0.075 * strength * ease(0.20, 0.60, x) * (1 - flung);
-    const thick = strength * mix(0.11 * ease(0.40, 0.95, x), 0.055, flung);
+    const crease = flat.pair === undefined ? 0 : 0.075 * strength * ease(0.20, 0.60, x) * (1 - flung);
+    const thick = strength * mix(0.11 * ease(0.40, 0.95, x), 0.055, flung) * mix(1, 2.2, clamp(LOOK.disc, 0, 1)) * (size < 1 ? 0.6 : 1);
     const out = mix(0.22 * ease(0.45, 1.0, x), 0.85, after > 0 ? spring(clamp(after / 3.0, 0, 1)) : 0) * DRAWINGS;
-    const level = (-0.05 + 0.50 * chance(seed, 1, 2)) * NOW.skin[1];
-    const round_ = 2 * Math.PI * (chance(seed, 2, 3) * 0.7 + (seed % 2 ? 0.02 : 0.48));   // which side it presses out of: left or right, a little to the front
-    const side = [Math.cos(round_), 0, Math.abs(Math.sin(round_)) * 0.8 + 0.2];
-    const line = unit([0.5 * chance(seed, 3, 4) + 0.12 * side[0], 1, 0.38 + 0.4 * chance(seed, 4, 5)]);   // tipped toward the viewer, so its upper face shows
-    const reach = NOW.skin[0] * Math.sqrt(Math.max(0.1, 1 - Math.pow(level / NOW.skin[1], 2))) + 0.20;   // how far the body reaches at that level, its masses standing proud of the skin
-    const off = 0.30 * reach;
-    NOW.lensAt.set([side[0] * off, level, side[2] * off * NOW.skin[2] / NOW.skin[0], thick * (1 - gone)], k * 4);
-    NOW.lensLine.set([line[0], line[1], line[2], reach * (1 + out) - off], k * 4);
-    NOW.lensMore.set([crease, 0.5 + 0.45 * ease(0, 3, after), 1 - gone, 0], k * 4);   // its rim is always half vapour, and nearly all once it is flung
-    NOW.lensSide.set([side[0] / Math.hypot(side[0], side[2]), 0, side[2] / Math.hypot(side[0], side[2]), 40 * chance(seed, 7, 8)], k * 4);
+    const off = (1 - 0.70 * size) * flat.reach;   // its middle lies in the body, a good way toward the side it presses out of
+    NOW.lensAt.set([flat.foot[0] + flat.side[0] * off, flat.foot[1] + flat.side[1] * off, flat.foot[2] + flat.side[2] * off, thick * (1 - gone)], k * 4);
+    NOW.lensLine.set([flat.line[0], flat.line[1], flat.line[2], size * flat.reach * (0.70 + out)], k * 4);
+    NOW.lensMore.set([crease, 0.5 + 0.45 * ease(0, 3, after), 1 - gone, flat.pair === undefined ? 0 : flat.pair], k * 4);   // its rim is always half vapour, and nearly all once it is flung
+    NOW.lensSide.set([flat.side[0], flat.side[1], flat.side[2], 40 * chance(seed, 7, 8)], k * 4);
   }
   // The height a mass's slow wave must stay under for it to be stone: set so that it is stone for the share of its
   // time the look asks for.
@@ -431,17 +613,7 @@ const Storm = (function () {
     // of the look moves nothing at once; for the rest a seat is taken or it is not, and no volume stands half risen.
     const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many), part = ease(0.35, 0.65, many - full), fuller = mix(1.25, 1.0, ease(2, SEATS, full + part));
     // Who is in the body and where, and how far each has come; then how far each is held back (see settle).
-    const here = [];
-    for (let k = 0; k < SEATS; k++) {
-      const taken = k < full ? 1 : k === full ? part : 0;
-      for (const e of seatAt(k, t)) {
-        const x = e.x * taken;
-        if (x <= 0) continue;
-        const v = volume(k, e.j), p = placed(v, t, NOW.skin);
-        here.push({ v, p, x, list: k * 2 + e.j % 2, at: p.at, weight: p.weight });
-      }
-    }
-    settle(here, NOW.skin);
+    const here = bodyHere(t, NOW.skin);
     let present = 0; const used = new Array(NSEED).fill(false);
     for (const one of here) {
       const { v, p, list: at, off, has } = one;
@@ -457,11 +629,16 @@ const Storm = (function () {
     for (let at = 0; at < NSEED; at++) if (!used[at]) { NOW.life.set([FAR_OFF, 0, 0, 0], at * 4); NOW.more.fill(0, at * 4, at * 4 + 4); NOW.was[at] = 0; }
     NOW.present = present;
     NOW.round = mix(ROUND_FEW, ROUND, ease(2, SEATS, present));   // few large volumes rise over more of their breadth than many small ones
-    // the flat calm forms: one gathers with each let-go and is flung by it, and one keeps its own slower time
-    lensInto(n % 2, 1, since, n);                       // the one the last let-go flung
-    lensInto((n + 1) % 2, x, -1, n + 1);                // the one gathering now
-    const own = t / 37 + 0.3, m = Math.floor(own), a = own - m;
-    lensInto(2, Math.min(a / 0.6, 1), (a - 0.6) * 37, 1000 + m);
+    // the flat calm forms: one gathers in the largest seam with each let-go and is flung by it, and a smaller one,
+    // out of the body of a volume, keeps its own slower time
+    const flungOne = seamOf(n), gathering = seamOf(n + 1);
+    const live = atRest(here, NOW.skin);   // the body as it is, carried back into the skin at rest
+    lensInto(n % 2, 1, since, n, seamFlat(flungOne, t, n, live), 1);                       // the one the last let-go flung
+    lensInto((n + 1) % 2, clamp((t - gathering.from) / (gathering.fling - gathering.from), 0, 1), -1, n + 1, seamFlat(gathering, t, n + 1, live), 1);   // the one gathering now
+    const own = t / 37 + 0.3, m = Math.floor(own), a = own - m, begins = (m - 0.3) * 37;
+    lensInto(2, Math.min(a / 0.6, 1), (a - 0.6) * 37, 1000 + m, bodyFlat(bodyOf(m, begins, begins + 0.6 * 37), t, 1000 + m, live), DISC_SMALL);
+    const deepest = NOW.lensMore[0] >= NOW.lensMore[4] ? 0 : 1;   // the crease of the one that is at that stage
+    NOW.crease.set([NOW.lensMore[deepest * 4], NOW.lensMore[deepest * 4 + 3], 0, 0]); NOW.creaseSide.set(NOW.lensSide.subarray(deepest * 4, deepest * 4 + 3));
     NOW.bend.set([0.3 + 0.11 * t, 1.7 + 0.083 * t, 4.1 + 0.097 * t, 2.2 + 0.07 * t]);
   }
   // A place in the body's own frame, out in the world (the slow unevenness undone)
@@ -1029,8 +1206,10 @@ const Storm = (function () {
       uniform float roundNow;           // how far from its creases a mass has risen to its full height, with as many volumes as there are now
       uniform vec4 lensAt[LENSES];      // each flat calm form: its middle, and how thick (0: not there)
       uniform vec4 lensLine[LENSES];    // the line it lies flat across, and how far it reaches
-      uniform vec4 lensMore[LENSES];    // how deep the crease it begins as, how much of its rim is vapour, how much of it still shows
-      uniform vec4 lensSide[LENSES];    // the side of the body it presses out of
+      uniform vec4 lensMore[LENSES];    // how deep the crease it begins as, how much of its rim is vapour, how much of it still shows${S(`
+      uniform vec4 creaseNow;           // the crease of the form that is at that stage: how deep, and the two volumes whose seam it runs along (the one, and 16 times the other)
+      uniform vec3 creaseSide;          // and the side of the body it is on`)}
+      uniform vec4 lensSide[LENSES];    // the side of the body it presses out of: a way in its own flat
       uniform vec4 bendNow;             // where the slow unevenness stands now
       const float BEND        = ${number(BEND)};
       const float TIGHT       = 0.08;   // how deep the tight floor of a crease is pressed, beyond the masses standing proud
@@ -1116,15 +1295,25 @@ ${S(`      // A mass: how proud, how calm, how much of it is stone, how much it 
         float clay = weigh * blent.z, lens = 0.0;`)}
         vec3 out_ = keep ? normalize(mix(normalize(q + 1e-7), normalize(q - middle * 0.6 + 1e-7), 0.8)) * weigh : vec3(0.0);
         float alone = smoothstep(-0.02, 0.06, d);   // outside the body, where only a flat form can be the cloud
-        for (int k = 0; k < LENSES; k++) {
+${S(`        if (creaseNow.x > 0.0) {
+          // A flat form begins as a crease along the seam it lies in: the seam itself, wherever that runs, on the
+          // side the form will press out of, and not where a third volume lies over the two. (Only one form at
+          // a time is at that stage.)
+          int pair = int(creaseNow.y + 0.5), a = pair % 16, b = pair / 16;
+          float over = 1e9, claimA = 1e9, claimB = 1e9; vec3 atA = vec3(0.0), atB = vec3(0.0);
+          for (int i = 0; i < SEEDS; i++) { if (i == a) { claimA = claimOf[i]; atA = seed[i].xyz; } else if (i == b) { claimB = claimOf[i]; atB = seed[i].xyz; } else over = min(over, claimOf[i]); }
+          float from_ = (claimA - claimB) / max(length(normalize(q - atA + 1e-7) - normalize(q - atB + 1e-7)), 0.15);
+          d += creaseNow.x * smoothstep(-0.3, 0.5, dot(normalize(q + 1e-7), creaseSide)) * exp(-from_ * from_ / (0.035 * 0.035)) * smoothstep(0.0, 0.08, over - max(claimA, claimB));
+        }
+`)}        for (int k = 0; k < LENSES; k++) {
           vec3 r = q - lensAt[k].xyz, line = lensLine[k].xyz;
           float h = dot(r, line), thick = lensAt[k].w, reach = lensLine[k].w;
           vec3 level = r - line * h; float round_ = length(level);
-          d += lensMore[k].x * smoothstep(-0.3, 0.5, dot(normalize(q), lensSide[k].xyz)) * exp(-h * h / (0.035 * 0.035));
-          if (thick < 0.004) continue;
+${S('', `          d += lensMore[k].x * smoothstep(-0.3, 0.5, dot(normalize(q), lensSide[k].xyz)) * exp(-h * h / (0.035 * 0.035));
+`)}          if (thick < 0.004) continue;
           // A flat form is a slab with a blunt round rim, never a blade. It reaches furthest on its own side of
           // the body and its rim wanders in and out, so it is a shelf pressed out of one flank, not a plate.
-          float about = atan(level.z, level.x), toward = dot(level, lensSide[k].xyz) / max(round_, 1e-4);
+          float about = atan(dot(level, cross(line, lensSide[k].xyz)), dot(level, lensSide[k].xyz)), toward = dot(level, lensSide[k].xyz) / max(round_, 1e-4);   // round the form, in its own flat, however it is tilted
           float reachHere = reach * mix(0.66, 1.0, smoothstep(-0.7, 0.8, toward)) * (1.0 + 0.09 * sin(3.0 * about + lensSide[k].w) + 0.05 * sin(5.0 * about - 1.7 * lensSide[k].w));
           float past = max(round_ - (reachHere - thick), 0.0), l = length(vec2(past, h)) - thick;
           float rim = smoothstep(0.50, 1.0, round_ / reachHere), thinned = 1.0 - lensMore[k].z * (1.0 - lensMore[k].y * rim);
@@ -1349,8 +1538,8 @@ ${S(`      // The seams' own slow weather: one field drifting through the body, 
       const vec3  EYE        = vec3(${EYE.map(number)});
       const vec3  LOOK_AT    = vec3(${LOOK_AT.map(number)});
       const float VIEW_WIDTH = ${number(VIEW_WIDTH)};
-      const vec3  ROOM_LOW   = vec3(-2.4, -1.30, -1.8); // the space the cloud lives in
-      const vec3  ROOM_HIGH  = vec3( 2.4,  2.80,  1.8);
+      const vec3  ROOM_LOW   = vec3(-2.4, -1.45, -2.0); // the space the cloud lives in: wide enough for a flat form flung any way, however the cloud is turned
+      const vec3  ROOM_HIGH  = vec3( 2.4,  2.80,  2.0);
       const float STEP       = 0.018;                   // how finely the cloud is examined along each line of sight${S(`
       const float LAND_STEEP = 0.30;                    // how steeply a line of sight must come into stone for its crossing to be found`)}
       const float SPIKE_STEP = 0.008;                   // and how finely where a spike is near, so thin tips are not stepped over
@@ -1468,7 +1657,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       } catch (e) { stop('The cloud could not be set up on this device: ' + e.message); return false; }
       if (!pattern) { stop('This device could not make the detail pattern the cloud needs.'); return false; }
       gl.useProgram(cloud);
-      for (const name of ['frame', 'time', 'tick', 'setBall', 'turned', 'skin', 'seed', 'seedMore', 'seedLife', 'roundNow', 'lensAt', 'lensLine', 'lensMore', 'lensSide', 'bendNow', 'mouth', 'hand', 'darkBelow',
+      for (const name of ['frame', 'time', 'tick', 'setBall', 'turned', 'skin', 'seed', 'seedMore', 'seedLife', 'roundNow', 'lensAt', 'lensLine', 'lensMore', 'lensSide', 'creaseNow', 'creaseSide', 'bendNow', 'mouth', 'hand', 'darkBelow',
                           ...(SMOOTH ? ['mouthWas'] : []), ...(LIVE ? ['SKY_TOP', 'SKY_BOTTOM', 'SUN_LIGHT', 'SKY_LIGHT', 'SHEEN_TINT', 'REST', 'FIRM', 'VOLUMES', 'MIST', 'SEAM', 'SHEEN', 'GLOW'] : [])])
         send[name] = gl.getUniformLocation(cloud, name);
       gl.uniform1i(gl.getUniformLocation(cloud, 'pattern'), 0);
@@ -1558,7 +1747,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       { const G = NOW.G; gl.uniformMatrix3fv(send.turned, false, [G[0], G[3], G[6], G[1], G[4], G[7], G[2], G[5], G[8]]); }
       gl.uniform4f(send.skin, NOW.skin[0], NOW.skin[1], NOW.skin[2], Math.max(0, Math.min(1, NOW.press)));
       gl.uniform4fv(send.seed, NOW.seeds); gl.uniform4fv(send.seedMore, NOW.more); gl.uniform4fv(send.seedLife, NOW.life); gl.uniform1f(send.roundNow, NOW.round);
-      gl.uniform4fv(send.lensAt, NOW.lensAt); gl.uniform4fv(send.lensLine, NOW.lensLine); gl.uniform4fv(send.lensMore, NOW.lensMore); gl.uniform4fv(send.lensSide, NOW.lensSide);
+      gl.uniform4fv(send.lensAt, NOW.lensAt); gl.uniform4fv(send.lensLine, NOW.lensLine); gl.uniform4fv(send.lensMore, NOW.lensMore); gl.uniform4fv(send.lensSide, NOW.lensSide); gl.uniform4fv(send.creaseNow, NOW.crease); gl.uniform3fv(send.creaseSide, NOW.creaseSide);
       gl.uniform4fv(send.bendNow, NOW.bend);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, table);
@@ -1990,6 +2179,7 @@ const Sliders = (function () {
     ['Volume size',       'size'],
     ['Seam mist',         'mist'],
     ['Seam glow',         'seam'],
+    ['Disc',              'disc'],
     ['Sheen',             'sheen'],
     ['Edge glow',         'glow'],
     ['Pace',              'pace'],
@@ -2077,7 +2267,7 @@ const Sliders = (function () {
 </script>
 <script>
 // The smooth cloud whose volumes come and go: a few large volumes of pale stone in one skin, each rising out of a seam and sinking back into one.
-const LOOK = { smooth: true, clay: 0.90, rest: 0.40, firm: 0.70, volumes: 1.00, size: 0.67, mist: 0.50, seam: 0.50, sheen: 0.50, glow: 0.50, pace: 0.35, dark: 0.50, sky: 0.00, blue: 0.00 };
+const LOOK = { smooth: true, clay: 0.90, rest: 0.40, firm: 0.70, volumes: 1.00, size: 0.67, mist: 0.50, seam: 0.50, disc: 0.30, sheen: 0.50, glow: 0.50, pace: 0.35, dark: 0.50, sky: 0.00, blue: 0.00 };
 // The readout is off unless the address asks for it: ?readout, or ?readout=quiet. The sliders too: ?sliders
 const sky = document.getElementById('sky'), asks = new URLSearchParams(location.search), wanted = asks.get('readout'), sliders = asks.get('sliders') !== null;
 const readout = wanted === null ? null : Readout.start(sky, wanted === 'quiet');
