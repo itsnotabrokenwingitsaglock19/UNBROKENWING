@@ -1933,7 +1933,12 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
     // Everything the drawing system holds is made here, so it can be made again if the device takes it away.
     let pattern, cloud, table;
     const send = {};
+    // For testing on a phone: with ?table=once the spikes are worked out and their table is sent for the first
+    // picture only, so they stand as they stood then while the cloud moves. Everything else is sent as ever.
+    const TABLE_ONCE = ASKED.get('table') === 'once';
+    let tableSent = false;
     function setUp() {
+      tableSent = false;
       try {
         gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -2031,7 +2036,8 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       if (text !== label) { label = text; report({ rate: shown, width: canvas.width, height: canvas.height }); }
 
       bodyNow(formTime, LIVE ? realTime : undefined);
-      spikesAt(formTime, roots, tips, balls);
+      const tableNow = !(TABLE_ONCE && tableSent);
+      if (tableNow) spikesAt(formTime, roots, tips, balls);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(send.frame, canvas.width, canvas.height);
       gl.uniform1f(send.time, innerTime);
@@ -2043,8 +2049,11 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       gl.uniform4fv(send.bendNow, NOW.bend);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, table);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPIKES, 1, gl.RGBA, gl.FLOAT, roots);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1, SPIKES, 1, gl.RGBA, gl.FLOAT, tips);
+      if (tableNow) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPIKES, 1, gl.RGBA, gl.FLOAT, roots);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1, SPIKES, 1, gl.RGBA, gl.FLOAT, tips);
+        tableSent = true;
+      }
       gl.uniform4fv(send.mouth, NOW.mouths);
       if (SMOOTH) gl.uniform4fv(send.mouthWas, NOW.mouthsWas);
       if (LIVE) {
