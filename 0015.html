@@ -136,6 +136,9 @@ const Storm = (function () {
   const SPIKES_BLOCK = ASKED.get('spikes') === 'block';   // for testing on a phone: the spikes' numbers reach the drawing in a block of plain numbers, used in turn from four, and no table of spikes is made
   const HALF_SPIKES = ASKED.get('spikes') === 'half';   // for testing on a phone: every second spike is left out
   const NO_SPIKES = ASKED.get('spikes') === 'none';   // for testing on a phone: the drawing is built without its spikes part, and no table of spikes is made
+  const IDLE_SPIKES = ASKED.get('spikes') === 'idle';   // for testing on a phone: the drawing and all that is sent for the spikes stay, but no spike is out and no set is near, so the spikes part is never worked
+  const LISTS_ONLY = ASKED.get('spikes') === 'lists';   // for testing on a phone: the spikes part is out of the drawing as with "none", but the lists sent for it each picture stay in use
+  const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY;
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
   let   MASSES_PACE = ASKED.get('masses') === null ? LOOK.pace : Math.max(0.001, +ASKED.get('masses'));   // the masses: how they wander, gather, boil up
@@ -1259,6 +1262,7 @@ const Storm = (function () {
       byHand(roots, SPIKES); byHand(tips, SPIKES); byHand(balls, SETS.length);
     }
     if (HALF_SPIKES) for (let k = 1; k < SPIKES; k += 2) { roots.fill(0, k * 4, k * 4 + 4); tips.fill(0, k * 4, k * 4 + 4); }
+    if (IDLE_SPIKES) { roots.fill(0); tips.fill(0); for (let g = 0; g < SETS.length; g++) balls[g * 4] = 1000; }
   }
   // A direction given as the viewer sees it, in the body's own frame
   const turnedBack = w => { const G = NOW.G; return [G[0] * w[0] + G[1] * w[1] + G[2] * w[2], G[3] * w[0] + G[4] * w[1] + G[5] * w[2], G[6] * w[0] + G[7] * w[1] + G[8] * w[2]]; };
@@ -1636,7 +1640,7 @@ ${S('', `          d += lensMore[k].x * smoothstep(-0.3, 0.5, dot(normalize(q), 
         float thin, d = skinOver(p, 0.0, true, thin);
         bodyEdge = d;
         float exact = 1e9, atLeast = 1e9;
-        spikeGirth = 0.0; spikeSharp = 0.0; spikeJet = 0.0; spikeShows = 1.0; spikeAlong = 0.0; spikeWisp = 0.5; spikeCone = vec3(0.0); coneEdge = vec2(0.0);${NO_SPIKES ? '' : `
+        spikeGirth = 0.0; spikeSharp = 0.0; spikeJet = 0.0; spikeShows = 1.0; spikeAlong = 0.0; spikeWisp = 0.5; spikeCone = vec3(0.0); coneEdge = vec2(0.0);${SPIKE_CODE_OUT ? '' : `
         for (int g = 0; g < SETS; g++) {
           float away = length(p - setBall[g].xyz) - setBall[g].w;
           if (away > NEAR_A_SET) { atLeast = min(atLeast, away); continue; }
@@ -1649,7 +1653,8 @@ ${S('', `          d += lensMore[k].x * smoothstep(-0.3, 0.5, dot(normalize(q), 
             float s = spike(p, root, tip.xyz, KIND[k], CONE[k], CONE[k].x > 0.0 ? mouth[CONE_N[k] / 4][CONE_N[k] % 4] : 0.0, side, girth, far);
             if (s < exact) { exact = s; spikeCone = CONE[k]; coneEdge = EDGE[k]; spikeSide = side; spikeGirth = girth; spikeSharp = min(KIND[k], 1.0); spikeJet = step(1.5, KIND[k]); spikeShows = tip.w; spikeAlong = far; }
           }
-        }`}
+        }`}${LISTS_ONLY ? `
+        d += 1e-30 * (setBall[int(tick) % SETS].x + mouth[0].x${S(' + mouthWas[0].x')});   // for the test only: keeps the lists in use, and moves nothing` : ''}
         spikeEdge = exact;
         clearAir = min((d - REACH) * 0.8, min(exact, atLeast) * 0.85);
         return min(d, min(exact, atLeast));
@@ -1956,7 +1961,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
           ring = []; ringAt = 0;
           for (let i = 0; i < RING; i++) { ring.push(gl.createBuffer()); gl.bindBuffer(gl.UNIFORM_BUFFER, ring[i]); gl.bufferData(gl.UNIFORM_BUFFER, SPIKES * 32, gl.STREAM_DRAW); }
           gl.uniformBlockBinding(cloud, gl.getUniformBlockIndex(cloud, 'spikeBlock'), 0);
-        } else if (!NO_SPIKES) {
+        } else if (!SPIKE_CODE_OUT) {
           table = gl.createTexture();
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, table);
@@ -2050,8 +2055,8 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       if (text !== label) { label = text; report({ rate: shown, width: canvas.width, height: canvas.height }); }
 
       bodyNow(formTime, LIVE ? realTime : undefined);
-      const tableNow = !NO_SPIKES && !(TABLE_ONCE && tableSent);
-      if (tableNow) spikesAt(formTime, roots, tips, balls);
+      const tableNow = !SPIKE_CODE_OUT && !(TABLE_ONCE && tableSent);
+      if (tableNow || LISTS_ONLY) spikesAt(formTime, roots, tips, balls);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(send.frame, canvas.width, canvas.height);
       gl.uniform1f(send.time, innerTime);
@@ -2069,7 +2074,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
           tableSent = true;
         }
       } else {
-        if (!NO_SPIKES) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, table); }
+        if (!SPIKE_CODE_OUT) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, table); }
         if (tableNow) {
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPIKES, 1, gl.RGBA, gl.FLOAT, roots);
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1, SPIKES, 1, gl.RGBA, gl.FLOAT, tips);
