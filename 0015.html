@@ -138,7 +138,8 @@ const Storm = (function () {
   const NO_SPIKES = ASKED.get('spikes') === 'none';   // for testing on a phone: the drawing is built without its spikes part, and no table of spikes is made
   const IDLE_SPIKES = ASKED.get('spikes') === 'idle';   // for testing on a phone: the drawing and all that is sent for the spikes stay, but no spike is out and no set is near, so the spikes part is never worked
   const LISTS_ONLY = ASKED.get('spikes') === 'lists';   // for testing on a phone: the spikes part is out of the drawing as with "none", but the lists sent for it each picture stay in use
-  const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY;
+  const ARRAYS_ONLY = ASKED.get('spikes') === 'arrays';   // for testing on a phone: the spikes part is out of the drawing as with "none", but the six fixed lists of spike facts written into the drawing stay and are read
+  const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY || ARRAYS_ONLY;
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
   let   MASSES_PACE = ASKED.get('masses') === null ? LOOK.pace : Math.max(0.001, +ASKED.get('masses'));   // the masses: how they wander, gather, boil up
@@ -1654,7 +1655,8 @@ ${S('', `          d += lensMore[k].x * smoothstep(-0.3, 0.5, dot(normalize(q), 
             if (s < exact) { exact = s; spikeCone = CONE[k]; coneEdge = EDGE[k]; spikeSide = side; spikeGirth = girth; spikeSharp = min(KIND[k], 1.0); spikeJet = step(1.5, KIND[k]); spikeShows = tip.w; spikeAlong = far; }
           }
         }`}${LISTS_ONLY ? `
-        d += 1e-30 * (setBall[int(tick) % SETS].x + mouth[0].x${S(' + mouthWas[0].x')});   // for the test only: keeps the lists in use, and moves nothing` : ''}
+        d += 1e-30 * (setBall[int(tick) % SETS].x + mouth[0].x${S(' + mouthWas[0].x')});   // for the test only: keeps the lists in use, and moves nothing` : ''}${ARRAYS_ONLY ? `
+        { int k = int(tick) % SPIKES, g = int(tick) % SETS; d += 1e-30 * (CONE[k].x + EDGE[k].x + float(CONE_N[k]) + KIND[k] + float(FROM[g] + COUNT[g])); }   // for the test only: keeps the six fixed lists in use, read at a place that changes, and moves nothing` : ''}
         spikeEdge = exact;
         clearAir = min((d - REACH) * 0.8, min(exact, atLeast) * 0.85);
         return min(d, min(exact, atLeast));
