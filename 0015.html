@@ -134,6 +134,7 @@ const Storm = (function () {
   // sinks back into the seams and another rises out of a seam elsewhere. The whole gathers slowly and lets go quickly.
   const ASKED    = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
   const SPIKES_BLOCK = ASKED.get('spikes') === 'block';   // for testing on a phone: the spikes' numbers reach the drawing in a block of plain numbers, used in turn from four, and no table of spikes is made
+  const HALF_SPIKES = ASKED.get('spikes') === 'half';   // for testing on a phone: every second spike is left out
   const NO_SPIKES = ASKED.get('spikes') === 'none';   // for testing on a phone: the drawing is built without its spikes part, and no table of spikes is made
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
@@ -1257,6 +1258,7 @@ const Storm = (function () {
         list[j * 4] = HEART[0] + H[0] * x + H[1] * y + H[2] * z; list[j * 4 + 1] = HEART[1] + H[3] * x + H[4] * y + H[5] * z; list[j * 4 + 2] = HEART[2] + H[6] * x + H[7] * y + H[8] * z; } };
       byHand(roots, SPIKES); byHand(tips, SPIKES); byHand(balls, SETS.length);
     }
+    if (HALF_SPIKES) for (let k = 1; k < SPIKES; k += 2) { roots.fill(0, k * 4, k * 4 + 4); tips.fill(0, k * 4, k * 4 + 4); }
   }
   // A direction given as the viewer sees it, in the body's own frame
   const turnedBack = w => { const G = NOW.G; return [G[0] * w[0] + G[1] * w[1] + G[2] * w[2], G[3] * w[0] + G[4] * w[1] + G[5] * w[2], G[6] * w[0] + G[7] * w[1] + G[8] * w[2]]; };
