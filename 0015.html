@@ -14,6 +14,213 @@
 <canvas id="sky"></canvas>
 
 <script>
+// Spikes as shapes.
+// A part of its own, for any cloud. It draws spikes as real shapes made of triangles, with a small drawing of its
+// own, into a picture held aside; the cloud's drawing then lays them into its picture by how far off they are.
+// It asks two things of a cloud: a list of its spikes for this picture (each one's root and tip), and that the
+// cloud's drawing reads what is held aside. Where a spike stands and how it grows is not decided here.
+const SpikeShapes = (function () {
+  const SIDES = 8, RINGS = 12;   // how finely a spike's round is cut: sides around, and rings along it
+  const T_NEAR = 2.0, T_FAR = 10.5;   // how far from the eye anything drawn here can be: nearest, farthest
+  const HEADROOM = 2.5;   // the brightest light kept (the light is stored in whole steps of a 256th)
+  const LARGEST = 9e6;    // the held picture is twice as fine as the cloud's each way, unless that would be more points than this: then it is as fine as the cloud's
+  const FINEST = 0.65;    // no spike is drawn thinner than this many points of the held picture: it fades instead, so a needle stays whole
+
+  const SHAPE = `#version 300 es
+    precision highp float;
+    layout(location = 0) in vec2 place;    // where on the spike: how far round it (0 .. 1), and which ring
+    layout(location = 1) in vec4 root;     // this spike's root, and how thick it is there (nothing: it is not out)
+    layout(location = 2) in vec4 tip;      // its tip, and how much of it shows
+    layout(location = 3) in vec4 fact;     // its kind (0 a fat spire, 1 a finer peak, 2 a jet), how much of a cone it is, the cone's profile, how far along it leaves its hollow
+    layout(location = 4) in vec2 more;     // how broad a cone is where it leaves, and where its thinning begins
+    uniform vec3 eye, ahead, right, up;    // the view: the same one the cloud is looked at with
+    uniform vec4 view;                     // how the view is laid on the picture: across, up, and two numbers for near and far
+    uniform float finest;                  // the thinnest a spike may be drawn, at one unit from the eye
+    uniform vec2 cone;                     // a cone's flare down in its hollow, and its breadth where it leaves a deep one
+    out vec3 at; out vec3 outward; out float reach; out float shows; out float coned;
+
+    void main() {
+      if (root.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // one that is not out is drawn nowhere
+      vec3 line = tip.xyz - root.xyz;
+      float long_ = max(length(line), 1e-5);
+      vec3 way = line / long_;
+      vec3 a = normalize(cross(way, abs(way.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), b = cross(way, a);
+      float ring = place.y, h = clamp((ring - 1.0) / ${RINGS.toFixed(1)}, 0.0, 1.0), left = max(1.0 - h, 0.0);
+      // the same taper the cloud's drawing gives a spike
+      float taper = fact.x > 1.5 ? 0.40 + 0.60 * left : mix(pow(left, 1.25), pow(left, 1.6), fact.x);
+      if (fact.y > 0.0) taper = min(pow(left / max(1.0 - fact.w, 0.05), fact.z), cone.x) * mix(1.0, cone.y, smoothstep(0.0, 0.3, more.x));
+      float point = min(fact.y > 0.0 ? 0.020 : fact.x > 0.5 && fact.x < 1.5 ? 0.007 : 0.010, root.w * 0.3);
+      float girth = point + (root.w - point) * taper;
+      vec3 middle = root.xyz + line * h;
+      float closedFoot = step(ring, 0.5), closedTip = step(${(RINGS + 1.5).toFixed(1)}, ring);   // the first ring closes the foot, the last the tip
+      middle += way * (closedTip * point - closedFoot * girth * 0.6);
+      // never thinner than the held picture can show: it is drawn that thin and shows the less
+      float least = finest * max(dot(middle - eye, ahead), 0.1);
+      float drawn = max(girth, least) * (1.0 - closedFoot) * (1.0 - closedTip);
+      float turn = place.x * 6.283185307;
+      outward = cos(turn) * a + sin(turn) * b;
+      at = middle + outward * drawn;
+      outward = normalize(outward + way * (closedTip - closedFoot));
+      reach = h * long_;   // how far it has come from its root
+      shows = tip.w * clamp(girth / least, 0.0, 1.0);
+      coned = fact.y;
+      vec3 from = at - eye;
+      float deep = dot(from, ahead);
+      gl_Position = vec4(dot(from, right) * view.x, dot(from, up) * view.y, deep * view.z + view.w, deep);
+    }`;
+
+  const LIGHT = `#version 300 es
+    precision highp float;
+    in vec3 at; in vec3 outward; in float reach; in float shows; in float coned;
+    uniform vec4 heart;   // the middle of the cloud's body, and about how far from it the body's surface is
+    uniform vec3 eye, sunFrom, sunLight, skyLight;
+    uniform vec3 shade;   // how deep the shaded side goes, how much of the dark underneath is kept, and how much sun finds a spike by its own roundness
+    layout(location = 0) out vec4 lit;    // its light, and how much of it shows
+    layout(location = 1) out vec4 off;    // how far from the eye it is
+
+    void main() {
+      if (shows < 0.004) discard;
+      // A plain light for now, after the cloud's own: the sun by the spike's own roundness, and less of it where the
+      // body stands between the spike and the sun (the body taken as a ball); the sky's light from above; darker
+      // at its root.
+      vec3 facing = normalize(outward);
+      float toSun = dot(facing, sunFrom), standsOut = smoothstep(0.0, 0.11, reach);
+      vec3 fromHeart = at - heart.xyz;
+      float half_ = dot(fromHeart, sunFrom), inside = half_ * half_ - dot(fromHeart, fromHeart) + heart.w * heart.w;   // the way to the sun, and how much of the ball it goes through
+      float through = inside > 0.0 ? max(sqrt(inside) - half_, 0.0) - max(-sqrt(inside) - half_, 0.0) : 0.0;
+      float sunny = 1.0 - smoothstep(0.0, 0.6, through);
+      float sun = max(sunny * mix(1.0, smoothstep(-0.95, 0.45, toSun), shade.x * 0.9),
+                      shade.z * (coned > 0.0 ? 0.72 : 1.0) * standsOut * mix(0.45, 1.0, smoothstep(-0.7, 0.7, toSun)));
+      float lift = 1.0 - shade.y;
+      float open = mix(mix(mix(0.80, 0.08, shade.x), 1.0, smoothstep(-0.35, 1.45, at.y)), 1.0, lift) * mix(mix(0.50, 1.0, 0.5 + 0.5 * facing.y), 1.0, lift);
+      vec3 light = (sunLight * sun * 1.25 + skyLight * open * 0.50 * (1.0 + 1.3 * standsOut)) * mix(0.55, 1.0, smoothstep(0.0, 0.14, reach));
+      lit = vec4(sqrt(clamp(light / ${HEADROOM.toFixed(1)}, 0.0, 1.0)), shows);
+      float far = clamp((length(at - eye) - ${T_NEAR.toFixed(1)}) / ${(T_FAR - T_NEAR).toFixed(1)}, 0.0, 1.0) * 65535.0;
+      float high = floor(far / 256.0);
+      off = vec4(high / 255.0, (far - high * 256.0) / 255.0, 0.0, 1.0);
+    }`;
+
+  // What the cloud's drawing needs to read the held picture: put into its own text.
+  const READ = {
+    told: `uniform sampler2D shapeLit; uniform sampler2D shapeOff; uniform int shapeFine;`,
+    // the four points of the held picture under this point of the cloud's: how much of a spike shows here, its light, and how far off the nearest of it is
+    look: `float shapeShows = 0.0, shapeAt = 1e9; vec3 shapeLight = vec3(0.0); bool shapeAhead;
+        {
+          ivec2 here = ivec2(gl_FragCoord.xy) * shapeFine, next = ivec2(shapeFine - 1);` + [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => `
+          { vec4 s = texelFetch(shapeLit, here + next * ivec2(${x}, ${y}), 0);
+            if (s.a > 0.0) { vec2 f = texelFetch(shapeOff, here + next * ivec2(${x}, ${y}), 0).rg; shapeShows += s.a; shapeLight += s.rgb * s.rgb * ${HEADROOM.toFixed(1)} * s.a; shapeAt = min(shapeAt, ${T_NEAR.toFixed(1)} + (f.r * 65280.0 + f.g * 255.0) / 65535.0 * ${(T_FAR - T_NEAR).toFixed(1)}); } }`).join('') + `
+          shapeLight /= max(shapeShows, 1e-4); shapeShows *= 0.25; shapeAhead = shapeShows > 0.0;
+        }`,
+    // where the line of sight reaches the spike: its light is laid in, and it hides what lies behind by as much as it shows
+    reached: `{ seen += through * shapeShows * shapeLight; through *= 1.0 - shapeShows; shapeAhead = false; }`
+  };
+
+  function make(gl, cloud) {
+    const program = gl.createProgram();
+    for (const [type, text] of [[gl.VERTEX_SHADER, SHAPE], [gl.FRAGMENT_SHADER, LIGHT]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, text); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(program, s);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    const send = {};
+    for (const name of ['eye', 'ahead', 'right', 'up', 'view', 'finest', 'cone', 'heart', 'sunFrom', 'sunLight', 'skyLight', 'shade']) send[name] = gl.getUniformLocation(program, name);
+
+    // one spike's shape, cut into triangles: a ring that closes the foot, rings along it, a ring that closes the tip
+    const rings = RINGS + 3, places = [], corners = [];
+    for (let r = 0; r < rings; r++) for (let s = 0; s < SIDES; s++) places.push(s / SIDES, r);
+    for (let r = 0; r + 1 < rings; r++) for (let s = 0; s < SIDES; s++) {
+      const a = r * SIDES + s, b = r * SIDES + (s + 1) % SIDES, c = a + SIDES, d = b + SIDES;
+      corners.push(a, b, c, b, d, c);
+    }
+    const shape = gl.createVertexArray();
+    gl.bindVertexArray(shape);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(places), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(corners), gl.STATIC_DRAW);
+    // each spike's own numbers, sent every picture: 14 to a spike
+    const EACH = 14, numbers = new Float32Array(cloud.spikes * EACH), list = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, list);
+    gl.bufferData(gl.ARRAY_BUFFER, numbers.byteLength, gl.STREAM_DRAW);
+    [[1, 4, 0], [2, 4, 4], [3, 4, 8], [4, 2, 12]].forEach(([where, many, from]) => {
+      gl.enableVertexAttribArray(where); gl.vertexAttribPointer(where, many, gl.FLOAT, false, EACH * 4, from * 4); gl.vertexAttribDivisor(where, 1);
+    });
+    gl.bindVertexArray(null);
+
+    // the picture held aside: made once as large as is ever asked and never made again for a smaller one
+    const held = gl.createFramebuffer(), lit = gl.createTexture(), off = gl.createTexture(), depth = gl.createRenderbuffer();
+    let wide = 0, high = 0;
+    function room(w, h) {
+      if (w <= wide && h <= high) return;
+      wide = Math.max(wide, w); high = Math.max(high, h);
+      for (const texture of [lit, off]) {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, wide, high, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      }
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, wide, high);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, held);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, lit, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, off, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('the picture held aside for the spikes could not be made');
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    const unit = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const ahead = unit([cloud.lookAt[0] - cloud.eye[0], cloud.lookAt[1] - cloud.eye[1], cloud.lookAt[2] - cloud.eye[2]]);
+    const right = unit(cross(ahead, [0, 1, 0])), up = cross(right, ahead);
+    const NEAR = 1.5, FAR = 11.0;   // what the shapes are sorted between, front to back
+
+    // Draws this picture's spikes into the picture held aside. now: the size of the cloud's picture, the spikes'
+    // roots and tips (four numbers each), how far along each cone leaves its hollow, and the light. Gives back how
+    // many times finer than the cloud's picture the held one is, each way: the cloud's drawing is to be told.
+    function draw(now) {
+      const fine = now.width * now.height * 4 <= LARGEST ? 2 : 1;
+      const w = now.width * fine, h = now.height * fine, least = Math.min(now.width, now.height);
+      room(w, h);
+      for (let k = 0; k < cloud.spikes; k++) {
+        const o = k * EACH, f = k * 4, isCone = cloud.facts[f + 1] > 0, n = cloud.facts[f + 3];
+        numbers[o] = now.roots[f]; numbers[o + 1] = now.roots[f + 1]; numbers[o + 2] = now.roots[f + 2]; numbers[o + 3] = now.roots[f + 3];
+        numbers[o + 4] = now.tips[f]; numbers[o + 5] = now.tips[f + 1]; numbers[o + 6] = now.tips[f + 2]; numbers[o + 7] = now.tips[f + 3];
+        numbers[o + 8] = cloud.facts[f]; numbers[o + 9] = cloud.facts[f + 1]; numbers[o + 10] = cloud.facts[f + 2];
+        numbers[o + 11] = isCone ? now.leaves[n] : 0;
+        numbers[o + 12] = isCone ? now.leavesBroad[n] : 0;
+        numbers[o + 13] = 0;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, held);
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, w, h);
+      gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 1, [1, 1, 0, 1]); gl.clearBufferfv(gl.DEPTH, 0, [1]);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+      gl.useProgram(program);
+      gl.uniform3fv(send.eye, cloud.eye); gl.uniform3fv(send.ahead, ahead); gl.uniform3fv(send.right, right); gl.uniform3fv(send.up, up);
+      gl.uniform4f(send.view, 2 * least / (now.width * cloud.viewWidth), 2 * least / (now.height * cloud.viewWidth), (FAR + NEAR) / (FAR - NEAR), -2 * FAR * NEAR / (FAR - NEAR));
+      gl.uniform1f(send.finest, FINEST * cloud.viewWidth / (fine * least));
+      gl.uniform2f(send.cone, cloud.coneFlare, cloud.coneMouth);
+      gl.uniform4f(send.heart, cloud.heart[0], cloud.heart[1], cloud.heart[2], cloud.round); gl.uniform3fv(send.sunFrom, cloud.sunFrom); gl.uniform3fv(send.sunLight, now.sun); gl.uniform3fv(send.skyLight, now.sky);
+      gl.uniform3f(send.shade, cloud.dark, now.darkBelow, cloud.spikeLit);
+      gl.bindVertexArray(shape);
+      gl.bindBuffer(gl.ARRAY_BUFFER, list);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, numbers);
+      gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);
+      gl.bindVertexArray(null);
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return fine;
+    }
+    return { draw, lit, off };
+  }
+  return { make, READ };
+})();
 // The storm cloud.
 const Storm = (function () {
   // ---------- Settings ----------
@@ -143,7 +350,8 @@ const Storm = (function () {
   const LOOPS_ONLY = ASKED.get('spikes') === 'loops';   // for testing on a phone: the walk over the sets and over each set's spikes stays as it is, with the table read, but no spike is worked out
   const FLAT_IDLE = ASKED.get('spikes') === 'flatidle';   // for testing on a phone: as "flat" below, but no spike is out
   const FLAT_SPIKES = ASKED.get('spikes') === 'flat' || FLAT_IDLE;   // for testing on a phone: the spikes are worked out in one plain walk over all of them, each asking its own set's ball, where the drawing as it stands walks the sets and then each set's spikes
-  const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY || ARRAYS_ONLY || OUTER_ONLY;
+  const SHAPES = ASKED.get('spikes') === 'shapes' && typeof SpikeShapes !== 'undefined';   // for testing on a phone: the spikes part is out of the drawing as with "none", and the spikes are drawn as shapes by a part of their own (spike-shapes.js) and laid into the picture
+  const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY || ARRAYS_ONLY || OUTER_ONLY || SHAPES;
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
   let   MASSES_PACE = ASKED.get('masses') === null ? LOOK.pace : Math.max(0.001, +ASKED.get('masses'));   // the masses: how they wander, gather, boil up
@@ -1410,7 +1618,8 @@ ${FLAT_SPIKES ? `      const int SET_OF[SPIKES] = int[SPIKES](${[].concat(...COU
       const float CONE_MOUTH = 0.50;  // how broad it is where it leaves a deep hollow, against the breadth it is given: there it is all in view
       const vec2  CONE_LIT = vec2(0.20, 0.40);   // how much of a spike's own light a cone takes, where it is fat and where it is thin: it is cloud, and lit much as the cloud beside it
       const float KIND[SPIKES] = float[SPIKES](${[].concat(...SETS.map(set => set.all.map(spike => spike.kind + '.0'))).join(', ')});   // 0 a fat spire, 1 a finer peak, 2 a jet of vapour
-      uniform sampler3D pattern;
+      uniform sampler3D pattern;${SHAPES ? `
+      ${SpikeShapes.READ.told}   // the spikes drawn as shapes: their light and how much of them shows, and how far off they are` : ''}
       uniform vec2  frame;            // size of the picture
       uniform float time;             // seconds of inner movement so far (the billows' own clock)
       uniform float tick;             // counts pictures drawn
@@ -1895,12 +2104,14 @@ ${S(`      // The seams' own slow weather: one field drifting through the body, 
         float near = max(max(lo.x, lo.y), lo.z), far = min(min(hi.x, hi.y), hi.z);
 
         vec3 seen = vec3(0.0);   // light gathered from the cloud
-        float through = 1.0;     // how much of the sky still shows through
+        float through = 1.0;     // how much of the sky still shows through${SHAPES ? `
+        ${SpikeShapes.READ.look}` : ''}
         if (far > near) {
           float t = near + STEP * grain(gl_FragCoord.xy + tick * 5.588);${S(`
           bool cameIn = true; int slopes = 0, lands = 0; float depthWas = 1.0, strideWas = STEP; haveOut = 0.0; sheenBand = 1.0; mistPair = 0.0;`)}
           for (int i = 0; i < 220 && t < far && through > 0.01; i++) {
-            vec3 p = EYE + sight * t;
+            vec3 p = EYE + sight * t;${SHAPES ? `
+            if (shapeAhead && t >= shapeAt) ${SpikeShapes.READ.reached}   // the line of sight has come to a spike drawn as a shape: what it hides ends the walk at the next turn, as cloud does` : ''}
             form(p);
             if (clearAir > STEP) { ${S('depthWas = 1.0; ')}t += clearAir; continue; }                   // empty air: stride across it
             float pace = spikeEdge < 0.03 ? SPIKE_STEP : STEP;
@@ -1909,7 +2120,8 @@ ${S(`      // The seams' own slow weather: one field drifting through the body, 
 ${S(`            if (depth <= 0.0) {
               // Mist lies in the seams, low between the masses, and drifts up out of them: weightless, a thing apart
               // from the stone beside it, and lit as vapour is, by the sky and the sun through it.
-              float stride = max(pace, -depth * 0.3);
+              float stride = max(pace, -depth * 0.3);${SHAPES ? `
+              if (shapeAhead && t + stride > shapeAt) stride = max(shapeAt - t, 1e-4);   // never strides over a spike drawn as a shape: it stops at it` : ''}
               cameIn = true;
               // It lies in every seam, whichever volumes are beside it and however calm they are: by how near the
               // seam is across it and how low above its floor; some volumes breathe more of it than others. Not on
@@ -1965,7 +2177,8 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
             through *= pass;
             t += pace;
           }
-        }
+        }${SHAPES ? `
+        if (shapeAhead) ${SpikeShapes.READ.reached}   // a spike drawn as a shape that the line of sight never came to: it stands behind all that was gathered` : ''}
         seen = seen / pow(1.0 + pow(seen, vec3(3.5)), vec3(1.0 / 3.5));     // a gentle roll-off, so the whites keep their shading
         vec3 colour = pow(seen + through * pow(behind, vec3(2.2)), vec3(1.0 / 2.2));
         colour += (grain(gl_FragCoord.yx + tick * 3.3) - 0.5) / 255.0;       // hides banding in smooth tones
@@ -1973,7 +2186,9 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       }`;
 
     // Everything the drawing system holds is made here, so it can be made again if the device takes it away.
-    let pattern, cloud, table;
+    let pattern, cloud, table, shapes;
+    // for the spikes drawn as shapes, what never changes of each: its kind, how much of a cone it is, the cone's profile, and which cone it is
+    const SHAPE_FACTS = new Float32Array(SETS.map(set => set.all.map(spike => [spike.kind, spike.cone ? spike.cone[0] : 0, spike.cone ? spike.cone[1] : 0, spike.cone ? spike.coneN : 0])).flat(2));
     const send = {};
     // For testing on a phone: with ?table=once the spikes are worked out and their table is sent for the first
     // picture only, so they stand as they stood then while the cloud moves. Everything else is sent as ever.
@@ -1989,6 +2204,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
         gl.enableVertexAttribArray(0);
         gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
         pattern = makePattern(); cloud = program(CLOUD);
+        if (SHAPES) shapes = SpikeShapes.make(gl, { spikes: SPIKES, facts: SHAPE_FACTS, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, round: 0.80, sunFrom: SKY.sunFrom, dark: DARK, spikeLit: 0.34, coneFlare: 1.5, coneMouth: 0.50 });
         if (SPIKES_BLOCK) {
           ring = []; ringAt = 0;
           for (let i = 0; i < RING; i++) { ring.push(gl.createBuffer()); gl.bindBuffer(gl.UNIFORM_BUFFER, ring[i]); gl.bufferData(gl.UNIFORM_BUFFER, SPIKES * 32, gl.STREAM_DRAW); }
@@ -2009,6 +2225,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
         send[name] = gl.getUniformLocation(cloud, name);
       gl.uniform1i(gl.getUniformLocation(cloud, 'pattern'), 0);
       gl.uniform1i(gl.getUniformLocation(cloud, 'spikeTable'), 1);
+      if (SHAPES) { gl.uniform1i(gl.getUniformLocation(cloud, 'shapeLit'), 2); gl.uniform1i(gl.getUniformLocation(cloud, 'shapeOff'), 3); send.shapeFine = gl.getUniformLocation(cloud, 'shapeFine'); }
       return true;
     }
     if (!setUp()) return;
@@ -2088,7 +2305,14 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
 
       bodyNow(formTime, LIVE ? realTime : undefined);
       const tableNow = !SPIKE_CODE_OUT && !(TABLE_ONCE && tableSent);
-      if (tableNow || LISTS_ONLY || OUTER_ONLY) spikesAt(formTime, roots, tips, balls);
+      if (tableNow || LISTS_ONLY || OUTER_ONLY || SHAPES) spikesAt(formTime, roots, tips, balls);
+      if (SHAPES) {   // the spikes are drawn first, as shapes, into a picture held aside; the cloud's drawing then reads it
+        const fine = shapes.draw({ width: canvas.width, height: canvas.height, roots, tips, leaves: NOW.mouths, leavesBroad: NOW.mouthsWas, sun: SKY.sun, sky: SKY.light, darkBelow });
+        gl.useProgram(cloud);
+        gl.uniform1i(send.shapeFine, fine);
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, shapes.lit);
+        gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, shapes.off);
+      }
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(send.frame, canvas.width, canvas.height);
       gl.uniform1f(send.time, innerTime);
