@@ -231,6 +231,279 @@ const SpikeShapes = (function () {
   }
   return { make, READ };
 })();
+// The body as shapes.
+// A part of its own, for any cloud whose body is one skin with volumes inside it (in the cloud's own source: "The
+// body: one skin"). It draws that body as real shapes made of small triangles: one closed shape for each volume.
+// Each corner of a volume's shape lies one way out from the volume's middle, and a small working of its own moves
+// it, every picture, to where that volume's surface is that way. Beyond its own ground a volume's shape dives
+// under its neighbours, so the shapes cut into one another exactly where the seams are, and the device finds the
+// seams itself, point by point, by which shape is in front. (One shape for the whole body, each corner moved
+// straight out from the heart, cannot do it: where a volume leans out over its seam, such a line meets the surface
+// more than once. A line from a volume's own middle meets that volume's surface once only.)
+// The light is a plain one for now. What the body is at any moment is not decided here: the cloud says (its skin,
+// its volumes, how it is turned), in the same numbers it gives its own drawing.
+// A phone draws triangles easily, however many points the picture has: the working is done once for each corner
+// of a shape, and not once for each point of the picture.
+const BodyShapes = (function () {
+  const FINENESS = 14;    // how finely a volume's shape is cut: each of its twenty faces into this many rows of triangles (14 gives 3,920 triangles to a volume)
+  const MOST = 10;        // the most volumes it can be told of at once
+  const NEAR = 1.5, FAR = 11.0;   // what is drawn lies between these, from the eye
+  const HELD_BACK = 10;   // a volume held back further than this is not in the body at all, and is left out
+
+  const SKIN = `#version 300 es
+    precision highp float;
+    layout(location = 0) in vec3 way;      // which way out from its volume's middle this corner lies
+    uniform vec3 eye, ahead, right, up;    // the view: the same one the cloud is looked at with
+    uniform vec4 view;                     // how the view is laid on the picture: across, up, and two numbers for near and far
+    uniform vec3 heart;                    // the middle of the body
+    uniform mat3 turned;                   // the whole cloud's own turning
+    uniform mat3 hand;                     // the turning the viewer has given it by hand, undone
+    uniform vec4 skin;                     // the one skin: its reach three ways, and how hard the cloud is pressed
+    uniform int  volumes;                  // how many volumes are told of
+    uniform vec4 seed[${MOST}];            // each volume: where, and how much of the body it claims
+    uniform vec4 seedMore[${MOST}];        // how far it stands proud of its creases
+    uniform vec4 seedLife[${MOST}];        // how far it is held back, and how far it has grown
+    uniform vec4 shaping;                  // how far from its creases a mass has risen to its full height; (not used); how far the look has the volumes stand; how deep the tight floor of a crease is pressed
+    uniform vec4 bendNow;                  // where the slow unevenness stands now
+    uniform float bend;                    // and how far it pulls the form about
+    out vec3 at;        // where this corner is
+    out vec3 outward;   // which way the surface faces there
+    out vec2 seam;      // how near a seam it is, and how grown that seam is
+
+    int me;                      // which volume this corner belongs to
+    float seamNear, seamGrown;   // what volume_() last found at its place
+
+    // How far a place is from this volume's surface (negative: inside), in the body's own frame; and its slope: the
+    // way in which that grows fastest, and how fast. One skin; the volumes inside press against each other, a crease
+    // where two meet, each standing proud of its creases. On the volume's own ground this is the same working as the
+    // cloud's own drawing has, without the flat forms; beyond its ground the same working is carried on, and takes
+    // the surface down under the skin.
+    float volume_(vec3 q, out vec3 slope) {
+      vec3 u = q / skin.xyz, v = u / skin.xyz;
+      float k0 = max(length(u), 1e-4), m = max(length(v), 1e-5), e = k0 * (k0 - 1.0) / m;
+      slope = ((2.0 * k0 - 1.0) / (k0 * m)) * v - (k0 * (k0 - 1.0) / (m * m * m)) * (v / (skin.xyz * skin.xyz));
+      vec3 mineWay = q - seed[me].xyz; float mineFar = max(length(mineWay), 1e-5); mineWay /= mineFar;
+      float mine = mineFar - seed[me].w + seedLife[me].x, least = 1e9;
+      float gap[${MOST}];        // how much less each volume claims this place than this one does
+      vec3  gapSlope[${MOST}];   // and the slope of that
+      vec3  sSlope = vec3(0.0);
+      for (int i = 0; i < volumes; i++) {
+        if (i == me) { gap[i] = 0.0; gapSlope[i] = vec3(0.0); continue; }
+        vec3 w = q - seed[i].xyz; float far = max(length(w), 1e-5);
+        gap[i] = far - seed[i].w + seedLife[i].x - mine; gapSlope[i] = w / far - mineWay;
+        if (gap[i] < least) { least = gap[i]; sSlope = 0.5 * gapSlope[i]; }
+      }
+      float s = 0.5 * least;
+      // a mass rises from all its creases at once: by how near the nearest is, and where another is about as near, by both
+      if (s > 1e-5) {
+        float sum = 0.0; vec3 lean = vec3(0.0);
+        for (int i = 0; i < volumes; i++) {
+          if (i == me) continue;
+          float r = 2.0 * s / max(gap[i], 2.0 * s), r8 = r * r; r8 *= r8; r8 *= r8;
+          sum += r8; lean += r8 * r * gapSlope[i];
+        }
+        float root = inversesqrt(inversesqrt(inversesqrt(sum)));
+        sSlope = 0.5 * root / sum * lean;
+        s *= root;
+      }
+      float rise = s / shaping.x, low = 1.0 - min(rise, 1.0);
+      float d = e - seedMore[me].x * (1.0 - low * low * low);
+      if (rise < 1.0) slope -= seedMore[me].x * 3.0 * low * low / shaping.x * sSlope;
+      // a seam is as grown as the youngest of the volumes about it
+      float grown = 1.0, ahead_ = min(least, 0.0);
+      for (int i = 0; i < volumes; i++) {
+        float near_ = (gap[i] - ahead_) / 0.12;
+        grown *= 1.0 - exp(-near_ * near_) * (1.0 - seedLife[i].y);
+      }
+      // the floor of a crease is pressed tight: deeper here, slighter there, and harder as the cloud gathers
+      float wave = dot(q, vec3(3.1, 2.3, 2.7)) + bendNow.w;
+      float tight = shaping.w * grown * mix(0.15, 1.0, shaping.z) * (0.6 + 0.6 * skin.w) * exp(-s * s / (0.03 * 0.03));
+      d += tight * (0.55 + 0.45 * sin(wave));
+      slope += tight * ((0.55 + 0.45 * sin(wave)) * (-2.0 * s / (0.03 * 0.03)) * sSlope + 0.45 * cos(wave) * vec3(3.1, 2.3, 2.7));
+      seamNear = 2.0 * max(s, 0.0); seamGrown = grown;
+      return d;
+    }
+    // The slow unevenness that pulls the whole form about: how far it moves a place (counted from the heart)
+    vec3 pulled(vec3 r) { return bend * sin(r.yzx * 2.3 + bendNow.xyz) + bend * 0.35 * sin(r.zxy * 5.1 + bendNow.yzw); }
+
+    void main() {
+      me = gl_InstanceID;
+      // Along the line that leads this way out from the volume's middle, its surface is looked for between two
+      // places: a little way inside the skin at rest, and as far outside it as the volume can stand proud. The
+      // surface crosses such a line once only. Where it lies deeper than the inner place, this corner is under
+      // the other volumes and is left there. Else it is found in a few steps, each going by how fast the
+      // distance changes along the line, and by halves where such a step would leave what is known.
+      vec3 from = seed[me].xyz, o = from / skin.xyz, dv = way / skin.xyz, slope;
+      float a = dot(dv, dv), b = dot(o, dv), c = dot(o, o) - 1.0;
+      float leaves = (-b + sqrt(max(b * b - a * c, 0.0))) / a;   // where the line leaves the skin at rest
+      float inner = max(leaves - 0.30, 0.01), outer = leaves + seedMore[me].x * 1.25 + 0.03, t = inner;
+      bool under = volume_(from + way * inner, slope) > 0.0;
+      if (!under) {
+        t = clamp(leaves, inner + 0.01, outer - 0.01);
+        for (int i = 0; i < 7; i++) {
+          float d = volume_(from + way * t, slope);
+          if (abs(d) < 0.0002) break;
+          if (d < 0.0) inner = t; else outer = t;
+          float next = t - d / max(dot(slope, way), 0.2);
+          t = next > inner && next < outer ? next : 0.5 * (inner + outer);
+        }
+      }
+      vec3 q = from + way * t;
+      // out of the body's own frame into the view: its turning undone, the slow unevenness undone, the hand's turning laid over
+      vec3 x = q * turned, r = x;
+      for (int i = 0; i < 3; i++) r = x - pulled(r);
+      at = heart + r * hand;
+      if (under) { outward = at - heart; seam = vec2(0.0, 1.0); }
+      else {
+        // which way the surface faces: the slope found there, carried out into the view the same way
+        seam = vec2(seamNear, seamGrown);
+        vec3 g = slope * turned;
+        vec3 one = 2.3 * bend * cos(r.yzx * 2.3 + bendNow.xyz), two = 5.1 * 0.35 * bend * cos(r.zxy * 5.1 + bendNow.yzw);
+        g += vec3(two.y * g.y + one.z * g.z, one.x * g.x + two.z * g.z, two.x * g.x + one.y * g.y);
+        outward = normalize(g * hand + 1e-7);
+      }
+      vec3 off = at - eye;
+      float deep = dot(off, ahead);
+      gl_Position = vec4(dot(off, right) * view.x, dot(off, up) * view.y, deep * view.z + view.w, deep);
+    }`;
+
+  // A plain light, after the cloud's own: the sun on what faces it, the sky's light from above with the dark
+  // underneath, the faint second light from the front and below, and a crease darker at its floor. Nothing here
+  // stands in the way of the light, and nothing is soft.
+  const LIGHT = `#version 300 es
+    precision highp float;
+    in vec3 at; in vec3 outward; in vec2 seam;
+    uniform vec3 heart, sunFrom, sunLight, skyLight;
+    uniform vec4 shade;   // how deep the shaded side goes, how much of the dark underneath is kept, how strong the second light is, how dark the floor of a crease is
+    uniform vec2 tone;    // how pale the body is, and how much less dark a seam is that glows
+    uniform float tick;   // counts pictures drawn
+    out vec4 result;
+
+    float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+    void main() {
+      vec3 facing = normalize(outward);
+      float toSun = dot(facing, sunFrom);
+      // what is turned from the sun keeps a little of it: the light that goes about inside a cloud
+      float sun = mix(0.10, 1.0, smoothstep(-0.10, 0.25, toSun)) * mix(1.0, smoothstep(-0.95, 0.45, toSun), shade.x * 0.9);
+      float lift = 1.0 - shade.y;
+      float open = mix(mix(mix(0.80, 0.08, shade.x), 1.0, smoothstep(-0.35, 1.45, at.y)), 1.0, lift) * mix(mix(0.50, 1.0, 0.5 + 0.5 * facing.y), 1.0, lift);
+      float below = lift * 0.36 * smoothstep(0.55, -0.70, facing.y) * smoothstep(0.50, -0.45, at.y - heart.y);
+      vec3 kickFrom = normalize(vec3(-sunFrom.x, -0.35, -sunFrom.z * 0.4 + 0.6));
+      float kick = 0.5 * pow(max(0.0, dot(facing, kickFrom)), 1.4);
+      float crease = mix(mix(mix(shade.w, 1.0, 1.0 - seam.y), 1.0, tone.y), 1.0, smoothstep(0.0, 0.11, seam.x));
+      vec3 lit = (sunLight * (sun * 1.25 + below) + skyLight * open * 0.50 + skyLight * kick * shade.z) * crease * tone.x;
+      lit = lit / pow(1.0 + pow(lit, vec3(3.5)), vec3(1.0 / 3.5));   // the same gentle roll-off as the cloud's own drawing
+      result = vec4(pow(lit, vec3(1.0 / 2.2)) + (grain(gl_FragCoord.yx + tick * 3.3) - 0.5) / 255.0, 1.0);
+    }`;
+
+  // A volume's shape before it is moved: a ball cut into triangles of about one size all over. Twenty faces, each cut into rows.
+  function ball(rows) {
+    const g = (1 + Math.sqrt(5)) / 2;
+    const tops = [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]];
+    const faces = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+                   [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+    const ways = [], corners = [], known = new Map();
+    // a corner that two or more faces share is made once
+    const corner = (x, y, z) => {
+      const l = Math.hypot(x, y, z); x /= l; y /= l; z /= l;
+      const name = Math.round(x * 2e5) + ',' + Math.round(y * 2e5) + ',' + Math.round(z * 2e5);
+      let n = known.get(name);
+      if (n === undefined) { n = ways.length / 3; ways.push(x, y, z); known.set(name, n); }
+      return n;
+    };
+    for (const [a, b, c] of faces) {
+      const A = tops[a], B = tops[b], C = tops[c], row = [];
+      for (let i = 0; i <= rows; i++) {
+        row.push([]);
+        for (let j = 0; j <= rows - i; j++) row[i].push(corner(A[0] + (B[0] - A[0]) * i / rows + (C[0] - A[0]) * j / rows, A[1] + (B[1] - A[1]) * i / rows + (C[1] - A[1]) * j / rows, A[2] + (B[2] - A[2]) * i / rows + (C[2] - A[2]) * j / rows));
+      }
+      for (let i = 0; i < rows; i++) for (let j = 0; j < rows - i; j++) {
+        corners.push(row[i][j], row[i + 1][j], row[i][j + 1]);
+        if (j + 1 < rows - i) corners.push(row[i + 1][j], row[i + 1][j + 1], row[i][j + 1]);
+      }
+    }
+    // every triangle is laid the same way round, as seen from outside
+    for (let n = 0; n < corners.length; n += 3) {
+      const p = k => [ways[corners[n + k] * 3], ways[corners[n + k] * 3 + 1], ways[corners[n + k] * 3 + 2]], a = p(0), b = p(1), c = p(2);
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      const out = (u[1] * v[2] - u[2] * v[1]) * a[0] + (u[2] * v[0] - u[0] * v[2]) * a[1] + (u[0] * v[1] - u[1] * v[0]) * a[2];
+      if (out < 0) { const keep = corners[n + 1]; corners[n + 1] = corners[n + 2]; corners[n + 2] = keep; }
+    }
+    return { ways: new Float32Array(ways), corners: ways.length / 3 > 65535 ? new Uint32Array(corners) : new Uint16Array(corners) };
+  }
+
+  // cloud: its view (eye, lookAt, viewWidth), its heart, where its sun is, and the numbers of its body and light
+  // that never change (bend, tight, dark, kick, creaseDark, tone).
+  function make(gl, cloud) {
+    const program = gl.createProgram();
+    for (const [type, text] of [[gl.VERTEX_SHADER, SKIN], [gl.FRAGMENT_SHADER, LIGHT]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, text); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(program, s);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    const send = {};
+    for (const name of ['eye', 'ahead', 'right', 'up', 'view', 'heart', 'turned', 'hand', 'skin', 'volumes', 'seed', 'seedMore', 'seedLife', 'shaping', 'bendNow', 'bend', 'sunFrom', 'sunLight', 'skyLight', 'shade', 'tone', 'tick']) send[name] = gl.getUniformLocation(program, name);
+
+    const cut = ball(FINENESS), shape = gl.createVertexArray();
+    gl.bindVertexArray(shape);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, cut.ways, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cut.corners, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    const cornerKind = cut.corners instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+
+    const unit = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const ahead = unit([cloud.lookAt[0] - cloud.eye[0], cloud.lookAt[1] - cloud.eye[1], cloud.lookAt[2] - cloud.eye[2]]);
+    const right = unit(cross(ahead, [0, 1, 0])), up = cross(right, ahead);
+    const seeds = new Float32Array(MOST * 4), more = new Float32Array(MOST * 4), life = new Float32Array(MOST * 4);
+
+    // Draws the body into the picture as it stands (over whatever is there, the nearest of it in front): the one
+    // shape, once for each volume. now: the
+    // size of the picture, the body as the cloud has it at this moment (turned, hand, skin, press, seeds, more, life,
+    // round, bend), how far the look has the volumes stand and how much its seams glow, and the light.
+    function draw(now) {
+      const least = Math.min(now.width, now.height);
+      // only the volumes that are in the body are told of
+      let many = 0;
+      for (let i = 0; i * 4 < now.seeds.length && many < MOST; i++) {
+        if (now.life[i * 4] > HELD_BACK) continue;
+        for (let k = 0; k < 4; k++) { seeds[many * 4 + k] = now.seeds[i * 4 + k]; more[many * 4 + k] = now.more[i * 4 + k]; life[many * 4 + k] = now.life[i * 4 + k]; }
+        many++;
+      }
+      gl.viewport(0, 0, now.width, now.height);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
+      gl.useProgram(program);
+      gl.uniform3fv(send.eye, cloud.eye); gl.uniform3fv(send.ahead, ahead); gl.uniform3fv(send.right, right); gl.uniform3fv(send.up, up);
+      gl.uniform4f(send.view, 2 * least / (now.width * cloud.viewWidth), 2 * least / (now.height * cloud.viewWidth), (FAR + NEAR) / (FAR - NEAR), -2 * FAR * NEAR / (FAR - NEAR));
+      gl.uniform3fv(send.heart, cloud.heart);
+      { const G = now.turned; gl.uniformMatrix3fv(send.turned, false, [G[0], G[3], G[6], G[1], G[4], G[7], G[2], G[5], G[8]]); }
+      gl.uniformMatrix3fv(send.hand, false, now.hand);   // sent row for column, which undoes it
+      gl.uniform4f(send.skin, now.skin[0], now.skin[1], now.skin[2], Math.max(0, Math.min(1, now.press)));
+      gl.uniform1i(send.volumes, many);
+      gl.uniform4fv(send.seed, seeds); gl.uniform4fv(send.seedMore, more); gl.uniform4fv(send.seedLife, life);
+      gl.uniform4f(send.shaping, now.round, 0, now.volumes, cloud.tight);
+      gl.uniform4fv(send.bendNow, now.bend); gl.uniform1f(send.bend, cloud.bend);
+      gl.uniform3fv(send.sunFrom, cloud.sunFrom); gl.uniform3fv(send.sunLight, now.sun); gl.uniform3fv(send.skyLight, now.sky);
+      gl.uniform4f(send.shade, cloud.dark, now.darkBelow, cloud.kick, cloud.creaseDark);
+      gl.uniform2f(send.tone, cloud.tone, now.seam);
+      gl.uniform1f(send.tick, now.tick);
+      gl.bindVertexArray(shape);
+      gl.drawElementsInstanced(gl.TRIANGLES, cut.corners.length, cornerKind, 0, many);
+      gl.bindVertexArray(null);
+      gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
+    }
+    return { draw, triangles: cut.corners.length / 3 };   // (triangles: to one volume)
+  }
+  return { make };
+})();
 // The storm cloud.
 const Storm = (function () {
   // ---------- Settings ----------
@@ -363,6 +636,7 @@ const Storm = (function () {
   const SHAPES = ASKED.get('spikes') === 'shapes' && typeof SpikeShapes !== 'undefined';   // for testing on a phone: the spikes part is out of the drawing as with "none", and the spikes are drawn as shapes by a part of their own (spike-shapes.js) and laid into the picture
   const SHAPES_HOW = SHAPES ? ASKED.get('shapes') : null;   // for testing on a phone, with the shape spikes: "unread", they are drawn but the cloud's drawing does not read them (it is the "none" kind exactly); "undrawn", they are worked out and sent but not drawn, and the cloud's drawing reads an empty picture
   const SHAPES_READ = SHAPES && SHAPES_HOW !== 'unread';
+  const BODY_SHAPES = ASKED.get('body') === 'shapes' && typeof BodyShapes !== 'undefined';   // for testing on a phone: the body is drawn as a shape, a skin of small triangles, by a part of its own (body-shapes.js), in a plain light, over the sky alone; the cloud's own drawing is not made at all. No spikes, no flat forms, nothing soft
   const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY || ARRAYS_ONLY || OUTER_ONLY || SHAPES;
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
@@ -1566,7 +1840,7 @@ const Storm = (function () {
     if (look) { Object.assign(LOOK, look); if (ASKED.get('masses') === null) MASSES_PACE = Math.max(0.001, LOOK.pace); skyNow(); }
     const SMOOTH = !!LOOK.smooth, LIVE = SMOOTH && !!live;
     const S = (smooth, storm) => SMOOTH ? smooth : storm || '';   // what the picture's working holds for a smooth look, and what for the storm cloud
-    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+    const gl = canvas.getContext('webgl2', { antialias: BODY_SHAPES, alpha: false });   // (the edge of a shape is smoothed by the device; the cloud's own drawing has no such edge)
 
     // Without the cloud, the page still takes the sky's colour
     function stop(text) {
@@ -2260,8 +2534,19 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
         result = vec4(colour, 1.0);
       }`;
 
+    // The sky alone, for where the body is drawn as a shape: the same sky the cloud's own drawing lays behind the cloud.
+    const SKY_ALONE = `#version 300 es
+      precision highp float;
+      uniform vec2 frame; uniform float tick; uniform vec3 skyTop, skyBottom;
+      out vec4 result;
+      float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+      void main() {
+        vec3 behind = mix(skyBottom, skyTop, smoothstep(0.0, 1.0, gl_FragCoord.y / frame.y));
+        result = vec4(behind + (grain(gl_FragCoord.yx + tick * 3.3) - 0.5) / 255.0, 1.0);
+      }`;
+
     // Everything the drawing system holds is made here, so it can be made again if the device takes it away.
-    let pattern, cloud, table, shapes;
+    let pattern, cloud, table, shapes, skyAlone, bodyShape;
     // for the spikes drawn as shapes, what never changes of each: its kind, how much of a cone it is, the cone's profile, and which cone it is
     const SHAPE_FACTS = new Float32Array(SETS.map(set => set.all.map(spike => [spike.kind, spike.cone ? spike.cone[0] : 0, spike.cone ? spike.cone[1] : 0, spike.cone ? spike.coneN : 0])).flat(2));
     const send = {};
@@ -2278,6 +2563,13 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
         gl.enableVertexAttribArray(0);
         gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        if (BODY_SHAPES) {
+          skyAlone = program(SKY_ALONE);
+          for (const name of ['frame', 'tick', 'skyTop', 'skyBottom']) send[name] = gl.getUniformLocation(skyAlone, name);
+          // (how deep the tight floor of a crease is pressed, and how pale the stone is, as the cloud's own drawing has them)
+          bodyShape = BodyShapes.make(gl, { eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, sunFrom: SKY.sunFrom, bend: BEND, tight: 0.08, dark: DARK, kick: KICK, creaseDark: CREASE_DARK, tone: 0.84 });
+          return true;
+        }
         pattern = makePattern(); cloud = program(CLOUD);
         if (SHAPES) shapes = SpikeShapes.make(gl, { spikes: SPIKES, facts: SHAPE_FACTS, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, round: 0.80, sunFrom: SKY.sunFrom, dark: DARK, spikeLit: 0.34, coneFlare: 1.5, coneMouth: 0.50 });
         if (SPIKES_BLOCK) {
@@ -2388,6 +2680,16 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       if (text !== label) { label = text; report({ rate: shown, width: canvas.width, height: canvas.height }); }
 
       bodyNow(formTime, LIVE ? realTime : undefined);
+      if (BODY_SHAPES) {   // the sky, and over it the body as a shape
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.useProgram(skyAlone);
+        gl.uniform2f(send.frame, canvas.width, canvas.height); gl.uniform1f(send.tick, count % 64);
+        gl.uniform3fv(send.skyTop, SKY.top); gl.uniform3fv(send.skyBottom, SKY.bottom);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        bodyShape.draw({ width: canvas.width, height: canvas.height, turned: NOW.G, hand: NOW.hand, skin: NOW.skin, press: NOW.press, seeds: NOW.seeds, more: NOW.more, life: NOW.life, round: NOW.round, bend: NOW.bend,
+                         volumes: LOOK.volumes, seam: LOOK.seam, sun: SKY.sun, sky: SKY.light, darkBelow, tick: count % 64 });
+        return;
+      }
       const tableNow = !SPIKE_CODE_OUT && !(TABLE_ONCE && tableSent);
       if (tableNow || LISTS_ONLY || OUTER_ONLY || SHAPES) spikesAt(formTime, roots, tips, balls);
       if (SHAPES) {   // the spikes are drawn first, as shapes, into a picture held aside; the cloud's drawing then reads it
