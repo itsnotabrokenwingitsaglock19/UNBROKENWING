@@ -135,21 +135,28 @@ const SpikeShapes = (function () {
       const a = r * SIDES + s, b = r * SIDES + (s + 1) % SIDES, c = a + SIDES, d = b + SIDES;
       corners.push(a, b, c, b, d, c);
     }
-    const shape = gl.createVertexArray();
-    gl.bindVertexArray(shape);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    const placesHeld = gl.createBuffer(), cornersHeld = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, placesHeld);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(places), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(corners), gl.STATIC_DRAW);
-    // each spike's own numbers, sent every picture: 14 to a spike
-    const EACH = 14, numbers = new Float32Array(cloud.spikes * EACH), list = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, list);
-    gl.bufferData(gl.ARRAY_BUFFER, numbers.byteLength, gl.STREAM_DRAW);
-    [[1, 4, 0], [2, 4, 4], [3, 4, 8], [4, 2, 12]].forEach(([where, many, from]) => {
-      gl.enableVertexAttribArray(where); gl.vertexAttribPointer(where, many, gl.FLOAT, false, EACH * 4, from * 4); gl.vertexAttribDivisor(where, 1);
-    });
-    gl.bindVertexArray(null);
+    // Each spike's own numbers, sent every picture: 14 to a spike. Four lists take turns, each with its own setting
+    // out of the shape, all made here once: so the list being written is never one the device may still be drawing from.
+    const EACH = 14, TURNS = 4, numbers = new Float32Array(cloud.spikes * EACH), lists = [], shapes = [];
+    let turn = 0;
+    for (let n = 0; n < TURNS; n++) {
+      const shape = gl.createVertexArray(), list = gl.createBuffer();
+      gl.bindVertexArray(shape);
+      gl.bindBuffer(gl.ARRAY_BUFFER, placesHeld);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cornersHeld);
+      if (n === 0) gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(corners), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, list);
+      gl.bufferData(gl.ARRAY_BUFFER, numbers.byteLength, gl.STREAM_DRAW);
+      [[1, 4, 0], [2, 4, 4], [3, 4, 8], [4, 2, 12]].forEach(([where, many, from]) => {
+        gl.enableVertexAttribArray(where); gl.vertexAttribPointer(where, many, gl.FLOAT, false, EACH * 4, from * 4); gl.vertexAttribDivisor(where, 1);
+      });
+      gl.bindVertexArray(null);
+      lists.push(list); shapes.push(shape);
+    }
 
     // the picture held aside: made once as large as is ever asked and never made again for a smaller one
     const held = gl.createFramebuffer(), lit = gl.createTexture(), off = gl.createTexture(), depth = gl.createRenderbuffer();
@@ -172,6 +179,7 @@ const SpikeShapes = (function () {
       gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
       if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('the picture held aside for the spikes could not be made');
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
     }
 
     const unit = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
@@ -198,7 +206,7 @@ const SpikeShapes = (function () {
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, held);
       gl.viewport(0, 0, w, h);
-      gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, w, h);
+      // the whole of it is cleared, used or not: the device does that in one go, where clearing a part costs it more
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 1, [1, 1, 0, 1]); gl.clearBufferfv(gl.DEPTH, 0, [1]);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
       gl.useProgram(program);
@@ -208,12 +216,14 @@ const SpikeShapes = (function () {
       gl.uniform2f(send.cone, cloud.coneFlare, cloud.coneMouth);
       gl.uniform4f(send.heart, cloud.heart[0], cloud.heart[1], cloud.heart[2], cloud.round); gl.uniform3fv(send.sunFrom, cloud.sunFrom); gl.uniform3fv(send.sunLight, now.sun); gl.uniform3fv(send.skyLight, now.sky);
       gl.uniform3f(send.shade, cloud.dark, now.darkBelow, cloud.spikeLit);
-      gl.bindVertexArray(shape);
-      gl.bindBuffer(gl.ARRAY_BUFFER, list);
+      turn = (turn + 1) % TURNS;
+      gl.bindBuffer(gl.ARRAY_BUFFER, lists[turn]);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, numbers);
+      gl.bindVertexArray(shapes[turn]);
       gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);
       gl.bindVertexArray(null);
-      gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.DEPTH_TEST);
+      gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);   // what sorted the shapes front to back is not needed again: the device need not keep it
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return fine;
     }
@@ -510,19 +520,43 @@ const Storm = (function () {
     return settle(all, SKIN);
   }
   // A volume: the j-th to have seat k. One that arrives rises out of a seam of the body as it is at that moment.
+  // Where a volume rises takes a while to work out. So it is worked out in steps: all at once where it is asked for,
+  // or ahead of its time, a step with each picture, so that no picture has to wait for it (see workAhead). RISING
+  // holds the unfinished working of a volume begun ahead; one that is asked for before it is finished is finished
+  // there and then. The steps are the same working in the same order either way, so the volume is the same.
   const HELD = FIRST.map(() => []);
-  function volume(k, j) {
-    if (HELD[k][j]) return HELD[k][j];
+  const RISING = new Map(), RISING_NOW = new Set();
+  // One more step of a volume's working, or with `all` every step that is left: true once it is finished
+  function riseOn(v, all) {
+    const steps = RISING.get(v);
+    if (!steps) return true;
+    if (RISING_NOW.has(v)) return false;   // its own working asks for it: it is given as far as it is
+    let done = false;
+    RISING_NOW.add(v);
+    try { do done = steps.next().done; while (all && !done); } finally { RISING_NOW.delete(v); }
+    if (done) RISING.delete(v);
+    return done;
+  }
+  // `ahead`: only begun, if it is not there yet; its working is then taken on step by step with riseOn
+  function volume(k, j, ahead) {
+    if (HELD[k][j]) { if (!ahead && RISING.size) riseOn(HELD[k][j], true); return HELD[k][j]; }
     const who = 10 + k + j * SEATS;
     if (j === 0) return HELD[k][j] = { k, j, who, born: 0, way: unit(FIRST[k].way), weight: FIRST[k].weight, proud: FIRST[k].proud };
     const born = changeAt(k, j);
     const v = HELD[k][j] = { k, j, who, born, weight: mix(0.07, 0.13, Math.pow(oneIn(who, 3, 1), 1.3)) + (k === 0 ? 0.02 : 0), proud: mix(0.21, 0.29, oneIn(who, 5, 2)) };
+    RISING.set(v, rising(v, k, j, who, born));
+    if (!ahead) riseOn(v, true);
+    return v;
+  }
+  // The working itself. Each `yield` ends a step.
+  function* rising(v, k, j, who, born) {
     // Every seam of the body, among the seats up to its own, is looked at all round; the place is taken that scores
     // best. A seam of the largest volume, far from the middles of the two it parts, is likelier: so a volume that
     // has grown too large is the one the next takes its ground from. A seam that a further seat's volume lies over,
     // or that the volume now leaving this seat has, is not. Chance decides among the rest.
     const amongOf = k => Math.max(k, 1);   // the first two seats are always taken, so each knows of the other
     const all = bodyAt(born, SEATS - 1, v), ours = all.filter(o => o.seat <= amongOf(k)), last = volume(k, j - 1);
+    yield;
     const rows = [], share = new Map();
     SPHERE.forEach((way, p) => {
       const l = SKIN_PTS[p]; let a = 1e9, b = 1e9, one = null, two = null, over = 1e9;
@@ -537,6 +571,7 @@ const Storm = (function () {
     const onto = row => { let lo = row.way, hi = unit(row.two.at.map((x, c) => x / SKIN[c]));
       for (let n = 0; n < 14; n++) { const mid = unit([lo[0] + hi[0], lo[1] + hi[1], lo[2] + hi[2]]), l = skinAt(mid, SKIN); if (claimBy(row.one, l) < claimBy(row.two, l)) lo = mid; else hi = mid; }
       return lo; };   // from that place, onto the seam itself
+    yield;
     const likely = [];
     rows.forEach((row, i) => {
       if (!row.two || row.b - row.a > 0.05 || row.one.going || row.two.going) return;   // not a seam of one that is already on its way out: that seam will be gone
@@ -556,11 +591,14 @@ const Storm = (function () {
       for (let p = 0; p < SKIN_PTS.length; p++) { const l = SKIN_PTS[p]; has[Math.hypot(l[0] - at[0], l[1] - at[1], l[2] - at[2]) - v.weight < stayClaim[p] ? mine : stayWho[p]] += 1 / SKIN_PTS.length; }
       return has; };
     let best = null, most = -1e9, seam = null;
-    tried.forEach((one, i) => {
+    yield;
+    for (let i = 0; i < tried.length; i++) {
+      const one = tried[i];
       const way = onto(one.row), far = 0.55, has = sharesWith([way[0] * SKIN[0] * far, way[1] * SKIN[1] * far, way[2] * SKIN[2] * far]);
       const score = -Math.max(...has) + 0.5 * Math.min(has[has.length - 1], 0.3) + 0.10 * oneIn(who * 2.3, i, 7) + (one.row.hidden ? -1 : 0);
       if (score > most) { most = score; best = one.row; seam = way; }
-    });
+      if (i % 4 === 3) yield;
+    }
     if (!best) { best = rows.reduce((least, row) => row.two && row.b - row.a < least.b - least.a ? row : least, rows[0]); seam = onto(best); }
     const lo = seam;
     // It rises a little to the side of the seam, under the larger of the two: as far as it can and still come up
@@ -568,6 +606,7 @@ const Storm = (function () {
     const large = (share.get(best.one) || 0) >= (share.get(best.two) || 0) ? best.one : best.two, to = unit(large.at.map((x, c) => x / SKIN[c]));
     const others = all.filter(o => o.seat <= amongOf(k)), angle = Math.acos(clamp(dot(lo, to), -1, 1));
     for (const aside of [0.20, 0.13, 0.07, 0]) {
+      yield;
       v.way = aside ? unit(lo.map((x, c) => x + (to[c] - x) * Math.min(aside / Math.max(angle, 1e-3), 0.5))) : lo;
       if (!aside) break;
       const where = holding(placed(v, born, SKIN), others, SKIN)[1];
@@ -584,13 +623,12 @@ const Storm = (function () {
     const from = [unit(best.one.at.map((x, c) => x / SKIN[c])), unit(best.two.at.map((x, c) => x / SKIN[c]))];   // away from either neighbour,
     if (Math.hypot(both[0], both[1], both[2]) >= 1e-4) from.push(unit(both));   // or from both: unless they lie straight across from each other, where no way leads from both
     let even = shared(v.way);
-    for (const them of from) for (const turn of [0.3, 0.6, 0.9]) {
+    for (const them of from) { yield; for (const turn of [0.3, 0.6, 0.9]) {
       const along = dot(v.way, them), aside = unit(v.way.map((x, c) => x * along - them[c]));   // straight away from them, along the skin
       if (!(Math.abs(along) < 0.999)) continue;
       const way = unit(v.way.map((x, c) => x * Math.cos(turn) + aside[c] * Math.sin(turn))), so = shared(way) - 0.03 * turn;   // no further than it helps
       if (so > even) { even = so; v.room = way; }
-    }
-    return v;
+    } }
   }
 
   // The body at this moment, kept for the picture and for the spikes. `hand` is the turning the viewer has given the
@@ -642,10 +680,18 @@ const Storm = (function () {
   }
   // The body at rest at a moment, and how long a seam is at one, are kept: the forms ask for the same moments again
   // and again while they choose their seam, and a body takes a while to work out.
-  const BODIES = new Map(), LONG = new Map();
+  // While a seam is worked out ahead of its time (see workAhead), AHEAD is how much more new working this picture
+  // may do for it: once that is used up the working is broken off (WAIT is thrown), and taken up again with the
+  // next picture, when all that was worked out before is found here, kept.
+  const BODIES = new Map(), LONG = new Map(), WAIT = {};
+  let AHEAD = null;
   function bodyAtRest(T) {
     const key = Math.round(T * 1000); let body = BODIES.get(key);
-    if (!body) { if (BODIES.size > 120) { BODIES.clear(); LONG.clear(); } body = bodyHere(T, SKIN); BODIES.set(key, body); }
+    if (!body) {
+      if (AHEAD !== null) { if (AHEAD <= 0) throw WAIT; AHEAD -= 2; }
+      else if (BODIES.size > 120) { BODIES.clear(); LONG.clear(); }
+      body = bodyHere(T, SKIN); BODIES.set(key, body);
+    }
     return body;
   }
   // The body as the picture had it at an earlier moment T, carried back into the skin at rest: in the skin as it
@@ -662,7 +708,11 @@ const Storm = (function () {
   // How long the seam between two volumes is at time T, in the skin at rest
   function seamLong(va, vb, T) {
     const key = va.who + ':' + vb.who + ':' + Math.round(T * 1000);
-    if (!LONG.has(key)) { const all = bodyAtRest(T), a = all.find(o => o.v === va), b = all.find(o => o.v === vb); LONG.set(key, a && b ? seamBetween(all, a, b, SKIN).length : 0); }
+    if (!LONG.has(key)) {
+      const all = bodyAtRest(T), a = all.find(o => o.v === va), b = all.find(o => o.v === vb);
+      if (AHEAD !== null && a && b) { if (AHEAD <= 0) throw WAIT; AHEAD -= 1; }
+      LONG.set(key, a && b ? seamBetween(all, a, b, SKIN).length : 0);
+    }
     return LONG.get(key);
   }
   const SEAM_LEAST = 2;   // a seam shorter than this is none for a flat form to lie in
@@ -708,6 +758,28 @@ const Storm = (function () {
     }
     for (const key in SEAM_OF) if (+key < n - 2) delete SEAM_OF[key];   // those of forms long gone
     return SEAM_OF[n] = found;
+  }
+  // Working ahead. A volume that is to rise, and the seam the form after next will lie in, each take a while to work
+  // out: asked for only when their time has come, one picture would have to wait for all of it and come late. So
+  // with each picture a small step of what is due next is done: first the volumes that rise before the let-go
+  // after next, the earliest first (each needs only those that rose before it); then that form's seam. All of it
+  // goes by the clock of the masses alone, so it is the same worked out early as late: nothing in the picture
+  // changes. What is not finished when its time comes is finished there and then, as before.
+  const AHEAD_STEP = 1;   // how much new working a picture does for a seam: a body counts 2, the length of a seam 1
+  function workAhead(n) {
+    kept();
+    while (LET_GOS.length <= n + 2) LET_GOS.push(LET_GOS[LET_GOS.length - 1] + 16 + 12 * (chance(LET_GOS.length, 3, 7) + 0.5));
+    const until = LET_GOS[n + 2];
+    let next = null;
+    for (let k = 0; k < SEATS; k++) {
+      let j = 1; while (HELD[k][j] && !RISING.has(HELD[k][j])) j++;   // the first of this seat's volumes not yet worked out
+      const born = changeAt(k, j);
+      if (born <= until && (!next || born < next.born)) next = { k, j, born };
+    }
+    if (next) { riseOn(volume(next.k, next.j, true)); return; }
+    if (SEAM_OF[n + 2]) return;
+    AHEAD = AHEAD_STEP;
+    try { seamOf(n + 2); } catch (e) { if (e !== WAIT) throw e; } finally { AHEAD = null; }
   }
   // Where such a form lies at time t: flat in its seam, tilting with it. `foot` is the place in its flat nearest the
   // heart, `line` the way straight across it, `side` the way along it toward where it presses out of the body, and
@@ -851,6 +923,7 @@ const Storm = (function () {
     // the flat calm forms: one gathers in the largest seam with each let-go and is flung by it, and a smaller one,
     // out of the body of a volume, keeps its own slower time
     const flungOne = seamOf(n), gathering = seamOf(n + 1);
+    workAhead(n);
     const live = atRest(here, NOW.skin);   // the body as it is, carried back into the skin at rest
     lensInto(n % 2, 1, since, n, seamFlat(flungOne, t, n, live), 1);                       // the one the last let-go flung
     lensInto((n + 1) % 2, clamp((t - gathering.from) / (gathering.fling - gathering.from), 0, 1), -1, n + 1, seamFlat(gathering, t, n + 1, live), 1);   // the one gathering now
@@ -2349,6 +2422,11 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_3D, pattern);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (SHAPES) {   // the held picture is let go of again before the spikes are next drawn into it
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.activeTexture(gl.TEXTURE0);
+      }
     }
     next = requestAnimationFrame(draw);
 
