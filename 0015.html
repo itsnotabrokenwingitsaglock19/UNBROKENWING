@@ -220,7 +220,7 @@ const SpikeShapes = (function () {
       gl.bindBuffer(gl.ARRAY_BUFFER, lists[turn]);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, numbers);
       gl.bindVertexArray(shapes[turn]);
-      gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);
+      if (!now.undrawn) gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);   // (for testing, all but the drawing itself can be asked for)
       gl.bindVertexArray(null);
       gl.disable(gl.DEPTH_TEST);
       gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);   // what sorted the shapes front to back is not needed again: the device need not keep it
@@ -361,6 +361,8 @@ const Storm = (function () {
   const FLAT_IDLE = ASKED.get('spikes') === 'flatidle';   // for testing on a phone: as "flat" below, but no spike is out
   const FLAT_SPIKES = ASKED.get('spikes') === 'flat' || FLAT_IDLE;   // for testing on a phone: the spikes are worked out in one plain walk over all of them, each asking its own set's ball, where the drawing as it stands walks the sets and then each set's spikes
   const SHAPES = ASKED.get('spikes') === 'shapes' && typeof SpikeShapes !== 'undefined';   // for testing on a phone: the spikes part is out of the drawing as with "none", and the spikes are drawn as shapes by a part of their own (spike-shapes.js) and laid into the picture
+  const SHAPES_HOW = SHAPES ? ASKED.get('shapes') : null;   // for testing on a phone, with the shape spikes: "unread", they are drawn but the cloud's drawing does not read them (it is the "none" kind exactly); "undrawn", they are worked out and sent but not drawn, and the cloud's drawing reads an empty picture
+  const SHAPES_READ = SHAPES && SHAPES_HOW !== 'unread';
   const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY || ARRAYS_ONLY || OUTER_ONLY || SHAPES;
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
@@ -1691,7 +1693,7 @@ ${FLAT_SPIKES ? `      const int SET_OF[SPIKES] = int[SPIKES](${[].concat(...COU
       const float CONE_MOUTH = 0.50;  // how broad it is where it leaves a deep hollow, against the breadth it is given: there it is all in view
       const vec2  CONE_LIT = vec2(0.20, 0.40);   // how much of a spike's own light a cone takes, where it is fat and where it is thin: it is cloud, and lit much as the cloud beside it
       const float KIND[SPIKES] = float[SPIKES](${[].concat(...SETS.map(set => set.all.map(spike => spike.kind + '.0'))).join(', ')});   // 0 a fat spire, 1 a finer peak, 2 a jet of vapour
-      uniform sampler3D pattern;${SHAPES ? `
+      uniform sampler3D pattern;${SHAPES_READ ? `
       ${SpikeShapes.READ.told}   // the spikes drawn as shapes: their light and how much of them shows, and how far off they are` : ''}
       uniform vec2  frame;            // size of the picture
       uniform float time;             // seconds of inner movement so far (the billows' own clock)
@@ -2177,13 +2179,13 @@ ${S(`      // The seams' own slow weather: one field drifting through the body, 
         float near = max(max(lo.x, lo.y), lo.z), far = min(min(hi.x, hi.y), hi.z);
 
         vec3 seen = vec3(0.0);   // light gathered from the cloud
-        float through = 1.0;     // how much of the sky still shows through${SHAPES ? `
+        float through = 1.0;     // how much of the sky still shows through${SHAPES_READ ? `
         ${SpikeShapes.READ.look}` : ''}
         if (far > near) {
           float t = near + STEP * grain(gl_FragCoord.xy + tick * 5.588);${S(`
           bool cameIn = true; int slopes = 0, lands = 0; float depthWas = 1.0, strideWas = STEP; haveOut = 0.0; sheenBand = 1.0; mistPair = 0.0;`)}
           for (int i = 0; i < 220 && t < far && through > 0.01; i++) {
-            vec3 p = EYE + sight * t;${SHAPES ? `
+            vec3 p = EYE + sight * t;${SHAPES_READ ? `
             if (shapeAhead && t >= shapeAt) ${SpikeShapes.READ.reached}   // the line of sight has come to a spike drawn as a shape: what it hides ends the walk at the next turn, as cloud does` : ''}
             form(p);
             if (clearAir > STEP) { ${S('depthWas = 1.0; ')}t += clearAir; continue; }                   // empty air: stride across it
@@ -2193,7 +2195,7 @@ ${S(`      // The seams' own slow weather: one field drifting through the body, 
 ${S(`            if (depth <= 0.0) {
               // Mist lies in the seams, low between the masses, and drifts up out of them: weightless, a thing apart
               // from the stone beside it, and lit as vapour is, by the sky and the sun through it.
-              float stride = max(pace, -depth * 0.3);${SHAPES ? `
+              float stride = max(pace, -depth * 0.3);${SHAPES_READ ? `
               if (shapeAhead && t + stride > shapeAt) stride = max(shapeAt - t, 1e-4);   // never strides over a spike drawn as a shape: it stops at it` : ''}
               cameIn = true;
               // It lies in every seam, whichever volumes are beside it and however calm they are: by how near the
@@ -2250,7 +2252,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
             through *= pass;
             t += pace;
           }
-        }${SHAPES ? `
+        }${SHAPES_READ ? `
         if (shapeAhead) ${SpikeShapes.READ.reached}   // a spike drawn as a shape that the line of sight never came to: it stands behind all that was gathered` : ''}
         seen = seen / pow(1.0 + pow(seen, vec3(3.5)), vec3(1.0 / 3.5));     // a gentle roll-off, so the whites keep their shading
         vec3 colour = pow(seen + through * pow(behind, vec3(2.2)), vec3(1.0 / 2.2));
@@ -2298,7 +2300,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
         send[name] = gl.getUniformLocation(cloud, name);
       gl.uniform1i(gl.getUniformLocation(cloud, 'pattern'), 0);
       gl.uniform1i(gl.getUniformLocation(cloud, 'spikeTable'), 1);
-      if (SHAPES) { gl.uniform1i(gl.getUniformLocation(cloud, 'shapeLit'), 2); gl.uniform1i(gl.getUniformLocation(cloud, 'shapeOff'), 3); send.shapeFine = gl.getUniformLocation(cloud, 'shapeFine'); }
+      if (SHAPES_READ) { gl.uniform1i(gl.getUniformLocation(cloud, 'shapeLit'), 2); gl.uniform1i(gl.getUniformLocation(cloud, 'shapeOff'), 3); send.shapeFine = gl.getUniformLocation(cloud, 'shapeFine'); }
       return true;
     }
     if (!setUp()) return;
@@ -2319,6 +2321,8 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
     const askedSharpness = asked.get('sharpness');   // for testing: fixes the sharpness
     const askedMoment = asked.get('moment');         // for testing: holds the cloud still at that many seconds; two numbers hold the clock of the masses and the clock of the surface apart
     const heldAt = askedMoment ? askedMoment.split(',').map(Number) : null;
+    const askedFrom = asked.get('from');             // for testing: the clock of the masses starts at that many seconds (at 20 where nothing is asked); with ",fresh" after the number, nothing before it is worked through (see below)
+    const startsAt = askedFrom && isFinite(parseFloat(askedFrom)) ? Math.max(12, parseFloat(askedFrom)) : 20;
     const fullSharpness = Math.min(window.devicePixelRatio || 1, LIVE ? Math.min(START_SHARPNESS, 1.5) : START_SHARPNESS);   // a little coarser where the look can be changed, since that working is slower
     let sharpness = askedSharpness ? +askedSharpness : fullSharpness;
 
@@ -2330,10 +2334,17 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
 
     const spikeNumbers = new Float32Array(SPIKES * 8);   // every root, then every tip
     const roots = spikeNumbers.subarray(0, SPIKES * 4), tips = spikeNumbers.subarray(SPIKES * 4), balls = new Float32Array(SETS.length * 4);
-    let last = performance.now(), innerTime = 40, formTime = 20, count = 0, slowSum = 0, slowCount = 0, shown = 0;
+    let last = performance.now(), innerTime = 40 + (startsAt - 20) / MASSES_PACE * INNER_SPEED, formTime = startsAt, count = 0, slowSum = 0, slowCount = 0, shown = 0;
     let steady = 0, patience = STEADY_FOR, raisedAt = -1e9, drawn = '', label = '', next = 0, wasLong = false;
     let watcher = null;   // is told of each picture, if anything has asked to watch (the readout)
     let realTime = formTime / MASSES_PACE, looked = 0;   // the real seconds so far, counted apart where the pace can be changed; and how often the look has been
+    // For testing: where a later start is asked, all that leads up to it is worked through first, quickly and without
+    // drawing: so what is carried from one picture to the next (where each tuft stands on its seam) is as in a cloud
+    // that has run from the beginning.
+    if (startsAt > 20 && !/fresh/.test(askedFrom)) {
+      const spikesToo = !SPIKE_CODE_OUT || LISTS_ONLY || OUTER_ONLY || SHAPES;
+      for (let t = 20; t < startsAt; t += 0.05) { bodyNow(t, LIVE ? t / MASSES_PACE : undefined); if (spikesToo) spikesAt(t, roots, tips, balls); }
+    }
     function draw(now) {
       next = requestAnimationFrame(draw);
       if (!watcher) { picture(now); return; }
@@ -2380,11 +2391,13 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       const tableNow = !SPIKE_CODE_OUT && !(TABLE_ONCE && tableSent);
       if (tableNow || LISTS_ONLY || OUTER_ONLY || SHAPES) spikesAt(formTime, roots, tips, balls);
       if (SHAPES) {   // the spikes are drawn first, as shapes, into a picture held aside; the cloud's drawing then reads it
-        const fine = shapes.draw({ width: canvas.width, height: canvas.height, roots, tips, leaves: NOW.mouths, leavesBroad: NOW.mouthsWas, sun: SKY.sun, sky: SKY.light, darkBelow });
+        const fine = shapes.draw({ width: canvas.width, height: canvas.height, roots, tips, leaves: NOW.mouths, leavesBroad: NOW.mouthsWas, sun: SKY.sun, sky: SKY.light, darkBelow, undrawn: SHAPES_HOW === 'undrawn' });
         gl.useProgram(cloud);
-        gl.uniform1i(send.shapeFine, fine);
-        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, shapes.lit);
-        gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, shapes.off);
+        if (SHAPES_READ) {
+          gl.uniform1i(send.shapeFine, fine);
+          gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, shapes.lit);
+          gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, shapes.off);
+        }
       }
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(send.frame, canvas.width, canvas.height);
@@ -2422,7 +2435,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_3D, pattern);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      if (SHAPES) {   // the held picture is let go of again before the spikes are next drawn into it
+      if (SHAPES_READ) {   // the held picture is let go of again before the spikes are next drawn into it
         gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
         gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null);
         gl.activeTexture(gl.TEXTURE0);
