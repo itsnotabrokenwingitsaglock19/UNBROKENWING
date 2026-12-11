@@ -31,7 +31,7 @@ const SpikeShapes = (function () {
   const FINEST = 0.65;    // no spike is drawn thinner than this many points of the held picture: it fades instead, so a needle stays whole
 
   // field: the body's working for the light, where the spikes borrow it (what it is told of, and the working itself)
-  const FINE_SIDES = 12, FINE_RINGS = 24;   // the same where the billows lie over a spike: they are smaller than the plain cut can follow
+  const FINE_SIDES = 10, FINE_RINGS = 16;   // the same where the billows lie over a spike: they are smaller than the plain cut can follow
   const shape_ = (field, form) => `#version 300 es
     precision highp float;
     layout(location = 0) in vec2 place;    // where on the spike: how far round it (0 .. 1), and which ring
@@ -97,28 +97,32 @@ ${form ? `      // Its form, as the cloud's own drawing gives it: the body flare
       // it as over the body, smaller where it is thin so its point survives, a finer peak wearing less of them than a
       // spire and a jet little; and a jet of vapour and a fat cone have ragged sides, more so toward the tip.
       float flare = 0.0;
+      bool buried = false;   // well inside the body: on no triangle that can be seen, so nothing more is worked out for it
       {
         vec3 side = cos(turn) * a + sin(turn) * b;
         bool jet = fact.x > 1.5, fat = fact.y > 0.0;
         float sharp = min(fact.x, 1.0), far;
         flare = melted(intoBody(at), turned * (hand * side), jet ? ${form.jetJoin.toFixed(3)} : mix(${form.spikeJoin.toFixed(3)}, ${form.fineJoin.toFixed(3)}, sharp), far);
-        float rides = smoothstep(-0.03, 0.03, far - flare);   // how much it is still the spike there, and not the body flared up to it: what lies over the spike's own side lies there by so much
-        vec3 spot = heart + hand * (at + side * flare - heart);
-        float thin = clamp(girth / 0.055, 0.28, 1.0) * (jet ? 0.30 : mix(1.0, 0.60, sharp)), slight = smoothstep(0.018, 0.060, girth);
-        float push = 0.0;
-        if (jet || fat) {
-          vec4 wisp = textureLod(pattern, spot * 2.3 + vec3(0.0, -flow.x * 0.012, flow.x * 0.005), 0.0);
-          float along = fat ? clamp((h - fact.w) / max(1.0 - fact.w, 0.05), 0.0, 1.0) : h;
-          push = ((wisp.g - LEVEL.g) * 0.9 + (wisp.a - 0.5) * 1.2) * (girth + 0.012) * ${form.fray.toFixed(3)} * mix(0.4, 1.0, along) * (jet ? 1.0 : 0.45 * more.y);
-        }
-        vec4 big = billows(spot);
-        float lump = ((big.r - LEVEL.r) * ${(0.72 * form.billow).toFixed(4)} + (big.a - 0.5) * ${form.undulate.toFixed(4)}) * thin;
-        lump += ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * smoothstep(-0.16, -0.03, lump) * ${form.grain.toFixed(3)} * thin * mix(0.7, 1.2, slight);
-        lump = max(lump, -0.35 * girth);   // a fold between billows takes a third of a spike's thickness at most, so it never cuts one through
-        // (the finest grain is smaller than the corners of a shape lie apart: it is left to the light, which folds it in point by point)
-        // (a shape cannot part: where the cloud's own drawing would cut a ragged jet through, a thread of it is left)
+        buried = far < -0.10;
+        if (!buried) {
+          float rides = smoothstep(-0.03, 0.03, far - flare);   // how much it is still the spike there, and not the body flared up to it: what lies over the spike's own side lies there by so much
+          vec3 spot = heart + hand * (at + side * flare - heart);
+          float thin = clamp(girth / 0.055, 0.28, 1.0) * (jet ? 0.30 : mix(1.0, 0.60, sharp)), slight = smoothstep(0.018, 0.060, girth);
+          float push = 0.0;
+          if (jet || fat) {
+            vec4 wisp = textureLod(pattern, spot * 2.3 + vec3(0.0, -flow.x * 0.012, flow.x * 0.005), 0.0);
+            float along = fat ? clamp((h - fact.w) / max(1.0 - fact.w, 0.05), 0.0, 1.0) : h;
+            push = ((wisp.g - LEVEL.g) * 0.9 + (wisp.a - 0.5) * 1.2) * (girth + 0.012) * ${form.fray.toFixed(3)} * mix(0.4, 1.0, along) * (jet ? 1.0 : 0.45 * more.y);
+          }
+          vec4 big = billows(spot);
+          float lump = ((big.r - LEVEL.r) * ${(0.72 * form.billow).toFixed(4)} + (big.a - 0.5) * ${form.undulate.toFixed(4)}) * thin;
+          lump += ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * smoothstep(-0.16, -0.03, lump) * ${form.grain.toFixed(3)} * thin * mix(0.7, 1.2, slight);
+          lump = max(lump, -0.35 * girth);   // a fold between billows takes a third of a spike's thickness at most, so it never cuts one through
+          // (the finest grain is smaller than the corners of a shape lie apart: it is left to the light, which folds it in point by point)
+          // (a shape cannot part: where the cloud's own drawing would cut a ragged jet through, a thread of it is left)
+          at += side * max(flare * (1.0 - closedFoot) * (1.0 - closedTip) + (push + lump) * rides, -0.85 * drawn) * (1.0 - closedFoot) * (1.0 - closedTip);
+        } else at += side * flare * (1.0 - closedFoot) * (1.0 - closedTip);
         flare *= (1.0 - closedFoot) * (1.0 - closedTip);   // (the corners that close its foot and its tip stay on its middle line)
-        at += side * max(flare + (push + lump) * rides, -0.85 * drawn) * (1.0 - closedFoot) * (1.0 - closedTip);
       }
 ` : ''}${field ? `      // The light, as the cloud's own drawing lights a spike. A spike takes the light of the cloud it grows from
       // at its root, and comes to its own roundness as it reaches out: so it reads as that cloud drawn out to a
@@ -126,7 +130,7 @@ ${form ? `      // Its form, as the cloud's own drawing gives it: the body flare
       // (A corner turned well away from the eye is hidden by the spike's own near side: its light is not worked out.)
       seam = vec3(1.0);${field.billows ? `
       cloudAt = heart + hand * (at - heart);` : ''}
-      if (${form ? 'flare < 0.3 * drawn && dot(outward, normalize(at - eye)) > 0.6' : 'dot(outward, normalize(at - eye)) > 0.3'}) { facing = outward; shadow = vec3(0.0); stuff = vec3(0.0, 0.0, 1.0); spike = vec4(1.0, 1.0, 1.0, fact.y > 0.0 ? 0.72 : 1.0); }
+      if (${form ? 'buried || (flare < 0.3 * drawn && dot(outward, normalize(at - eye)) > 0.45)' : 'dot(outward, normalize(at - eye)) > 0.3'}) { facing = outward; shadow = vec3(0.0); stuff = vec3(0.0, 0.0, 1.0); spike = ${form ? 'buried ? vec4(0.0, 0.0, 1.0, 1.0) : ' : ''}vec4(1.0, 1.0, 1.0, fact.y > 0.0 ? 0.72 : 1.0); }
       else {
         vec3 q = intoBody(at), side = cos(turn) * a + sin(turn) * b, mid, kind;
         float out_ = body_(q), over = skinHere;   // how far out of the body it is here, and of the one skin
@@ -484,11 +488,13 @@ ${billowsOf(b)}
            + ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * grainy;
     }
     // A form that stands on the body is melted into it over a width, as the cloud's own drawing melts them: the body
-    // flares up into its foot. How far its side stands out for that, at a place this far from the body. (Close to
-    // the body the side goes on down into it at a slope, so it never lies flat along the body's own surface.)
+    // flares up into its foot. How far its side stands out for that, at a place this far from the body. (Low over
+    // the body the cloud's own flare runs on almost flat, and looks no different from the body it lies on: there
+    // the side goes steeply down into the body instead, so the foot ends where it meets the body and nothing of
+    // it is drawn over the body for no gain.)
     float skirt(float far, float width) {
-      float low = width / 16.0, s = sqrt(width) - sqrt(max(far, low));
-      return far >= width ? 0.0 : far >= low ? s * s : min(0.5625 * width + 3.0 * (low - far), 1.2 * width);
+      float low = width / 6.0, s = sqrt(width) - sqrt(max(far, low));
+      return far >= width ? 0.0 : far >= low ? s * s : min(0.3501 * width + 0.5 * (low - far), 0.6 * width);
     }
     // Where a corner comes to lie when its form is melted into the body: how far it is moved along its way out
     // (q: the corner, in the body's own frame; way: its way out there; width: how widely the two are melted).
