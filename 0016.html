@@ -1,0 +1,2707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>0016</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #43484F;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+  }
+  #sky {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    touch-action: none;
+  }
+  .hud-fps {
+    position: fixed;
+    left: calc(10px + env(safe-area-inset-left));
+    top: calc(8px + env(safe-area-inset-top));
+    z-index: 4;
+    padding: 5px 9px;
+    border-radius: 999px;
+    font: 11px/1.2 ui-monospace, Menlo, Consolas, monospace;
+    color: rgba(255, 255, 255, 0.82);
+    background: rgba(16, 18, 22, 0.48);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    pointer-events: none;
+  }
+  .hud-fps[hidden] { display: none; }
+
+  .drawer {
+    position: fixed;
+    left: calc(10px + env(safe-area-inset-left));
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    z-index: 5;
+    width: min(calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)), 390px);
+    max-height: 54vh;
+    display: flex; flex-direction: column;
+    border-radius: 16px;
+    color: rgba(255, 255, 255, 0.92);
+    font: 13px/1.2 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    background: rgba(16, 19, 24, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+  }
+  .drawer.folded {
+    width: auto; max-height: none; border-radius: 999px;
+    background: rgba(16, 19, 24, 0.46);
+  }
+  .drawer-head {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+    padding: 8px 10px;
+  }
+  .drawer.folded .drawer-head { padding: 4px; }
+  .drawer.folded .drawer-body,
+  .drawer.folded .drawer-extra { display: none; }
+
+  .pill {
+    appearance: none; -webkit-appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.92);
+    font: 12px/1 system-ui, -apple-system, sans-serif;
+    font-weight: 500;
+    padding: 8px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .pill:active { transform: scale(0.96); background: rgba(255, 255, 255, 0.20); }
+  .pill.on {
+    background: rgba(180, 210, 255, 0.24);
+    border-color: rgba(190, 220, 255, 0.62);
+    color: #fff;
+  }
+
+  .drawer-body {
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 2px 12px 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
+  }
+  .tap-bar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+    padding: 8px 0 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 6px;
+  }
+  .tap-label {
+    font-size: 11px; letter-spacing: 0.03em; text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.56); margin-right: 2px;
+  }
+  .s-row {
+    display: flex; align-items: center; height: 32px; gap: 8px;
+  }
+  .s-name { flex: none; width: 112px; font-size: 12px; color: rgba(255, 255, 255, 0.86); }
+  .s-val { flex: none; width: 28px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.72); }
+  .s-track {
+    flex: 1; position: relative; height: 32px; touch-action: none; cursor: pointer;
+  }
+  .s-track::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 15px; height: 3px;
+    border-radius: 2px; background: rgba(255, 255, 255, 0.22);
+  }
+  .s-fill {
+    position: absolute; left: 0; top: 15px; height: 3px;
+    border-radius: 2px; background: rgba(215, 232, 255, 0.78); pointer-events: none;
+  }
+  .s-knob {
+    position: absolute; top: 7px; width: 18px; height: 18px; margin-left: -9px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+    pointer-events: none;
+  }
+  .preset-box {
+    margin-top: 8px; padding: 8px; border-radius: 8px;
+    background: rgba(0, 0, 0, 0.35); font: 11px/1.4 ui-monospace, Menlo, monospace;
+    color: rgba(255, 255, 255, 0.88);
+    user-select: text; -webkit-user-select: text; -webkit-touch-callout: default;
+  }
+  .preset-box[hidden] { display: none; }
+</style>
+</head>
+<body>
+
+<canvas id="sky"></canvas>
+<div id="fps" class="hud-fps" hidden></div>
+
+<script>
+// ============================================================================
+// Inertial Touch Controller:
+//   - 1-finger drag / flick -> 3D trackball rotation
+//   - 2-finger pinch        -> smooth zoom
+//   - 2-finger quick tap    -> reset zoom
+//   - 1-finger quick tap    -> callback (screen coords) for Surge / Flash
+// ============================================================================
+const TouchView = (function () {
+  const FOLLOW_S = 0.05;
+  const DRIFT_S = 0.60;
+  const BRAKE = 0.40;
+  const FASTEST = 10.5;
+  const FLICK = [0.8, 3.0];
+  const JUDGED_MS = 100;
+  const STILL_MS = 80;
+  const ZOOM_MIN = 0.65;
+  const ZOOM_MAX = 2.15;
+
+  function about(v) {
+    const a = Math.hypot(v[0], v[1], v[2]);
+    if (a < 1e-9) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const x = v[0] / a, y = v[1] / a, z = v[2] / a, c = Math.cos(a), s = Math.sin(a), t = 1 - c;
+    return [
+      t * x * x + c, t * x * y - s * z, t * x * z + s * y,
+      t * x * y + s * z, t * y * y + c, t * y * z - s * x,
+      t * x * z - s * y, t * y * z + s * x, t * z * z + c
+    ];
+  }
+  function times(a, b) {
+    const m = new Array(9);
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < 3; j++)
+        m[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
+    return m;
+  }
+  function squared(m) {
+    const unit = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const x = unit([m[0], m[1], m[2]]), z = unit(cross(x, [m[3], m[4], m[5]])), y = cross(z, x);
+    return [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
+  }
+
+  function start(element, opts) {
+    opts = opts || {};
+    const radius = () => Math.max(1, (opts.radius ? opts.radius() : 0.30 * Math.min(element.clientWidth, element.clientHeight)) * zoom);
+    let pose = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    let owed = [0, 0], spin = [0, 0];
+    let zoom = 1.0, zoomTarget = 1.0;
+    const pointers = new Map();
+    let held = null, at = [0, 0], moves = [], last = 0, steps = 0;
+    let tapCandidate = null;
+    let pinchStartDist = 0, pinchStartZoom = 1, twoTapStart = 0, twoTapMoved = false;
+
+    function letGo(drift) {
+      if (drift && moves.length) {
+        const now = performance.now();
+        const recent = moves.filter(m => now - m.t <= JUDGED_MS);
+        if (recent.length && now - recent[recent.length - 1].t <= STILL_MS) {
+          const over = Math.max(now - recent[0].t, 40) / 1000;
+          spin = [recent.reduce((s, m) => s + m.v[0], 0) / over, recent.reduce((s, m) => s + m.v[1], 0) / over];
+          const fast = Math.hypot(spin[0], spin[1]);
+          const u = Math.max(0, Math.min(1, (fast - FLICK[0]) / (FLICK[1] - FLICK[0])));
+          const keep = fast > 0 ? u * u * (3 - 2 * u) * Math.min(fast, FASTEST) / fast : 0;
+          spin = [spin[0] * keep, spin[1] * keep];
+        }
+      }
+      held = null; moves = [];
+    }
+
+    function pairDist() {
+      const pts = Array.from(pointers.values());
+      return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+
+    element.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (element.setPointerCapture) try { element.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
+
+      if (pointers.size === 1) {
+        held = e.pointerId;
+        at = [e.clientX, e.clientY];
+        moves = []; spin = [0, 0];
+        tapCandidate = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
+      } else if (pointers.size === 2) {
+        if (held !== null) letGo(false);
+        tapCandidate = null;
+        pinchStartDist = Math.max(10, pairDist());
+        pinchStartZoom = zoomTarget;
+        twoTapStart = performance.now();
+        twoTapMoved = false;
+      } else {
+        tapCandidate = null;
+        twoTapMoved = true;
+      }
+    });
+
+    element.addEventListener('pointermove', e => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      e.preventDefault();
+
+      if (pointers.size === 2) {
+        const d = pairDist();
+        if (Math.abs(d - pinchStartDist) > 10) twoTapMoved = true;
+        zoomTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, pinchStartZoom * (d / pinchStartDist)));
+        return;
+      }
+      if (e.pointerId !== held) return;
+      if (tapCandidate && tapCandidate.id === e.pointerId) {
+        if (Math.hypot(e.clientX - tapCandidate.x, e.clientY - tapCandidate.y) > 10) tapCandidate.moved = true;
+      }
+      const r = radius();
+      const v = [(e.clientY - at[1]) / r, (e.clientX - at[0]) / r];
+      at = [e.clientX, e.clientY];
+      owed[0] += v[0]; owed[1] += v[1];
+      moves.push({ t: performance.now(), v });
+      if (moves.length > 40) moves.shift();
+    });
+
+    function lifted(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const wasTwo = pointers.size === 2;
+      pointers.delete(e.pointerId);
+      if (wasTwo && !twoTapMoved && e.type === 'pointerup' && performance.now() - twoTapStart < 280) {
+        zoomTarget = 1.0;
+      }
+      if (e.pointerId === held) {
+        if (e.type === 'pointerup' && tapCandidate && tapCandidate.id === e.pointerId && !tapCandidate.moved && performance.now() - tapCandidate.t < 270) {
+          if (opts.onTap) opts.onTap(e.clientX, e.clientY);
+          letGo(false);
+        } else {
+          letGo(e.type === 'pointerup');
+        }
+      }
+      if (pointers.size === 0) tapCandidate = null;
+    }
+    element.addEventListener('pointerup', lifted);
+    element.addEventListener('pointercancel', lifted);
+
+    // Mouse wheel zoom support for desktop testing
+    element.addEventListener('wheel', e => {
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0012);
+      zoomTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomTarget * factor));
+    }, { passive: false });
+
+    function turn(v) {
+      pose = times(about([v[0], v[1], 0]), pose);
+      if (++steps % 200 === 0) pose = squared(pose);
+    }
+
+    return {
+      step(now) {
+        const passed = last ? Math.max(0, Math.min((now - last) / 1000, 0.1)) : 0;
+        last = now;
+        let speed = 0;
+        if (Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6) {
+          const share = passed > 0 ? 1 - Math.exp(-passed / FOLLOW_S) : 0;
+          const v = [owed[0] * share, owed[1] * share];
+          owed = [owed[0] - v[0], owed[1] - v[1]];
+          if (Math.abs(owed[0]) + Math.abs(owed[1]) < 2e-4) { v[0] += owed[0]; v[1] += owed[1]; owed = [0, 0]; }
+          if (v[0] || v[1]) { turn(v); speed += Math.hypot(v[0], v[1]) / Math.max(passed, 0.008); }
+        }
+        const fast = Math.hypot(spin[0], spin[1]);
+        if (held === null && fast > 0) {
+          const drag = BRAKE * DRIFT_S;
+          const rest = DRIFT_S * Math.log((fast + drag) / drag);
+          const t = Math.min(passed, rest);
+          const far = (fast + drag) * DRIFT_S * (1 - Math.exp(-t / DRIFT_S)) - drag * t;
+          const nowSpeed = passed >= rest ? 0 : (fast + drag) * Math.exp(-t / DRIFT_S) - drag;
+          if (far > 0) { turn([spin[0] / fast * far, spin[1] / fast * far]); speed += fast; }
+          spin = [spin[0] / fast * nowSpeed, spin[1] / fast * nowSpeed];
+        }
+        const zDiff = zoomTarget - zoom;
+        if (Math.abs(zDiff) > 1e-4) {
+          const zShare = passed > 0 ? 1 - Math.exp(-passed / 0.08) : 0;
+          zoom += zDiff * zShare;
+          speed += Math.abs(zDiff) * 8.0;
+        } else {
+          zoom = zoomTarget;
+        }
+        return speed;
+      },
+      matrix: () => pose,
+      zoom: () => zoom,
+      resetView() { zoomTarget = 1.0; pose = [1, 0, 0, 0, 1, 0, 0, 0, 1]; owed = [0, 0]; spin = [0, 0]; }
+    };
+  }
+  return { start, times };
+})();
+
+// ============================================================================
+// Mobile Storm Engine (Approach A: Volumetric + Temporal Reprojection)
+// ============================================================================
+const StormMobile = (function () {
+  // Target preset + new fluid & lightning controls
+  const LOOK = {
+    rest: 0.87,      // Grain (87)
+    volumes: 0.39,   // Volumes (39)
+    size: 0.59,      // Volume size (59)
+    disc: 0.87,      // Disc (87)
+    mist: 0.50,      // Seam mist (50)
+    seam: 0.50,      // Seam glow (50)
+    pace: 0.22,      // Pace (22)
+    curl: 0.55,      // Fluid curl (55)
+    dark: 0.08,      // Dark underneath (8)
+    lightning: 0.00, // Auto internal lightning (0 = off)
+    sky: 0.00,       // Sky (0)
+    blue: 0.00       // Blue (0)
+  };
+
+  const HEART = [0.0, 0.62, 0.0];
+  const RUN_STEP = 0.085;
+  const SPIKE_LENGTH = 0.36;
+  const SPIKE_ROOT = 0.135;
+  const FINE_ROOT = 0.105;
+  const LOOSE = 0.22;
+  const SPLAY_ALONG = 0.80;
+  const SPIKE_JOIN = 0.17;
+  const FINE_JOIN = 0.14;
+  const EXPOSED = 1.3;
+  const JET_LENGTH = 0.52;
+  const JET_ROOT = 0.034;
+  const JET_JOIN = 0.06;
+  const VAPOUR = 0.90;
+  const VAPOUR_FROM = 0.20;
+  const FRAY = 1.0;
+  const GROW_S = 9;
+  const INNER_SPEED = 1.0;
+  const BILLOW = 0.14;
+  const GRAIN = 0.70;
+  const UNDULATE = 0.05;
+  const CRISP = 0.85;
+
+  const SKY_TOP = '#2A2E35';
+  const SKY_BOTTOM = '#5B6168';
+  const SUN_COLOUR = '#E8ECF5';
+  const SUN_STRENGTH = 0.92;
+  const SUN_HEIGHT = 28;
+  const SUN_AROUND = 112;
+  const DARK = 0.8;
+  const SHADE_LIGHT = 0.6;
+  const KICK = 0.7;
+  const CREASE_DARK = 0.7;
+
+  const EYE = [0.0, 0.50, 6.0];
+  const LOOK_AT = HEART;
+  const VIEW_WIDTH = 0.47;
+  const NOISE_SIZE = 64; // 3.4x faster startup on mobile GPUs
+
+  const mix = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const ease = (from, to, v) => { const t = clamp((v - from) / (to - from), 0, 1); return t * t * (3 - 2 * t); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const unit = a => { const l = Math.hypot(a[0], a[1], a[2]); return l > 1e-12 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]; };
+  const along = (from, way, far) => [from[0] + way[0] * far, from[1] + way[1] * far, from[2] + way[2] * far];
+  const chance = (a, b, c) => { const x = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
+  const oneIn = (a, b, c) => chance(a, b, c) + 0.5;
+  const spring = v => { const u = mix(v, v * v * (3 - 2 * v), 0.6); return 1 - Math.exp(-5 * u) * Math.cos(7 * u) * (1 - u); };
+  const sway = (t, rate, offset) => 0.62 * (Math.sin(t * rate + offset) + 0.6 * Math.sin(t * rate * 1.618 + offset * 2.3));
+
+  function aboutX(a) { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, s, 0, -s, c]; }
+  function aboutY(a) { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 1, 0, -s, 0, c]; }
+  function aboutZ(a) { const c = Math.cos(a), s = Math.sin(a); return [c, s, 0, -s, c, 0, 0, 0, 1]; }
+  function times(a, b) {
+    const m = [];
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < 3; j++)
+        m.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]);
+    return m;
+  }
+
+  // ---------- Sky & Light ----------
+  const colour = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  const blend = (a, b, t) => a.map((v, k) => mix(v, b[k], t));
+  function skyLightFrom(col) {
+    const linear = col.map(c => Math.pow(c, 2.2));
+    const top = Math.max(...linear);
+    let tint = top < 0.0005 ? [1, 1, 1] : linear.map(c => c / top);
+    const weight = 0.3 * tint[0] + 0.5 * tint[1] + 0.2 * tint[2];
+    tint = tint.map(c => Math.min(1.6, c / mix(1, weight, 0.5)));
+    const level = mix(0.4, 1.0, Math.sqrt(Math.max(...col)));
+    return tint.map(c => mix(1, c, 0.8) * level);
+  }
+  const GREY = [colour(SKY_TOP), colour(SKY_BOTTOM)];
+  const BLUES = [['#0B2482', '#3A6CC0'], ['#2F8CEB', '#A6D2F7'], ['#8DB9E2', '#DCE9F2']].map(p => p.map(colour));
+  const SKY = {};
+  SKY.sunFrom = (() => {
+    const a = SUN_AROUND * Math.PI / 180, h = SUN_HEIGHT * Math.PI / 180;
+    return [-Math.sin(a) * Math.cos(h), Math.sin(h), Math.cos(a) * Math.cos(h)];
+  })();
+  function skyNow() {
+    const white = clamp(LOOK.sky, 0, 1), between = white * 2;
+    const blue = k => between < 1 ? blend(BLUES[0][k], BLUES[1][k], between) : blend(BLUES[1][k], BLUES[2][k], between - 1);
+    SKY.top = blend(blend(GREY[0], [1, 1, 1], white), blue(0), clamp(LOOK.blue, 0, 1));
+    SKY.bottom = blend(blend(GREY[1], [1, 1, 1], white), blue(1), clamp(LOOK.blue, 0, 1));
+    SKY.sun = colour(SUN_COLOUR).map(c => Math.pow(c, 2.2) * SUN_STRENGTH);
+    SKY.light = skyLightFrom(blend(SKY.top, SKY.bottom, 0.3)).map(c => c * SHADE_LIGHT);
+    SKY.page = 'rgb(' + blend(SKY.top, SKY.bottom, 0.5).map(c => Math.round(c * 255)).join(',') + ')';
+  }
+  skyNow();
+
+  // ---------- Body Simulation ----------
+  const DRAWINGS = 0.35;
+  let MASSES_PACE = Math.max(0.001, LOOK.pace);
+  const SPIKES_PACE = 1.00;
+  const LETGO_S = 4.0;
+  const SKIN = [0.70, 0.84, 0.64];
+  const BEND = 0.05;
+  const ROUND = 0.34;
+  const ROUND_FEW = 0.60;
+  const SEATS = 5;
+  const STAY = [40, 76];
+  const CHANGE = 18;
+  const UNSEEN = 0.2;
+  const DRIFT = 0.16;
+  const FAR_OFF = 50;
+  const FIRST = [
+    { way: [-0.45, -0.20,  0.85], weight: 0.15, proud: 0.27, until: 47 },
+    { way: [ 0.55,  0.45, -0.60], weight: 0.12, proud: 0.25, until: 71 },
+    { way: [ 0.70, -0.30,  0.55], weight: 0.08, proud: 0.24, until: 33 },
+    { way: [-0.55,  0.70, -0.25], weight: 0.07, proud: 0.23, until: 58 },
+    { way: [ 0.05, -0.85, -0.50], weight: 0.05, proud: 0.22, until: 83 }
+  ];
+  const NSEED = SEATS * 2;
+  const LENSES = 3;
+
+  const ownTime = (seconds, who, rest) => {
+    const f = 2 * Math.PI / (40 + 40 * (chance(who, 31, 2) + 0.5)), p = 2 * Math.PI * chance(who, 41, 5);
+    const spells = a => (35 * a + 56 * Math.sin(a) + 14 * Math.sin(2 * a) + 8 / 3 * Math.sin(3 * a) + 0.25 * Math.sin(4 * a)) / 35;
+    return rest * seconds + (1 - rest) * (spells(seconds * f + p) - spells(p)) / f;
+  };
+  let REAL = null;
+  const CROSSED = {};
+  const LET_GOS = [11];
+  const realSince = (n, t) => {
+    if (REAL === null) return (t - LET_GOS[n]) / MASSES_PACE;
+    if (CROSSED[n] === undefined) CROSSED[n] = REAL - (t - LET_GOS[n]) / MASSES_PACE;
+    return REAL - CROSSED[n];
+  };
+  function lastLetGo(t) {
+    while (LET_GOS[LET_GOS.length - 1] <= t + 40)
+      LET_GOS.push(LET_GOS[LET_GOS.length - 1] + 16 + 12 * (chance(LET_GOS.length, 3, 7) + 0.5));
+    let n = 0; while (LET_GOS[n + 1] <= t) n++;
+    return n;
+  }
+  function sinceLetGo(run, t) {
+    const n = lastLetGo(t), pace = SPIKES_PACE / MASSES_PACE;
+    const since = (REAL === null ? (t - LET_GOS[n]) * pace : realSince(n, t) * SPIKES_PACE) - run.delay;
+    const until = (t - LET_GOS[n + 1]) * pace - run.delay;
+    return -until < since ? until : since;
+  }
+  function letGosBeside(run, t) {
+    const n = lastLetGo(t), pace = SPIKES_PACE / MASSES_PACE;
+    return [(REAL === null ? (t - LET_GOS[n]) * pace : realSince(n, t) * SPIKES_PACE) - run.delay, (t - LET_GOS[n + 1]) * pace - run.delay];
+  }
+
+  // Manual surge state (separate from natural let-gos so it never breaks volume history)
+  let manualSurgeAt = -1e9;
+  let manualSurgeCount = 0;
+
+  const MAKES_ROOM = 45;
+  const FIRST_PACE = 0.35;
+  const ownClock = (t, who, rest) => FIRST_PACE * ownTime(t / FIRST_PACE, who, rest);
+  const SPHERE = Array.from({ length: 720 }, (_, i) => {
+    const y = 1 - (i + 0.5) / 360, r = Math.sqrt(1 - y * y), a = i * 2.39996323;
+    return [r * Math.cos(a), y, r * Math.sin(a)];
+  });
+  const skinAt = (way, skin) => {
+    const far = 1 / Math.hypot(way[0] / skin[0], way[1] / skin[1], way[2] / skin[2]);
+    return [way[0] * far, way[1] * far, way[2] * far];
+  };
+  const SKIN_PTS = SPHERE.map(way => skinAt(way, SKIN));
+  const claimBy = (o, l) => Math.hypot(l[0] - o.at[0], l[1] - o.at[1], l[2] - o.at[2]) - o.weight + o.off;
+
+  const CHANGES = FIRST.map(() => []);
+  function changeAt(k, n) {
+    const list = CHANGES[k];
+    while (list.length < n) list.push(list.length ? list[list.length - 1] + mix(STAY[0], STAY[1], oneIn(k * 7 + 1, list.length, 3)) : FIRST[k].until);
+    return list[n - 1];
+  }
+  function seatAt(k, T) {
+    let n = 0; while (changeAt(k, n + 1) <= T) n++;
+    if (n === 0) return [{ k, j: 0, x: 1, leaving: false }];
+    const u = (T - changeAt(k, n)) / CHANGE;
+    return [{ k, j: n, x: ease(0, 0.62, u), leaving: false }, { k, j: n - 1, x: 1 - ease(0.38, 1, u), leaving: true }];
+  }
+  function nearness(x, hold) {
+    if (x >= 1) return [0, 1];
+    if (x <= UNSEEN) return [Math.min(hold * Math.pow(UNSEEN / Math.max(x, 1e-4), 3), FAR_OFF), 0];
+    const a = (x - UNSEEN) / (1 - UNSEEN);
+    return [hold * (1 - a), a];
+  }
+  function placed(v, T, skin) {
+    const own = ownClock(T, v.who, 0.15), was = ownClock(v.born, v.who, 0.15);
+    const wander = (time, c) => sway(time, 0.037 + 0.006 * c, v.who * 2.9 + c * 1.7);
+    const out = v.room ? ease(0, MAKES_ROOM, T - v.born) : 0;
+    const way = unit(v.way.map((x, c) => x + (out ? (v.room[c] - x) * out : 0) + DRIFT * (wander(own, c) - wander(was, c))));
+    const far = 0.55 + 0.05 * sway(own, 0.061, v.who * 3.3);
+    return { way, own, at: [way[0] * skin[0] * far, way[1] * skin[1] * far, way[2] * skin[2] * far], weight: v.weight * (1 + 0.3 * sway(own, 0.047, v.who * 2.1)) };
+  }
+  function holding(me, others, skin) {
+    let most = 0.005, where = null;
+    for (let p = 0; p < SPHERE.length; p++) {
+      const way = SPHERE[p], l = skin === SKIN ? SKIN_PTS[p] : skinAt(way, skin);
+      let least = 1e9;
+      for (const o of others) least = Math.min(least, claimBy(o, l));
+      const has = least + me.weight - Math.hypot(l[0] - me.at[0], l[1] - me.at[1], l[2] - me.at[2]);
+      if (has > most) { most = has; where = way; }
+    }
+    return [most, where];
+  }
+  function settle(all, skin) {
+    for (const o of all) o.off = nearness(o.x, 1.0)[0];
+    const exact = all.map(one => one.x >= 1 ? [0, 1] : nearness(one.x, holding(one, all.filter(o => o !== one), skin)[0]));
+    all.forEach((one, n) => { one.off = exact[n][0]; one.has = exact[n][1]; });
+    return all;
+  }
+  function bodyAt(T, upTo, but) {
+    const all = [];
+    for (let k = 0; k <= upTo; k++) for (const e of seatAt(k, T)) {
+      if (e.x <= 0) continue;
+      const v = volume(e.k, e.j);
+      if (v === but) continue;
+      const p = placed(v, T, SKIN);
+      all.push({ v, seat: k, at: p.at, weight: p.weight, x: e.x, going: e.leaving && e.x < 1 });
+    }
+    return settle(all, SKIN);
+  }
+
+  const HELD = FIRST.map(() => []);
+  const RISING = new Map(), RISING_NOW = new Set();
+  function riseOn(v, all) {
+    const steps = RISING.get(v);
+    if (!steps) return true;
+    if (RISING_NOW.has(v)) return false;
+    let done = false;
+    RISING_NOW.add(v);
+    try { do done = steps.next().done; while (all && !done); } finally { RISING_NOW.delete(v); }
+    if (done) RISING.delete(v);
+    return done;
+  }
+  function volume(k, j, ahead) {
+    if (HELD[k][j]) { if (!ahead && RISING.size) riseOn(HELD[k][j], true); return HELD[k][j]; }
+    const who = 10 + k + j * SEATS;
+    if (j === 0) return HELD[k][j] = { k, j, who, born: 0, way: unit(FIRST[k].way), weight: FIRST[k].weight, proud: FIRST[k].proud };
+    const born = changeAt(k, j);
+    const v = HELD[k][j] = { k, j, who, born, weight: mix(0.07, 0.13, Math.pow(oneIn(who, 3, 1), 1.3)) + (k === 0 ? 0.02 : 0), proud: mix(0.21, 0.29, oneIn(who, 5, 2)) };
+    RISING.set(v, rising(v, k, j, who, born));
+    if (!ahead) riseOn(v, true);
+    return v;
+  }
+  function* rising(v, k, j, who, born) {
+    const amongOf = k => Math.max(k, 1);
+    const all = bodyAt(born, SEATS - 1, v), ours = all.filter(o => o.seat <= amongOf(k)), last = volume(k, j - 1);
+    yield;
+    const rows = [], share = new Map();
+    SPHERE.forEach((way, p) => {
+      const l = SKIN_PTS[p]; let a = 1e9, b = 1e9, one = null, two = null, over = 1e9;
+      for (const o of ours) { const f = claimBy(o, l); if (f < a) { b = a; two = one; a = f; one = o; } else if (f < b) { b = f; two = o; } }
+      for (const o of all) if (o.seat > amongOf(k)) over = Math.min(over, claimBy(o, l));
+      rows.push({ way, a, b, one, two, hidden: over < a + 0.06 });
+      share.set(one, (share.get(one) || 0) + 1 / SPHERE.length);
+    });
+    const onto = row => {
+      let lo = row.way, hi = unit(row.two.at.map((x, c) => x / SKIN[c]));
+      for (let n = 0; n < 14; n++) {
+        const mid = unit([lo[0] + hi[0], lo[1] + hi[1], lo[2] + hi[2]]), l = skinAt(mid, SKIN);
+        if (claimBy(row.one, l) < claimBy(row.two, l)) lo = mid; else hi = mid;
+      }
+      return lo;
+    };
+    yield;
+    const likely = [];
+    rows.forEach((row, i) => {
+      if (!row.two || row.b - row.a > 0.05 || row.one.going || row.two.going) return;
+      likely.push({ row, score: 0.6 * oneIn(who * 1.7, i, 5) + 1.0 * row.a + 2.5 * Math.max(share.get(row.one), share.get(row.two) || 0) - (row.hidden ? 3 : 0) - (row.one.v === last || row.two.v === last ? 0.7 : 0) });
+    });
+    likely.sort((a, b) => b.score - a.score);
+    const tried = [];
+    for (const one of likely) { if (tried.length >= 10) break; if (tried.every(t => dot(t.row.way, one.row.way) < 0.94)) tried.push(one); }
+    const stays = ours.filter(o => o.v !== last);
+    const stayClaim = new Float64Array(SKIN_PTS.length), stayWho = new Uint8Array(SKIN_PTS.length);
+    SKIN_PTS.forEach((l, p) => { let least = 1e9, whose = 0; stays.forEach((o, n) => { const f = claimBy(o, l); if (f < least) { least = f; whose = n; } }); stayClaim[p] = least; stayWho[p] = whose; });
+    const sharesWith = at => {
+      const has = new Array(stays.length + 1).fill(0), mine = stays.length;
+      for (let p = 0; p < SKIN_PTS.length; p++) { const l = SKIN_PTS[p]; has[Math.hypot(l[0] - at[0], l[1] - at[1], l[2] - at[2]) - v.weight < stayClaim[p] ? mine : stayWho[p]] += 1 / SKIN_PTS.length; }
+      return has;
+    };
+    let best = null, most = -1e9, seam = null;
+    yield;
+    for (let i = 0; i < tried.length; i++) {
+      const one = tried[i], way = onto(one.row), far = 0.55;
+      const has = sharesWith([way[0] * SKIN[0] * far, way[1] * SKIN[1] * far, way[2] * SKIN[2] * far]);
+      const score = -Math.max(...has) + 0.5 * Math.min(has[has.length - 1], 0.3) + 0.10 * oneIn(who * 2.3, i, 7) + (one.row.hidden ? -1 : 0);
+      if (score > most) { most = score; best = one.row; seam = way; }
+      if (i % 4 === 3) yield;
+    }
+    if (!best) { best = rows.reduce((least, row) => row.two && row.b - row.a < least.b - least.a ? row : least, rows[0]); seam = onto(best); }
+    const lo = seam;
+    const large = (share.get(best.one) || 0) >= (share.get(best.two) || 0) ? best.one : best.two;
+    const to = unit(large.at.map((x, c) => x / SKIN[c]));
+    const others = all.filter(o => o.seat <= amongOf(k)), angle = Math.acos(clamp(dot(lo, to), -1, 1));
+    for (const aside of [0.20, 0.13, 0.07, 0]) {
+      yield;
+      v.way = aside ? unit(lo.map((x, c) => x + (to[c] - x) * Math.min(aside / Math.max(angle, 1e-3), 0.5))) : lo;
+      if (!aside) break;
+      const where = holding(placed(v, born, SKIN), others, SKIN)[1];
+      if (!where) continue;
+      const l = skinAt(where, SKIN), near = others.map(o => claimBy(o, l)).sort((a, b) => a - b);
+      if (near.length > 1 && near[1] - near[0] < 0.04) break;
+    }
+    const shared = way => { const has = sharesWith(way.map((x, c) => x * SKIN[c] * 0.55)); return -Math.max(...has) + 0.5 * Math.min(has[has.length - 1], 0.3); };
+    const both = best.one.at.map((x, c) => (x + best.two.at[c]) / SKIN[c]);
+    const from = [unit(best.one.at.map((x, c) => x / SKIN[c])), unit(best.two.at.map((x, c) => x / SKIN[c]))];
+    if (Math.hypot(both[0], both[1], both[2]) >= 1e-4) from.push(unit(both));
+    let even = shared(v.way);
+    for (const them of from) {
+      yield;
+      for (const turn of [0.3, 0.6, 0.9]) {
+        const al = dot(v.way, them), aside = unit(v.way.map((x, c) => x * al - them[c]));
+        if (!(Math.abs(al) < 0.999)) continue;
+        const way = unit(v.way.map((x, c) => x * Math.cos(turn) + aside[c] * Math.sin(turn))), so = shared(way) - 0.03 * turn;
+        if (so > even) { even = so; v.room = way; }
+      }
+    }
+  }
+
+  const NOW = {
+    G: aboutX(0), hand: [1, 0, 0, 0, 1, 0, 0, 0, 1], skin: [1, 1, 1], press: 0,
+    seeds: new Float32Array(NSEED * 4), more: new Float32Array(NSEED * 4), life: new Float32Array(NSEED * 4),
+    packedSeeds: new Float32Array(NSEED * 4), packedMore: new Float32Array(NSEED * 4), packedLife: new Float32Array(NSEED * 4),
+    activeCount: 0, packedCrease: new Float32Array(4),
+    round: ROUND, present: 0,
+    lensAt: new Float32Array(LENSES * 4), lensLine: new Float32Array(LENSES * 4),
+    lensMore: new Float32Array(LENSES * 4), lensSide: new Float32Array(LENSES * 4),
+    crease: new Float32Array(4), creaseSide: new Float32Array(3),
+    bend: new Float32Array(4), was: new Float32Array(NSEED), surgeMist: 0
+  };
+
+  function bodyHere(T, skin) {
+    const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many), part = ease(0.35, 0.65, many - full);
+    const here = [];
+    for (let k = 0; k < SEATS; k++) {
+      const taken = k < full ? 1 : k === full ? part : 0;
+      for (const e of seatAt(k, T)) {
+        const x = e.x * taken;
+        if (x <= 0) continue;
+        const v = volume(k, e.j), p = placed(v, T, skin);
+        here.push({ v, p, x, list: k * 2 + e.j % 2, at: p.at, weight: p.weight });
+      }
+    }
+    return settle(here, skin);
+  }
+  const leavesAt = v => changeAt(v.k, v.j + 1) + 0.38 * CHANGE;
+  const skinPoint = (p, skin) => skin === SKIN ? SKIN_PTS[p] : skinAt(SPHERE[p], skin);
+
+  function seamBetween(all, a, b, skin) {
+    let length = 0, facing = 0; const mid = [0, 0, 0], across = [0, 0, 0], front = [0, 0, 0];
+    for (let p = 0; p < SPHERE.length; p++) {
+      const l = skinPoint(p, skin), ca = claimBy(a, l), cb = claimBy(b, l), gap = (ca - cb) / 0.05;
+      if (Math.abs(gap) > 2.5) continue;
+      let other = 1e9; for (const o of all) if (o !== a && o !== b) other = Math.min(other, claimBy(o, l));
+      const ua = unit([l[0] - a.at[0], l[1] - a.at[1], l[2] - a.at[2]]), ub = unit([l[0] - b.at[0], l[1] - b.at[1], l[2] - b.at[2]]);
+      const g = [ua[0] - ub[0], ua[1] - ub[1], ua[2] - ub[2]], steep = Math.hypot(g[0], g[1], g[2]);
+      const near = Math.exp(-gap * gap) * steep, w = near * ease(0, 0.08, other - Math.max(ca, cb));
+      if (!(w > 0)) continue;
+      const f = w * (1 + 0.6 * SPHERE[p][2]);
+      length += w; facing += f;
+      for (let c = 0; c < 3; c++) { mid[c] += w * l[c]; across[c] += w * g[c] / steep; front[c] += f * l[c]; }
+    }
+    if (!(length > 0)) return { length: 0 };
+    const line = Math.hypot(across[0], across[1], across[2]) > 0.2 * length ? unit(across) : unit([b.at[0] - a.at[0], b.at[1] - a.at[1], b.at[2] - a.at[2]]);
+    return { length, mid: mid.map(x => x / length), line, front: front.map(x => x / facing) };
+  }
+
+  const BODIES = new Map(), LONG = new Map(), WAIT = {};
+  let AHEAD = null;
+  function bodyAtRest(T) {
+    const key = Math.round(T * 1000); let body = BODIES.get(key);
+    if (!body) {
+      if (AHEAD !== null) { if (AHEAD <= 0) throw WAIT; AHEAD -= 2; }
+      else if (BODIES.size > 120) { BODIES.clear(); LONG.clear(); }
+      body = bodyHere(T, SKIN); BODIES.set(key, body);
+    }
+    return body;
+  }
+  const atRest = (body, skin) => body.map(o => ({ v: o.v, x: o.x, list: o.list, weight: o.weight, off: o.off, has: o.has, at: [o.at[0] * SKIN[0] / skin[0], o.at[1] * SKIN[1] / skin[1], o.at[2] * SKIN[2] / skin[2]] }));
+  function bodyStilled(T) {
+    const n = lastLetGo(T), since = T - LET_GOS[n], x = since / (LET_GOS[n + 1] - LET_GOS[n]), sprung = spring(Math.min(since / MASSES_PACE / LETGO_S, 1));
+    const press = Math.pow(x, 1.4) + (1 - sprung), high = mix(1.07, 0.91, press), wide = mix(0.94, 1.06, press), breath = 1 + 0.02 * sway(T, 2 * Math.PI / 9, 1.0);
+    const skin = [SKIN[0] * wide * breath, SKIN[1] * high * breath, SKIN[2] * Math.sqrt(wide) * breath];
+    return atRest(bodyHere(T, skin), skin);
+  }
+  function seamLong(va, vb, T) {
+    const key = va.who + ':' + vb.who + ':' + Math.round(T * 1000);
+    if (!LONG.has(key)) {
+      const all = bodyAtRest(T), a = all.find(o => o.v === va), b = all.find(o => o.v === vb);
+      if (AHEAD !== null && a && b) { if (AHEAD <= 0) throw WAIT; AHEAD -= 1; }
+      LONG.set(key, a && b ? seamBetween(all, a, b, SKIN).length : 0);
+    }
+    return LONG.get(key);
+  }
+  const SEAM_LEAST = 1.6;
+  function largestSeam(T, until, anyhow) {
+    const all = bodyAtRest(T), found = [];
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j], length = seamLong(a.v, b.v, T);
+      if (length > 2 * SEAM_LEAST) found.push({ a: a.v, b: b.v, length, from: T });
+    }
+    found.sort((a, b) => b.length - a.length);
+    for (const one of found) {
+      let lasts = Math.min(until, leavesAt(one.a), leavesAt(one.b));
+      for (let at = T + 2; at < lasts; at += 2) if (seamLong(one.a, one.b, at) < SEAM_LEAST) { lasts = at - 2; break; }
+      if (lasts >= until && seamLong(one.a, one.b, until) < SEAM_LEAST) lasts = until - 2;
+      if (lasts >= until || anyhow) { one.still = Math.max(lasts, T); return one; }
+    }
+    return null;
+  }
+
+  let SEAMS_FOR = null, SEAM_OF = {}, BODY_OF = {}, BOUND = null;
+  const kept = () => { if (SEAMS_FOR !== LOOK.size) { SEAMS_FOR = LOOK.size; SEAM_OF = {}; BODY_OF = {}; BOUND = null; BODIES.clear(); LONG.clear(); } };
+  function seamOf(n) {
+    kept();
+    if (SEAM_OF[n]) return SEAM_OF[n];
+    const from = n > 0 ? LET_GOS[n - 1] : 0, fling = LET_GOS[n];
+    let found = null;
+    for (let T = from; T <= from + 0.5 * (fling - from) && !found; T += 2) found = largestSeam(T, fling, false);
+    if (!found) found = largestSeam(from, fling, true) || { a: null, b: null, from, still: fling };
+    found.fling = fling;
+    found.side = [n % 2 ? 0.6 : -0.6, 0.1, 1];
+    if (found.a) {
+      const all = bodyAtRest(found.from), s = seamBetween(all, all.find(o => o.v === found.a), all.find(o => o.v === found.b), SKIN);
+      if (s.length > 0) {
+        const far = dot(s.mid, s.line), to = [0, 1, 2].map(c => s.front[c] - s.line[c] * far), al = dot(to, s.line), else_ = unit(found.side);
+        found.side = unit([0, 1, 2].map(c => to[c] - s.line[c] * al + 0.2 * else_[c]));
+      }
+    }
+    for (const key in SEAM_OF) if (+key < n - 2) delete SEAM_OF[key];
+    return SEAM_OF[n] = found;
+  }
+  function workAhead(n) {
+    kept();
+    while (LET_GOS.length <= n + 2) LET_GOS.push(LET_GOS[LET_GOS.length - 1] + 16 + 12 * (chance(LET_GOS.length, 3, 7) + 0.5));
+    const until = LET_GOS[n + 2];
+    let next = null;
+    for (let k = 0; k < SEATS; k++) {
+      let j = 1; while (HELD[k][j] && !RISING.has(HELD[k][j])) j++;
+      const born = changeAt(k, j);
+      if (born <= until && (!next || born < next.born)) next = { k, j, born };
+    }
+    if (next) { riseOn(volume(next.k, next.j, true)); return; }
+    if (SEAM_OF[n + 2]) return;
+    AHEAD = 1;
+    try { seamOf(n + 2); } catch (e) { if (e !== WAIT) throw e; } finally { AHEAD = null; }
+  }
+  const toSkin = (from_, way, skin) => {
+    let A = 0, B = 0, C = -1;
+    for (let c = 0; c < 3; c++) { A += way[c] * way[c] / (skin[c] * skin[c]); B += 2 * from_[c] * way[c] / (skin[c] * skin[c]); C += from_[c] * from_[c] / (skin[c] * skin[c]); }
+    return C >= 0 ? 0 : (-B + Math.sqrt(B * B - 4 * A * C)) / (2 * A);
+  };
+  function seamFlat(seam, t, seed, live) {
+    if (!seam.a) return null;
+    let s = seam.lay;
+    if (!s) {
+      const all = t < seam.still ? live : bodyStilled(seam.still), a = all.find(o => o.v === seam.a), b = all.find(o => o.v === seam.b);
+      if (!a || !b) return null;
+      s = seamBetween(all, a, b, SKIN); s.pair = a.list + 16 * b.list;
+      if (t >= seam.still) seam.lay = s;
+    }
+    if (!(s.length > 0.4)) return null;
+    const mid = s.mid.map((x, c) => x * NOW.skin[c] / SKIN[c]), line = unit(s.line.map((x, c) => x * SKIN[c] / NOW.skin[c]));
+    const far = dot(mid, line), foot = [line[0] * far, line[1] * far, line[2] * far];
+    const flat = v => { const al = dot(v, line); return [v[0] - line[0] * al, v[1] - line[1] * al, v[2] - line[2] * al]; };
+    const toward = flat(seam.side.map((x, c) => x * NOW.skin[c] / SKIN[c])), else_ = flat([seed % 2 ? 0.6 : -0.6, 0.1, 1]);
+    const side = unit([toward[0] + else_[0] * 0.05, toward[1] + else_[1] * 0.05, toward[2] + else_[2] * 0.05]);
+    return { foot, line, side, reach: toSkin(foot, side, NOW.skin) + 0.20, pair: s.pair };
+  }
+  function patchOf(all, me, skin) {
+    const mid = [0, 0, 0]; let has = 0;
+    for (let p = 0; p < SPHERE.length; p++) {
+      const l = skinPoint(p, skin), mine = claimBy(me, l) - me.off; let w = 1;
+      for (const o of all) if (o !== me) { w *= 1 - o.has * (1 - ease(0, 0.10, claimBy(o, l) - o.off - mine)); if (w <= 0) break; }
+      if (w > 0) { has += w; for (let c = 0; c < 3; c++) mid[c] += w * l[c]; }
+    }
+    return { has, out: unit(mid) };
+  }
+  function bodyOf(m, begins, fling) {
+    kept();
+    if (BODY_OF[m]) return BODY_OF[m];
+    const body = bodyAtRest(begins), all = body.filter(o => o.x >= 1), lasting = all.filter(o => leavesAt(o.v) > fling);
+    const v = lasting.length ? lasting[Math.floor(oneIn(m, 13, 4) * lasting.length) % lasting.length].v : all.length ? all.reduce((a, b) => leavesAt(b.v) > leavesAt(a.v) ? b : a).v : null;
+    for (const key in BODY_OF) if (+key < m - 2) delete BODY_OF[key];
+    if (!v) return BODY_OF[m] = { v, still: fling };
+    const out = patchOf(body, body.find(o => o.v === v), SKIN).out;
+    const one = unit(cross(out, unit([chance(m, 17, 3), chance(m, 19, 5), chance(m, 23, 7) + 1e-3])));
+    return BODY_OF[m] = { v, still: Math.min(fling, leavesAt(v)), one, two: cross(out, one) };
+  }
+  function bodyFlat(body, t, seed, live) {
+    if (!body.v) return null;
+    const T = Math.min(t, body.still);
+    let patch = body.lay;
+    if (!patch) {
+      const all = t < body.still ? live : bodyStilled(body.still), me = all.find(o => o.v === body.v);
+      if (!me) return null;
+      patch = patchOf(all, me, SKIN);
+      if (t >= body.still) body.lay = patch;
+    }
+    if (!(patch.has > 2.5)) return null;
+    const out = unit(patch.out.map((x, c) => x * NOW.skin[c] / SKIN[c])), ab = 0.5 * sway(T, 0.05, seed * 1.3), c = Math.cos(ab), s = Math.sin(ab);
+    const line = unit(cross(out, [c * body.one[0] + s * body.two[0], c * body.one[1] + s * body.two[1], c * body.one[2] + s * body.two[2]]));
+    const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many);
+    const proud = body.v.proud * mix(1.25, 1.0, ease(2, SEATS, full + ease(0.35, 0.65, many - full))) * 1.15 * LOOK.volumes;
+    return { foot: [0, 0, 0], line, side: out, reach: toSkin([0, 0, 0], out, NOW.skin) + proud + 0.10 };
+  }
+
+  function lensInto(k, x, after, seed, flat, size) {
+    if (!flat) { NOW.lensAt.fill(0, k * 4, k * 4 + 4); NOW.lensLine.set([0, 1, 0, 0], k * 4); NOW.lensMore.fill(0, k * 4, k * 4 + 4); NOW.lensSide.set([1, 0, 0, 0], k * 4); return; }
+    const strength = Math.min(1, DRAWINGS / 0.12);
+    const flung = ease(0, 2.2, after), gone = ease(3.5, 11, after);
+    const crease = flat.pair === undefined ? 0 : 0.075 * strength * ease(0.20, 0.60, x) * (1 - flung);
+    const thick = strength * mix(0.11 * ease(0.40, 0.95, x), 0.055, flung) * mix(1, 2.2, clamp(LOOK.disc, 0, 1)) * (size < 1 ? 0.6 : 1);
+    const out = mix(0.22 * ease(0.45, 1.0, x), 0.85, after > 0 ? spring(clamp(after / 3.0, 0, 1)) : 0) * DRAWINGS;
+    const off = (1 - 0.70 * size) * flat.reach;
+    NOW.lensAt.set([flat.foot[0] + flat.side[0] * off, flat.foot[1] + flat.side[1] * off, flat.foot[2] + flat.side[2] * off, thick * (1 - gone)], k * 4);
+    NOW.lensLine.set([flat.line[0], flat.line[1], flat.line[2], size * flat.reach * (0.70 + out)], k * 4);
+    NOW.lensMore.set([crease, 0.5 + 0.45 * ease(0, 3, after), 1 - gone, flat.pair === undefined ? 0 : flat.pair], k * 4);
+    NOW.lensSide.set([flat.side[0], flat.side[1], flat.side[2], 40 * chance(seed, 7, 8)], k * 4);
+  }
+
+  function bodyNow(t, real) {
+    t = Math.max(t, LET_GOS[0] + 0.01);
+    REAL = real === undefined ? null : real;
+    const n = lastLetGo(t), since = t - LET_GOS[n], whole = LET_GOS[n + 1] - LET_GOS[n], x = since / whole;
+    const natAge = realSince(n, t);
+    const sprung = spring(Math.min(natAge / LETGO_S, 1));
+    const manAge = real !== undefined ? real - manualSurgeAt : 1e9;
+    const manSpring = manAge >= 0 && manAge < 4.5 ? (1 - spring(clamp(manAge / 3.2, 0, 1))) : 0;
+    const press = clamp(Math.pow(x, 1.4) + (1 - sprung) + 0.75 * manSpring, 0, 1.6);
+
+    const natVent = ease(0.2, 2.2, natAge) * (1 - ease(3.5, 11.0, natAge));
+    const manVent = manAge >= 0 && manAge < 9.0 ? ease(0.05, 0.9, manAge) * (1 - ease(2.2, 8.5, manAge)) : 0;
+    NOW.surgeMist = clamp(natVent * 0.65 + manVent * 1.15, 0, 1.35);
+
+    const high = mix(1.07, 0.91, clamp(press, 0, 1.3)), wide = mix(0.94, 1.06, clamp(press, 0, 1.3));
+    const breath = 1 + 0.02 * sway(t, 2 * Math.PI / 9, 1.0);
+    NOW.press = clamp(press, 0, 1);
+    NOW.skin = [SKIN[0] * wide * breath, SKIN[1] * high * breath, SKIN[2] * Math.sqrt(wide) * breath];
+    const sideOf = c => (chance(c, 5, 1) > 0 ? 1 : -1) * (0.5 + Math.abs(chance(c, 6, 2)));
+    const lean = 0.07 * sway(t, 0.14, 4.0) + 0.45 * DRAWINGS * (Math.pow(x, 1.4) * sideOf(n + 1) + (1 - sprung) * sideOf(n));
+    NOW.G = times(times(aboutX(0.10 + 0.05 * sway(t, 0.19, 1.0)), aboutY(0.18 * sway(t, 0.083, 2.0))), aboutZ(lean));
+
+    const misty = (own, who) => LOOK.mist > 0 ? clamp(ease(-0.35, 0.75, sway(own, 0.043, who * 7.7)) + 0.55 * NOW.surgeMist, 0, 1) : 0;
+    const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many), part = ease(0.35, 0.65, many - full);
+    const fuller = mix(1.25, 1.0, ease(2, SEATS, full + part));
+
+    const here = NOW.here = bodyHere(t, NOW.skin);
+    let present = 0; const used = new Array(NSEED).fill(false);
+    for (const one of here) {
+      const { v, p, list: at, off, has } = one;
+      used[at] = true;
+      NOW.seeds.set([p.at[0], p.at[1], p.at[2], p.weight], at * 4);
+      NOW.life.set([off, has, 0, 0], at * 4);
+      const proud = v.proud * fuller * (1 + 0.25 * sway(p.own, 0.071, v.who * 4.7) + 0.30 * clamp(press, 0, 1)) * ease(0, 0.7, has);
+      NOW.was[at] = proud;
+      NOW.more.set([proud * LOOK.volumes, clamp(0.22 + 0.62 * sway(p.own, 0.029, v.who * 5.3), 0, 0.65), 0.0, misty(p.own, v.who)], at * 4);
+      present += has;
+    }
+    for (let at = 0; at < NSEED; at++) if (!used[at]) { NOW.life.set([FAR_OFF, 0, 0, 0], at * 4); NOW.more.fill(0, at * 4, at * 4 + 4); NOW.was[at] = 0; }
+    NOW.present = present;
+    NOW.round = mix(ROUND_FEW, ROUND, ease(2, SEATS, present));
+
+    const flungOne = seamOf(n), gathering = seamOf(n + 1);
+    workAhead(n);
+    const live = atRest(here, NOW.skin);
+    lensInto(n % 2, 1, since, n, seamFlat(flungOne, t, n, live), 1);
+    lensInto((n + 1) % 2, clamp((t - gathering.from) / (gathering.fling - gathering.from), 0, 1), -1, n + 1, seamFlat(gathering, t, n + 1, live), 1);
+    const own = t / 37 + 0.3, m = Math.floor(own), a = own - m, begins = (m - 0.3) * 37;
+    lensInto(2, Math.min(a / 0.6, 1), (a - 0.6) * 37, 1000 + m, bodyFlat(bodyOf(m, begins, begins + 0.6 * 37), t, 1000 + m, live), 0.5);
+
+    const deepest = NOW.lensMore[0] >= NOW.lensMore[4] ? 0 : 1;
+    NOW.crease.set([NOW.lensMore[deepest * 4], NOW.lensMore[deepest * 4 + 3], 0, 0]);
+    NOW.creaseSide.set(NOW.lensSide.subarray(deepest * 4, deepest * 4 + 3));
+    NOW.bend.set([0.3 + 0.11 * t, 1.7 + 0.083 * t, 4.1 + 0.097 * t, 2.2 + 0.07 * t]);
+
+    // Pack only active volumes (off < 10) for huge mobile GPU savings
+    const mapIdx = new Int32Array(NSEED).fill(-1);
+    let cnt = 0;
+    for (let i = 0; i < NSEED; i++) {
+      if (NOW.life[i * 4] > 10) continue;
+      mapIdx[i] = cnt;
+      for (let c = 0; c < 4; c++) {
+        NOW.packedSeeds[cnt * 4 + c] = NOW.seeds[i * 4 + c];
+        NOW.packedMore[cnt * 4 + c] = NOW.more[i * 4 + c];
+        NOW.packedLife[cnt * 4 + c] = NOW.life[i * 4 + c];
+      }
+      cnt++;
+    }
+    NOW.activeCount = Math.max(1, cnt);
+    if (NOW.crease[0] > 0) {
+      const pair = Math.round(NOW.crease[1]), pa = mapIdx[pair % 16], pb = mapIdx[Math.floor(pair / 16)];
+      if (pa >= 0 && pb >= 0 && pa !== pb) NOW.packedCrease.set([NOW.crease[0], pa, pb, 0]);
+      else NOW.packedCrease.fill(0);
+    } else {
+      NOW.packedCrease.fill(0);
+    }
+  }
+
+  function outside(l) {
+    const G = NOW.G, b = NOW.bend;
+    const q = [G[0] * l[0] + G[3] * l[1] + G[6] * l[2], G[1] * l[0] + G[4] * l[1] + G[7] * l[2], G[2] * l[0] + G[5] * l[1] + G[8] * l[2]];
+    return [
+      HEART[0] + q[0] - BEND * Math.sin(q[1] * 2.3 + b[0]) - BEND * 0.35 * Math.sin(q[2] * 5.1 + b[1]),
+      HEART[1] + q[1] - BEND * Math.sin(q[2] * 2.3 + b[1]) - BEND * 0.35 * Math.sin(q[0] * 5.1 + b[2]),
+      HEART[2] + q[2] - BEND * Math.sin(q[0] * 2.3 + b[2]) - BEND * 0.35 * Math.sin(q[1] * 5.1 + b[3])
+    ];
+  }
+  const turnedOut = l => { const G = NOW.G; return [G[0] * l[0] + G[3] * l[1] + G[6] * l[2], G[1] * l[0] + G[4] * l[1] + G[7] * l[2], G[2] * l[0] + G[5] * l[1] + G[8] * l[2]]; };
+  const turnedBack = w => { const G = NOW.G; return [G[0] * w[0] + G[1] * w[1] + G[2] * w[2], G[3] * w[0] + G[4] * w[1] + G[5] * w[2], G[6] * w[0] + G[7] * w[1] + G[8] * w[2]]; };
+
+  // ---------- Spikes, Cones & Vapour Jets ----------
+  const showingOf = (x, rise, hold, end, ending) => {
+    if (x <= 0 || x >= rise + hold + end) return [0, 1, 0];
+    const out = ease(0, rise, x), leaving = ease(rise + hold, rise + hold + end, x);
+    if (ending === 0) return [out * (1 + 0.15 * leaving), 1 - leaving, 0.12 * leaving];
+    if (ending === 1) return [out * (1 + 0.30 * leaving), 1 - ease(rise + hold + 0.25 * end, rise + hold + end, x), 0.9 * leaving * leaving];
+    if (ending === 3) return [out * (1 + 0.20 * leaving), 1 - leaving, 0];
+    return [out * (1 - leaving), 1, 0];
+  };
+  function spikeBurst(run, spike, t) {
+    const seconds = REAL === null ? t / MASSES_PACE * SPIKES_PACE : REAL * SPIKES_PACE;
+    const slow = spike.life ? spike.life !== 'brief' : spike.stays, every = run.grows * (slow ? 2 : spike.own < 0.4 ? 0.5 : 1);
+    const c = seconds / every + run.turn * 3.7 + (slow ? 0.5 : 0), n = Math.floor(c), into = (c - n) * every;
+    const tuft = k => chance(run.turn * 41 + n, k, 3) + 0.5, own = k => chance(spike.seed * 3.1 + n * 7.3, k, 9) + 0.5;
+    let life = [0, 1, 0], tall = 1;
+    if (slow || own(1) < 0.75 + 0.25 * tuft(1)) {
+      const begins = 0.12 * every * tuft(2) + (slow ? 0 : 0.10 * every * Math.pow(own(2), 1.5)), room = every - begins - 0.2;
+      let rise, hold, end, ending;
+      if (slow) { rise = mix(0.9, 3.2, own(4)) * (spike.cone ? 1.4 : 1); end = mix(1.4, 4.0, own(6)) * (spike.cone ? 1.4 : 1); hold = Math.max(room * mix(0.75, 1.0, own(5)) - rise - end, 1); ending = spike.life === 'fades' ? 3 : 2; }
+      else {
+        const pick = own(3);
+        ending = pick < 0.28 ? 0 : pick < 0.55 ? 1 : pick < 0.86 ? 2 : 3;
+        rise = 0.45 + 1.3 * own(4) * own(4);
+        if (spike.cone) { ending = pick < 0.5 ? 2 : 3; rise *= 1.4; }
+        end = [mix(0.25, 0.60, own(6)), mix(0.9, 2.6, own(6)), mix(0.5, 2.2, own(6)), mix(1.0, 3.0, own(6))][ending] * (spike.cone ? 1.4 : 1);
+        hold = own(8) < 0.20 ? 0.2 + 1.8 * own(5) : own(8) < 0.75 ? 2 + 4 * own(5) : Math.max(room * mix(0.70, 1.0, own(5)) - rise - end, 3);
+      }
+      hold = Math.min(hold, Math.max(room - rise - end, 0.3));
+      const fits = Math.min(1, room / (rise + hold + end)), x = into - begins;
+      if (ending !== 2) for (const letGo of letGosBeside(run, t)) if (letGo + (rise + hold + end) * fits - x > -3.6 && letGo + (rise + hold) * fits - x < 1.7) ending = 2;
+      life = showingOf(x, rise * fits, hold * fits, end * fits, ending);
+      tall = (slow ? 0.80 : 0.60) + (slow ? 0.20 : 0.40) * own(7);
+      if (slow) tall *= 0.88 + 0.12 * sway(seconds, 0.33, spike.seed * 2.1);
+    }
+    return { life, tall, n };
+  }
+  function spikeLife(run, spike, t, how) {
+    const burst = spikeBurst(run, spike, t), life = burst.life, since = sinceLetGo(run, t), closing = how && how.c > 0;
+    let pressed = ease(-3.5, -0.2, since) * (1 - ease(0.1, 1.6, since));
+    if (REAL !== null) {
+      const mAge = REAL - manualSurgeAt;
+      if (mAge >= 0 && mAge < 2.4) pressed = Math.max(pressed, ease(0, 0.25, mAge) * (1 - ease(0.6, 2.4, mAge)) * 0.85);
+    }
+    if (closing) {
+      if (how.was.life[0] <= 0.001 || how.was.n !== burst.n) { life[0] = 0; life[1] = 1; life[2] = 0; }
+      pressed *= 1 - how.c;
+    }
+    life[0] = mix(life[0], 1, pressed);
+    life[3] = mix(burst.tall, 1.12, pressed) * (1 - spike.sinks * ease(0.1, 1.6, since) * (1 - ease(3.5, 7.5, since)));
+    if (closing) {
+      const c = how.c;
+      if (how.was.life[2] > 0 || how.was.life[1] < 1) life[1] *= 1 - c;
+      else if (how.ending === 2) life[0] *= 1 - c;
+      else if (how.ending === 3) { life[1] *= 1 - c; life[0] *= 1 + 0.20 * c; }
+      else if (how.ending === 1) { life[1] *= 1 - ease(0.25, 1, c); life[2] += 0.9 * c * c; life[0] *= 1 + 0.30 * c; }
+      else { life[1] *= 1 - c; life[0] *= 1 + 0.15 * c; life[2] += 0.12 * c; }
+    }
+    if (how) { life[0] *= how.open; life[2] *= ease(0.7, 1, how.open); }
+    return life;
+  }
+  function jetShow(since, jet, seedBase) {
+    if (since <= 0) return [0, 1, 0, 1];
+    const own = k => chance(jet.seed * 3.1 + seedBase * 7.3, k, 9) + 0.5, pick = own(3);
+    const ending = pick < 0.35 ? 0 : pick < 0.70 ? 1 : pick < 0.85 ? 2 : 3;
+    const hold = [0.2 * own(5), 0.1 + 0.6 * own(5), 0.2 + 0.9 * own(5), 1.5 + 3.0 * own(5)][ending];
+    const end = [mix(0.25, 0.55, own(6)), mix(0.9, 2.4, own(6)), mix(0.5, 1.5, own(6)), mix(0.8, 1.8, own(6))][ending];
+    return [...showingOf(since, jet.quick, hold, end, ending), 1];
+  }
+  function jetLife(run, jet, t) {
+    const nat = jetShow(sinceLetGo(run, t) - jet.late, jet, lastLetGo(t));
+    if (REAL !== null) {
+      const mSince = (REAL - manualSurgeAt) * SPIKES_PACE - jet.late * 0.45 - run.delay * 0.18;
+      if (mSince > 0 && mSince < 7.0) {
+        const man = jetShow(mSince, jet, 900 + manualSurgeCount);
+        if (man[0] * man[1] > nat[0] * nat[1]) return man;
+      }
+    }
+    return nat;
+  }
+
+  const RUNS = [
+    { seam: [ 0.45, -0.05,  0.90], spikes: 5, tall: 1.00, jets: 2, tilt:  0.50, more: [[2, 'slimSmoky']] },
+    { seam: [ 0.05, -0.90,  0.45], spikes: 4, tall: 0.80, jets: 1, tilt: -0.55, cones: [[2, 0]], more: [[3, 'tallRagged']] },
+    { seam: [-0.40, -0.05,  0.90], spikes: 4, tall: 0.80, jets: 2, tilt: -0.40, cones: [[3, 1]], more: [[2, 'smallBud']] },
+    { seam: [ 0.85, -0.15,  0.50], spikes: 4, tall: 0.75, jets: 1, tilt:  0.45, cones: [[1, 2]], drop: [3] },
+    { seam: [ 0.10,  0.75,  0.65], spikes: 5, tall: 0.95, jets: 1, tilt:  0.50, cones: [[2, 3]], drop: [4] },
+    { seam: [-0.75,  0.45,  0.50], spikes: 2, tall: 0.55, jets: 0, tilt: -0.40, more: [[0, 'slightMisty']] },
+    { seam: [ 0.95,  0.35, -0.05], spikes: 4, tall: 0.85, jets: 2, tilt: -0.50, cones: [[3, 4]] },
+    { seam: [-0.98, -0.10,  0.15], spikes: 2, tall: 0.50, jets: 0, tilt:  0.35 },
+    { seam: [-0.30,  0.95,  0.05], spikes: 3, tall: 0.80, jets: 2, tilt:  0.45, more: [[1, 'bigFirm']] },
+    { seam: [ 0.50,  0.85, -0.25], spikes: 2, tall: 0.55, jets: 0, tilt: -0.35, more: [[1, 'smallSwollen']] },
+    { seam: [ 0.60,  0.60,  0.50], spikes: 3, tall: 0.90, jets: 1, tilt:  0.35, cones: [[0, 5]] },
+    { seam: [-0.70, -0.60,  0.40], spikes: 2, tall: 0.60, jets: 1, tilt: -0.40, more: [[1, 'squatPuff']] },
+    { seam: [ 0.55, -0.75, -0.30], spikes: 2, tall: 0.70, jets: 0, tilt:  0.40, cones: [[1, 6]] },
+    { open: [-0.15,  0.50,  0.85], spikes: 2, tall: 0.50, jets: 0 },
+    { open: [ 0.30,  0.90,  0.35], spikes: 1, tall: 0.50, jets: 0, more: [[0, 'mistiest']] },
+    { open: [ 0.90,  0.20,  0.40], spikes: 1, tall: 0.70, jets: 0, more: [[0, 'smallCrisp']] },
+    { open: [-0.85, -0.25,  0.50], spikes: 3, tall: 0.65, jets: 0, strewn: 0.07, splay: 1.3 },
+    { seam: [ 0.00,  0.05, -1.00], spikes: 4, tall: 1.00, jets: 2, tilt:  0.45, swept: [ 0.0,  0.0, -0.7], more: [[2, 'backStout'], [3, 'backBud']] },
+    { seam: [ 0.40,  0.45, -0.85], spikes: 3, tall: 0.80, jets: 1, tilt: -0.40, swept: [-0.5,  0.0, -1.2], more: [[1, 'backKnob']] },
+    { seam: [-0.45, -0.40, -0.80], spikes: 2, tall: 0.70, jets: 0, tilt:  0.35, swept: [ 0.4,  0.0, -1.0] },
+    { seam: [-0.80,  0.30, -0.55], spikes: 2, tall: 0.60, jets: 0, tilt: -0.40, swept: [ 0.0,  0.3, -1.0] },
+    { seam: [ 0.80, -0.20, -0.60], spikes: 3, tall: 0.85, jets: 0, tilt:  0.40, swept: [ 0.0,  0.0, -0.6], more: [[1, 'backLowSoft']] },
+    { seam: [-0.25, -0.85, -0.50], spikes: 2, tall: 0.55, jets: 0, tilt: -0.35, swept: [ 0.0,  0.0, -0.8] },
+    { open: [ 0.35, -0.45,  0.85], spikes: 2, tall: 0.60, jets: 0, strewn: 0.08, splay: 1.6 },
+    { open: [-0.30,  0.70, -0.65], spikes: 1, tall: 0.70, jets: 0, more: [[0, 'backPlume']] },
+    { open: [-0.60, -0.05, -0.80], spikes: 1, tall: 0.50, jets: 0 },
+    { open: [ 0.20, -0.60, -0.80], spikes: 1, tall: 0.60, jets: 0 },
+    { open: [-0.55,  0.80,  0.25], spikes: 2, tall: 0.55, jets: 0 }
+  ];
+  const MORE_CONES = {
+    slimSmoky:   { foot: 0.095, tall: 0.33, thins: 0.55, outline: 1.50, from: 0.50, soft: 0.35, ragged: 0.90, life: 'long'  },
+    tallRagged:  { foot: 0.135, tall: 0.37, thins: 0.85, outline: 1.25, from: 0.35, soft: 0.50, ragged: 1.20, life: 'long'  },
+    smallBud:    { foot: 0.075, tall: 0.11, thins: 0.70, outline: 1.00, from: 0.30, soft: 0.60, ragged: 0.70, life: 'brief' },
+    slightMisty: { foot: 0.085, tall: 0.20, thins: 0.90, outline: 1.15, from: 0.20, soft: 0.90, ragged: 1.00, life: 'fades' },
+    bigFirm:     { foot: 0.185, tall: 0.24, thins: 0.60, outline: 0.80, from: 0.60, soft: 0.30, ragged: 0.50, life: 'long'  },
+    smallSwollen:{ foot: 0.110, tall: 0.12, thins: 0.75, outline: 0.70, from: 0.45, soft: 0.75, ragged: 0.30, life: 'brief' },
+    squatPuff:   { foot: 0.200, tall: 0.16, thins: 1.00, outline: 0.62, from: 0.10, soft: 1.00, ragged: 0.40, life: 'fades' },
+    mistiest:    { foot: 0.150, tall: 0.32, thins: 0.85, outline: 0.90, from: 0.35, soft: 1.00, ragged: 1.30, life: 'fades' },
+    smallCrisp:  { foot: 0.070, tall: 0.17, thins: 0.50, outline: 1.35, from: 0.55, soft: 0.25, ragged: 0.60, life: 'brief' },
+    backStout:   { foot: 0.110, tall: 0.30, thins: 0.75, outline: 1.25, from: 0.35, soft: 0.60, ragged: 1.10, life: 'long',  swept: 0 },
+    backBud:     { foot: 0.070, tall: 0.12, thins: 0.65, outline: 1.00, from: 0.40, soft: 0.50, ragged: 0.50, life: 'brief' },
+    backKnob:    { foot: 0.080, tall: 0.15, thins: 0.60, outline: 0.85, from: 0.50, soft: 0.40, ragged: 0.45, life: 'brief', swept: 0 },
+    backLowSoft: { foot: 0.090, tall: 0.13, thins: 0.85, outline: 0.90, from: 0.30, soft: 0.85, ragged: 0.60, life: 'fades', swept: 0 },
+    backPlume:   { foot: 0.085, tall: 0.22, thins: 0.90, outline: 1.30, from: 0.20, soft: 0.90, ragged: 0.90, life: 'fades' }
+  };
+
+  function runsOf() {
+    const random = (i, k) => chance(i, k, 1) + 0.5;
+    let counted = 0;
+    const planted = RUNS.map((run, r) => {
+      const spikes = [], jets = [], tuft = !run.open;
+      for (let i = 0; i < run.spikes; i++) {
+        const seed = r * 17 + i;
+        const u = run.spikes > 1 ? (i + 0.15 + 0.7 * random(seed, 5)) / run.spikes * 2 - 1 : 0;
+        const tall = tuft ? run.tall * (0.22 + 0.78 * Math.exp(-Math.pow(u / 0.5, 2))) * (0.62 + 0.38 * random(seed, 6)) : run.tall * (run.strewn ? 0.35 + 0.65 * random(seed, 6) : 0.7 + 0.3 * random(seed, 6));
+        const fan = clamp((run.tilt || 0) + u * 0.85, -1.05, 1.05), shows = SPIKE_LENGTH * (0.25 + 1.0 * tall * tall);
+        const base = tuft ? 1 / Math.cos(fan) : 0;
+        const fine = !tuft || i === (r * 2 + 1) % Math.max(run.spikes, 3);
+        spikes.push({
+          x: tuft ? u * 0.085 : run.strewn ? run.strewn * (random(seed, 21) * 2 - 1) : (i - (run.spikes - 1) / 2) * RUN_STEP * 1.3,
+          y: run.strewn ? run.strewn * (random(seed, 22) * 2 - 1) : 0,
+          kind: fine ? 1 : 0, seed, own: random(seed, 14), fan, base,
+          aside: (seed % 2 ? 1 : -1) * 0.38 * (0.25 + 0.75 * random(seed, 18)),
+          loose: [0, 1, 2].map(k => (random(seed, 11 + k) - 0.5) * 2 * LOOSE),
+          length: shows,
+          root: (fine ? FINE_ROOT : SPIKE_ROOT) * (tuft ? 0.8 * (0.40 + 0.45 * tall) : (0.45 + 0.55 * tall) * 0.7),
+          sinks: 0.62 - 0.30 * tall
+        });
+      }
+      const ranked = spikes.slice().sort((a, b) => b.length - a.length), gone = (run.drop || []).map(rank => ranked[rank]);
+      ranked[0].stays = true; ranked[0].sinks = 0.10;
+      (run.cones || []).forEach(([rank, n]) => {
+        const cone = ranked[rank], own = k => (n * [0.618, 0.755, 0.570, 0.382, 0.437][k] + [0.10, 0.50, 0.30, 0.05, 0.60][k]) % 1;
+        cone.kind = 0; cone.root = 0.17 * mix(0.62, 1.0, own(0)); cone.length = 0.30 * mix(0.45, 1.0, own(1));
+        cone.cone = [mix(0.65, 1.0, own(2)), mix(0.70, 1.45, own(3)), mix(0.10, 0.55, own(4))];
+        cone.edge = [cone.cone[0], cone.cone[0]]; cone.life = 'long'; cone.sinks = 0.15;
+      });
+      (run.more || []).forEach(([rank, name]) => {
+        const cone = ranked[rank], own = MORE_CONES[name];
+        cone.kind = 0; cone.root = own.foot; cone.length = own.tall;
+        cone.cone = [own.thins, own.outline, own.from]; cone.edge = [own.soft, own.ragged];
+        cone.life = own.life; if (own.swept !== undefined) cone.swept = own.swept; cone.sinks = 0.15;
+      });
+      gone.forEach(needle => spikes.splice(spikes.indexOf(needle), 1));
+      spikes.forEach(spike => { if (spike.cone) spike.coneN = counted++; });
+      for (let j = 0; j < run.jets; j++) {
+        const seed = r * 31 + j, puff = random(seed, 19), u = random(seed, 9) * 2 - 1, fan = clamp((run.tilt || 0) + u * 0.68, -1.0, 1.0);
+        jets.push({
+          x: u * 0.068, kind: 2, seed: 500 + seed, own: random(500 + seed, 14),
+          fan, base: 0.7 / Math.cos(fan), aside: (seed % 2 ? 1 : -1) * 0.38 * random(500 + seed, 18),
+          loose: [0, 1, 2].map(k => (random(500 + seed, 11 + k) - 0.5) * 2 * LOOSE),
+          late: 1.8 * Math.pow(random(seed, 15), 1.6), quick: mix(0.30, 0.90, puff),
+          length: JET_LENGTH * mix(1.25, 0.50, puff) * (0.75 + 0.5 * random(seed, 16)) + 0.04,
+          root: JET_ROOT * mix(0.65, 1.9, puff)
+        });
+      }
+      const site = unit(run.seam || run.open);
+      return {
+        run, r, spikes, jets, delay: 4.5 * Math.pow(random(r, 41), 1.5),
+        grows: GROW_S * (1 + 0.17 * (r % 6)), turn: r * 0.31, site,
+        across: unit(cross(site, unit([chance(r, 27, 3), chance(r, 29, 5), chance(r, 31, 7) + 1e-3]))),
+        reach: 0.045 + 0.016 * run.spikes
+      };
+    });
+    NOW.mouths = new Float32Array(Math.ceil(counted / 4) * 4);
+    NOW.mouthsWas = new Float32Array(NOW.mouths.length);
+    return planted;
+  }
+
+  const PLANTED = runsOf();
+  const SETS = [].concat(...PLANTED.map(run => [{ run, all: run.spikes }, { run, all: run.jets, jets: true }])).filter(s => s.all.length);
+  const COUNTS = SETS.map(s => s.all.length);
+  const FROM = COUNTS.map((n, g) => COUNTS.slice(0, g).reduce((sum, m) => sum + m, 0));
+  const SPIKES = COUNTS.reduce((sum, m) => sum + m, 0);
+
+  function ballRound(points) {
+    if (!points.length) return [HEART[0], HEART[1], HEART[2], -1];
+    const middle = [0, 1, 2].map(k => points.reduce((sum, e) => sum + e[k], 0) / points.length);
+    return [middle[0], middle[1], middle[2], Math.max(...points.map(e => Math.hypot(e[0] - middle[0], e[1] - middle[1], e[2] - middle[2]) + (e[3] || 0))) + 0.14];
+  }
+  function crownsOf(all, skin) {
+    const sums = all.map(o => [o.at[0] / skin[0] * 2e-4, o.at[1] / skin[1] * 2e-4, o.at[2] / skin[2] * 2e-4]), rest = skin === SKIN;
+    const sx = skin[0] / SKIN[0], sy = skin[1] / SKIN[1], sz = skin[2] / SKIN[2], l = [0, 0, 0];
+    for (let p = 0; p < SKIN_PTS.length; p += 2) {
+      const q = SKIN_PTS[p];
+      if (rest) { l[0] = q[0]; l[1] = q[1]; l[2] = q[2]; } else { l[0] = q[0] * sx; l[1] = q[1] * sy; l[2] = q[2] * sz; }
+      let a = 1e9, b = 1e9, who = -1;
+      for (let i = 0; i < all.length; i++) { const f = claimBy(all[i], l); if (f < a) { b = a; a = f; who = i; } else if (f < b) b = f; }
+      const lead = Math.min(b - a, 1), w = lead * lead / Math.hypot(l[0], l[1], l[2]), sum = sums[who];
+      sum[0] += l[0] * w; sum[1] += l[1] * w; sum[2] += l[2] * w;
+    }
+    return sums.map(unit);
+  }
+  const leadOf = (all, me, l) => { let least = 1e9; for (const o of all) if (o !== me) { const f = claimBy(o, l); if (f < least) least = f; } return least - claimBy(me, l); };
+  const toward = (to, crown) => { const lies = dot(to, crown); return unit([to[0] - crown[0] * lies, to[1] - crown[1] * lies, to[2] - crown[2] * lies]); };
+  function rimAt(all, me, skin, l) {
+    let least = 1e9;
+    for (let i = 0; i < all.length; i++) { const o = all[i]; if (o !== me) { const f = claimBy(o, l); if (f < least) least = f; } }
+    let sx = 0, sy = 0, sz = 0, weight = 0;
+    for (let i = 0; i < all.length; i++) {
+      const o = all[i]; if (o === me) continue;
+      const far = Math.hypot(l[0] - o.at[0], l[1] - o.at[1], l[2] - o.at[2]) || 1, f = far - o.weight + o.off - least;
+      if (f > 0.3) continue;
+      const w = Math.exp(-f / 0.03) / far; weight += w * far; sx += w * (l[0] - o.at[0]); sy += w * (l[1] - o.at[1]); sz += w * (l[2] - o.at[2]);
+    }
+    const mine = Math.hypot(l[0] - me.at[0], l[1] - me.at[1], l[2] - me.at[2]) || 1;
+    const faces = unit([l[0] / (skin[0] * skin[0]), l[1] / (skin[1] * skin[1]), l[2] / (skin[2] * skin[2])]);
+    const grows = weight > 0 ? [sx / weight - (l[0] - me.at[0]) / mine, sy / weight - (l[1] - me.at[1]) / mine, sz / weight - (l[2] - me.at[2]) / mine] : [0, 0, 0];
+    const off = dot(grows, faces);
+    grows[0] -= faces[0] * off; grows[1] -= faces[1] * off; grows[2] -= faces[2] * off;
+    return { lead: least - (mine - me.weight + me.off), grows, steep: Math.hypot(grows[0], grows[1], grows[2]), faces };
+  }
+  function ontoRim(all, me, skin, l, steps) {
+    let rim = rimAt(all, me, skin, l);
+    for (let n = 0; n < steps; n++) {
+      const far = clamp(rim.lead / Math.max(rim.steep, 0.25), -0.15, 0.15) / Math.max(rim.steep, 0.05);
+      l = skinAt([l[0] - rim.grows[0] * far, l[1] - rim.grows[1] * far, l[2] - rim.grows[2] * far], skin);
+      rim = rimAt(all, me, skin, l);
+    }
+    rim.l = l; return rim;
+  }
+  function rimOf(all, me, skin, crown, way, steps) {
+    const from = 0.6 * clamp(leadOf(all, me, skinAt(crown, skin)) / 0.9, 0, Math.PI) + 0.03, c0 = Math.cos(from), s0 = Math.sin(from);
+    let l = skinAt([crown[0] * c0 + way[0] * s0, crown[1] * c0 + way[1] * s0, crown[2] * c0 + way[2] * s0], skin), rim = rimAt(all, me, skin, l);
+    for (let n = 0; n < steps; n++) {
+      const far = Math.hypot(l[0], l[1], l[2]), lies = (l[0] * crown[0] + l[1] * crown[1] + l[2] * crown[2]) / far;
+      const out = unit([l[0] / far * lies - crown[0], l[1] / far * lies - crown[1], l[2] / far * lies - crown[2]]), pull = 0.7 / Math.max(rim.steep, 0.1);
+      const goes = [out[0] - rim.grows[0] * pull, out[1] - rim.grows[1] * pull, out[2] - rim.grows[2] * pull], long = Math.hypot(goes[0], goes[1], goes[2]) || 1;
+      const falls = -dot(rim.grows, goes) / long, step = clamp(rim.lead / Math.max(falls, 0.25), -0.2, 0.2) / long;
+      l = skinAt([l[0] + goes[0] * step, l[1] + goes[1] * step, l[2] + goes[2] * step], skin);
+      rim = rimAt(all, me, skin, l);
+    }
+    rim.l = l; return rim;
+  }
+
+  const comesTo = x => { let lo = 0, hi = 0.62; for (let n = 0; n < 40; n++) { const u = (lo + hi) / 2; if (ease(0, 0.62, u) < x) lo = u; else hi = u; } return lo * CHANGE; };
+  const SHOWS_AFTER = comesTo(UNSEEN), GIVEN_AFTER = comesTo(UNSEEN + 0.35 * (1 - UNSEEN));
+  const LEAVES_AFTER = 0.38 * CHANGE, CLOSED_AFTER = LEAVES_AFTER + 0.6 * 0.62 * CHANGE;
+  let BOUND_TO = 0, BOUND_NEXT = 0;
+  const lastOf = r => BOUND[r][BOUND[r].length - 1];
+  const stretchAt = (r, t) => { const list = BOUND[r]; let n = list.length - 1; while (n > 0 && list[n].from > t) n--; return list[n]; };
+  const seatsCounted = () => { const many = mix(SEATS, 2, clamp(LOOK.size, 0, 1)), full = Math.floor(many); return full + (ease(0.35, 0.65, many - full) >= 0.5 ? 1 : 0); };
+
+  function holderOf(site, T) {
+    const body = bodyAtRest(T), l = skinAt(site, SKIN), counted = seatsCounted();
+    for (const [grown, stays] of [[0.3, 8], [0.3, 0], [0, 0]]) {
+      let best = null, least = 1e9;
+      for (const o of body) { if (o.v.k >= counted || T + stays >= leavesAt(o.v) || o.has < grown) continue; const f = claimBy(o, l); if (f < least) { least = f; best = o.v; } }
+      if (best) return best;
+    }
+    return body.length ? body[0].v : null;
+  }
+  function bindRun(r, v, T, from) {
+    const planted = PLANTED[r], site = planted.site, body = bodyAtRest(T), crowns = crownsOf(body, SKIN), i = body.findIndex(o => o.v === v);
+    const stretch = { from, v, closes: null, next: null, seat: skinAt(site, SKIN), offset: [0, 0, 0] };
+    if (i >= 0 && planted.run.open) {
+      const me = body[i], crown = crowns[i];
+      for (const share of [1, 0.75, 0.5, 0.3, 0.15]) {
+        const offset = site.map((x, c) => (x - crown[c]) * share);
+        if (leadOf(body, me, skinAt(unit([crown[0] + offset[0], crown[1] + offset[1], crown[2] + offset[2]]), SKIN)) >= 0.10) { stretch.offset = offset; break; }
+      }
+    } else if (i >= 0) {
+      const me = body[i], crown = crowns[i], lies = dot(site, crown);
+      const first = Math.hypot(site[0] - crown[0] * lies, site[1] - crown[1] * lies, site[2] - crown[2] * lies) > 0.15 ? toward(site, crown) : toward(planted.across, crown), side = cross(crown, first);
+      const others = [];
+      BOUND.forEach((list, q) => {
+        if (q === r || PLANTED[q].run.open || !list.length) return;
+        const theirs = list[list.length - 1], live = PLANTED[q].live;
+        if (body.some(o => o.v === theirs.v)) others.push([live && live.s === theirs ? live.p : theirs.seat, PLANTED[q].reach]);
+      });
+      let most = -1e9;
+      for (let n = 0; n < 19 && most < 0; n++) {
+        const turn = Math.ceil(n / 2) * 0.35 * (n % 2 ? 1 : -1) * (r % 2 ? 1 : -1), c = Math.cos(turn), s = Math.sin(turn);
+        const way = [first[0] * c + side[0] * s, first[1] * c + side[1] * s, first[2] * c + side[2] * s], seat = ontoRim(body, me, SKIN, rimOf(body, me, SKIN, crown, way, 12).l, 3);
+        let clear = 0;
+        for (const [l, reach] of others) clear = Math.min(clear, Math.hypot(seat.l[0] - l[0], seat.l[1] - l[1], seat.l[2] - l[2]) - reach - planted.reach);
+        if (Math.abs(seat.lead) > 0.03 || seat.steep < 0.3) clear -= 1;
+        if (clear > most) { most = clear; stretch.seat = seat.l; }
+      }
+    }
+    BOUND[r].push(stretch);
+  }
+  function boundUntil(T) {
+    kept();
+    if (!BOUND) { BOUND = PLANTED.map(() => []); PLANTED.forEach(p => { p.live = null; }); PLANTED.forEach((p, r) => bindRun(r, holderOf(p.site, 0), 0, -1e9)); BOUND_TO = 0; BOUND_NEXT = 0; }
+    if (T < BOUND_NEXT) return;
+    const counted = seatsCounted(), events = []; let next = 1e9;
+    for (let k = 0; k < counted; k++) for (let n = 1; ; n++) {
+      const change = changeAt(k, n);
+      [SHOWS_AFTER, GIVEN_AFTER, LEAVES_AFTER, CLOSED_AFTER].forEach((after, kind) => { const at = change + after; if (at > T) next = Math.min(next, at); else if (at > BOUND_TO) events.push({ at, kind, k, n, change }); });
+      if (change > T) break;
+    }
+    events.sort((a, b) => a.at - b.at || a.k - b.k);
+    for (const e of events) {
+      const comes = volume(e.k, e.n), goes = volume(e.k, e.n - 1);
+      if (e.kind === 0) {
+        const lies = placed(comes, e.change + GIVEN_AFTER, SKIN).way, near = r => dot(PLANTED[r].site, lies);
+        const free = PLANTED.map((_, r) => r).filter(r => !PLANTED[r].run.open && !lastOf(r).closes).sort((a, b) => near(b) - near(a));
+        const has = new Map(); free.forEach(r => has.set(lastOf(r).v, (has.get(lastOf(r).v) || 0) + 1));
+        let take = 2 + Math.floor(3 * oneIn(comes.who, 7, 3));
+        for (const r of free) {
+          if (!take || near(r) < 0.45) break;
+          const s = lastOf(r);
+          if (has.get(s.v) <= 1) continue;
+          has.set(s.v, has.get(s.v) - 1); s.closes = [e.at, e.change + GIVEN_AFTER]; s.next = comes; take--;
+        }
+      } else if (e.kind === 1) {
+        PLANTED.forEach((_, r) => { if (lastOf(r).next === comes) bindRun(r, comes, e.at, e.at); });
+      } else if (e.kind === 2) {
+        PLANTED.forEach((_, r) => { const s = lastOf(r); if (s.v === goes && !s.closes) s.closes = [e.at, e.change + CLOSED_AFTER]; });
+      } else {
+        PLANTED.forEach((planted, r) => { const s = lastOf(r); if (s.v === goes && s.closes && !s.next) bindRun(r, holderOf(planted.site, e.at), e.at, e.at); });
+      }
+    }
+    BOUND_TO = Math.max(BOUND_TO, T); BOUND_NEXT = next;
+  }
+  const onSeam = rim => (1 - ease(0.03, 0.12, Math.abs(rim.lead))) * ease(0.04, 0.14, rim.steep);
+  function howOf(spike, s, t) {
+    const pace = MASSES_PACE / SPIKES_PACE, how = { c: 0, ending: 2, at: 1e9, open: 1, opened: -1e9, was: null };
+    if (s.from > -1e8) {
+      if (!s.opens) s.opens = {};
+      let o = s.opens[spike.seed];
+      if (!o) { const own = k => oneIn(spike.seed * 1.9 + 0.7, s.from, k); o = s.opens[spike.seed] = [0.1 + 2.4 * Math.pow(own(1), 1.5), (0.45 + 1.3 * own(2) * own(2)) * (spike.cone ? 1.4 : 1)]; }
+      how.open = ease(s.from + o[0] * pace, s.from + (o[0] + o[1]) * pace, t); how.opened = s.from + (o[0] + o[1]) * pace;
+    }
+    if (s.closes) {
+      const [start, until] = s.closes;
+      if (!s.ends) s.ends = {};
+      let e = s.ends[spike.seed];
+      if (!e) {
+        const own = k => oneIn(spike.seed * 1.7 + 0.3, start, k), pick = own(3);
+        const ending = spike.cone ? (pick < 0.5 ? 2 : 3) : pick < 0.28 ? 0 : pick < 0.55 ? 1 : pick < 0.86 ? 2 : 3;
+        e = s.ends[spike.seed] = [ending, start + 0.6 * (until - start) * own(1), [mix(0.25, 0.60, own(6)), mix(0.9, 2.6, own(6)), mix(0.5, 2.2, own(6)), mix(1.0, 3.0, own(6))][ending] * (spike.cone ? 1.4 : 1)];
+      }
+      how.ending = e[0]; how.at = e[1]; how.c = ease(how.at, Math.min(how.at + e[2] * pace, until), t);
+    }
+    return how;
+  }
+  const asThen = (then, t, ask) => { const keep = REAL; if (REAL !== null) REAL -= (t - then) / MASSES_PACE; const was = ask(); REAL = keep; return was; };
+
+  function spikesAt(t, roots, tips, balls) {
+    boundUntil(t);
+    const all = NOW.here, skin = NOW.skin, crowns = crownsOf(all, skin), n = lastLetGo(t);
+    const fromCreases = (l, me) => {
+      const own = claimBy(me, l), far = [];
+      for (const o of all) if (o !== me) far.push((claimBy(o, l) - own) / 2);
+      if (!far.length) return 1;
+      const least = Math.min(...far);
+      return least > 1e-5 ? least * Math.pow(far.reduce((sum, f) => sum + Math.pow(least / f, 8), 0), -1 / 8) : least;
+    };
+    const stands = PLANTED.map((planted, r) => {
+      let s = stretchAt(r, t), i = all.findIndex(o => o.v === s.v), rim = null;
+      if (i >= 0 && !planted.run.open) {
+        const carried = () => {
+          let live = planted.live;
+          if (!live || live.s !== s || t < live.t || t - live.t > 2) live = planted.live = { s, p: s.seat, t, sure: 0, fresh: true };
+          const stood = [live.p[0] * skin[0] / SKIN[0], live.p[1] * skin[1] / SKIN[1], live.p[2] * skin[2] / SKIN[2]];
+          const rim = ontoRim(all, all[i], skin, stood, live.fresh ? 8 : 2);
+          live.stood = stood; live.may = live.fresh ? 1e9 : 3.4 * (t - live.t);
+          live.sure = live.fresh ? onSeam(rim) : Math.min(onSeam(rim), live.sure + (t - live.t) / 0.8);
+          live.fresh = false; live.t = t;
+          return rim;
+        };
+        rim = carried();
+        if (planted.live.sure < 0.02 && t - s.from > 1 && !s.closes && s === lastOf(r)) {
+          bindRun(r, t + 8 < leavesAt(s.v) ? s.v : holderOf(planted.site, t), t, t);
+          s = lastOf(r); i = all.findIndex(o => o.v === s.v);
+          if (i >= 0) rim = carried();
+        }
+      }
+      if (i < 0) return null;
+      const me = all[i], crown = crowns[i], how = planted.spikes.map(spike => howOf(spike, s, t));
+      let least = 1, most = 0, opened = -1e9;
+      for (const h of how) { least = Math.min(least, h.c); most = Math.max(most, h.open); opened = Math.max(opened, h.opened); }
+      let jets = (LET_GOS[n] >= opened || (REAL !== null && REAL - manualSurgeAt < 7.0)) && (!s.closes || LET_GOS[n] < s.closes[0]) ? 1 : 0;
+      if (s.closes) jets *= 1 - ease(s.closes[0], s.closes[0] + 0.15 * (s.closes[1] - s.closes[0]), t);
+      const stand = { s, me, crown, how, jets, alive: 1, weight: 0 };
+      if (!planted.run.open) {
+        stand.alive = ease(0, 0.05, leadOf(all, me, skinAt(crown, skin))) * planted.live.sure;
+        stand.rim = rim; stand.weight = stand.alive * (1 - least) * most;
+      }
+      return stand;
+    });
+    for (let pass = 0; pass < 3; pass++) {
+      const moves = stands.map(() => [0, 0, 0]);
+      for (let i = 0; i < stands.length; i++) for (let j = i + 1; j < stands.length; j++) {
+        const a = stands[i], b = stands[j];
+        if (!a || !b || !(a.weight * b.weight > 0)) continue;
+        const gap = [a.rim.l[0] - b.rim.l[0], a.rim.l[1] - b.rim.l[1], a.rim.l[2] - b.rim.l[2]];
+        const far = Math.hypot(gap[0], gap[1], gap[2]), room = PLANTED[i].reach + PLANTED[j].reach;
+        if (far >= room) continue;
+        const push = 0.5 * (room - far) * a.weight * b.weight, way = far > 1e-4 ? gap.map(x => x / far) : unit(cross(a.rim.faces, a.rim.grows));
+        for (let c = 0; c < 3; c++) { moves[i][c] += way[c] * push; moves[j][c] -= way[c] * push; }
+      }
+      stands.forEach((a, i) => { const mv = moves[i]; if (a && a.rim && (mv[0] || mv[1] || mv[2])) a.rim = ontoRim(all, a.me, skin, skinAt([a.rim.l[0] + mv[0], a.rim.l[1] + mv[1], a.rim.l[2] + mv[2]], skin), 2); });
+    }
+    stands.forEach((a, i) => {
+      if (!a || !a.rim) return;
+      const live = PLANTED[i].live, stood = live.stood, went = Math.hypot(a.rim.l[0] - stood[0], a.rim.l[1] - stood[1], a.rim.l[2] - stood[2]);
+      if (went > live.may) { const l = skinAt([0, 1, 2].map(c => stood[c] + (a.rim.l[c] - stood[c]) * live.may / went), skin); a.rim = rimAt(all, a.me, skin, l); a.rim.l = l; a.rim.behind = true; }
+      live.p = [a.rim.l[0] * SKIN[0] / skin[0], a.rim.l[1] * SKIN[1] / skin[1], a.rim.l[2] * SKIN[2] / skin[2]];
+      const runs = unit(cross(a.rim.faces, a.rim.grows)), had = live.runs, turn = live.may / 3.4 * 6;
+      if (!had || turn > 3) live.runs = runs;
+      else {
+        const lies = clamp(dot(had, runs), -1, 1), angle = Math.acos(lies);
+        if (angle <= turn) live.runs = runs;
+        else {
+          let aside = [runs[0] - had[0] * lies, runs[1] - had[1] * lies, runs[2] - had[2] * lies];
+          if (Math.hypot(aside[0], aside[1], aside[2]) < 1e-6) aside = cross(a.rim.faces, had);
+          aside = unit(aside); const c = Math.cos(turn), sn = Math.sin(turn), off = [0, 1, 2].map(k => had[k] * c + aside[k] * sn), out = dot(off, a.rim.faces);
+          live.runs = unit([off[0] - a.rim.faces[0] * out, off[1] - a.rim.faces[1] * out, off[2] - a.rim.faces[2] * out]);
+        }
+      }
+      a.runs = live.runs;
+    });
+    SETS.forEach((set, g) => {
+      const ends = [], planted = set.run, run = planted.run, stand = stands[planted.r], open = !!run.open;
+      if (!stand) { roots.fill(0, FROM[g] * 4, (FROM[g] + set.all.length) * 4); tips.fill(0, FROM[g] * 4, (FROM[g] + set.all.length) * 4); balls.set(ballRound(ends), g * 4); return; }
+      const { me, crown, s } = stand, a = me.list;
+      let floor, mid = null;
+      if (open) {
+        const middle = unit([crown[0] + s.offset[0], crown[1] + s.offset[1], crown[2] + s.offset[2]]), across = unit(cross(middle, planted.across)), along_ = cross(across, middle);
+        mid = skinAt(middle, skin);
+        floor = (x, i) => { const y = set.all[i].y || 0; return { l: skinAt([0, 1, 2].map(k => middle[k] * Math.cos(x) * Math.cos(y) + along_[k] * Math.sin(x) * Math.cos(y) + across[k] * Math.sin(y)), skin) }; };
+      } else {
+        const rim = stand.rim, runs = stand.runs;
+        floor = x => ontoRim(all, me, skin, skinAt([rim.l[0] + runs[0] * x * 0.75, rim.l[1] + runs[1] * x * 0.75, rim.l[2] + runs[2] * x * 0.75], skin), rim.behind ? 0 : 2);
+      }
+      set.all.forEach((spike, i) => {
+        const at = (FROM[g] + i) * 4;
+        const seat = floor(spike.x, i), l = seat.l;
+        const theirs = open ? ease(-0.07, 0.03, leadOf(all, me, l)) : onSeam(seat);
+        let life;
+        if (set.jets) { life = jetLife(planted, spike, t); life[0] *= stand.jets; }
+        else {
+          const how = stand.how[i];
+          if (how.c > 0) how.was = asThen(how.at, t, () => spikeBurst(planted, spike, how.at));
+          life = spikeLife(planted, spike, t, how);
+        }
+        const up = life[0] * theirs * stand.alive, shows = life[1], left = life[2];
+        if (up <= 0.001 || shows <= 0.003) { roots.fill(0, at, at + 4); tips.fill(0, at, at + 4); return; }
+        const root = spike.root * (set.jets ? ease(0, 0.25, up) : Math.sqrt(Math.min(up, 1))) * (0.4 + 0.6 * shows) * (1 - 0.5 * Math.min(left, 1));
+        const far = Math.hypot(l[0], l[1], l[2]), rise = open ? NOW.more[a * 4] * 0.8 * (1 - Math.pow(1 - Math.min(fromCreases(l, me) / NOW.round, 1), 3)) : 0;
+        const footIn = l.map(v => v * (far + rise - root * 0.6) / far);
+        const oa = unit(l.map((v, k) => v - me.at[k] * 0.6));
+        let aim;
+        if (open) {
+          const away = [0, 1, 2].map(k => l[k] - mid[k]), gap = Math.hypot(away[0], away[1], away[2]) || 1;
+          aim = unit([0, 1, 2].map(k => 2 * oa[k] + spike.loose[k] + away[k] / gap * (run.splay || SPLAY_ALONG) * Math.min(1, gap / (run.strewn ? 0.05 : 0.22))));
+        } else {
+          let least = 1e9; for (const o of all) if (o !== me) least = Math.min(least, claimBy(o, l));
+          const sum = [0, 0, 0];
+          for (const o of all) if (o !== me) { const w = Math.exp(-(claimBy(o, l) - least) / 0.05), way = unit(l.map((v, k) => v - o.at[k] * 0.6)); for (let k = 0; k < 3; k++) sum[k] += way[k] * w; }
+          const ob = unit(sum), out = unit([0, 1, 2].map(k => oa[k] + ob[k]));
+          const seam = cross(seat.faces, seat.grows), lie = dot(seam, out);
+          const runs = unit(seam.map((v, k) => v - out[k] * lie)), over = cross(out, runs);
+          const cf = Math.cos(spike.fan), sf = Math.sin(spike.fan), ca = Math.cos(spike.aside), sd = Math.sin(spike.aside);
+          aim = unit([0, 1, 2].map(k => ca * (cf * out[k] + sf * runs[k]) + sd * over[k] + spike.loose[k] * 0.4));
+        }
+        if (run.swept) { const to = turnedBack(run.swept), fr = set.jets ? 2 : spike.swept !== undefined ? spike.swept : 1; aim = unit(aim.map((v, k) => v + to[k] * fr)); }
+        const way = turnedOut(aim);
+        const deep = open ? 0 : NOW.more[a * 4] + 0.05, whole = (spike.base || 0) * deep + spike.length * life[3];
+        if (spike.cone) {
+          NOW.mouths[spike.coneN] = clamp((spike.base || 0) * deep / Math.max(whole * up, 1e-4), 0, 0.8);
+          const deepWas = open ? 0 : NOW.was[a] + 0.05;
+          NOW.mouthsWas[spike.coneN] = clamp((spike.base || 0) * deepWas / Math.max(((spike.base || 0) * deepWas + spike.length * life[3]) * up, 1e-4), 0, 0.8);
+        }
+        const foot = along(outside(footIn), way, whole * left);
+        const tip = along(foot, way, whole * up + 0.001);
+        roots.set([foot[0], foot[1], foot[2], root], at);
+        tips.set([tip[0], tip[1], tip[2], shows], at);
+        ends.push([foot[0], foot[1], foot[2], root], tip);
+      });
+      balls.set(ballRound(ends), g * 4);
+    });
+    const H = NOW.hand;
+    if (H[0] !== 1 || H[4] !== 1 || H[8] !== 1) {
+      const byHand = (list, n) => {
+        for (let j = 0; j < n; j++) {
+          const x = list[j * 4] - HEART[0], y = list[j * 4 + 1] - HEART[1], z = list[j * 4 + 2] - HEART[2];
+          list[j * 4] = HEART[0] + H[0] * x + H[1] * y + H[2] * z;
+          list[j * 4 + 1] = HEART[1] + H[3] * x + H[4] * y + H[5] * z;
+          list[j * 4 + 2] = HEART[2] + H[6] * x + H[7] * y + H[8] * z;
+        }
+      };
+      byHand(roots, SPIKES); byHand(tips, SPIKES); byHand(balls, SETS.length);
+    }
+  }
+
+  // ---------- Internal Sheet Lightning Manager ----------
+  const flashes = [
+    { pos: [0, 0.62, 0], t0: -10, dur: 0.6, seed: 1, strength: 0 },
+    { pos: [0, 0.62, 0], t0: -10, dur: 0.6, seed: 2, strength: 0 }
+  ];
+  let flashSlot = 0, nextAutoFlash = 4.0;
+  const flashUniform = new Float32Array(8);
+
+  function spawnFlash(worldPos, nowSec, strength) {
+    const slot = flashes[flashSlot];
+    flashSlot = (flashSlot + 1) % 2;
+    // Convert worldPos into cloud-own space so flash rotates with the cloud
+    const H = NOW.hand;
+    const dx = worldPos[0] - HEART[0], dy = worldPos[1] - HEART[1], dz = worldPos[2] - HEART[2];
+    slot.pos = [
+      HEART[0] + H[0] * dx + H[3] * dy + H[6] * dz,
+      HEART[1] + H[1] * dx + H[4] * dy + H[7] * dz,
+      HEART[2] + H[2] * dx + H[5] * dy + H[8] * dz
+    ];
+    slot.t0 = nowSec;
+    slot.dur = 0.45 + Math.random() * 0.40;
+    slot.seed = Math.random() * 100;
+    slot.strength = strength || 1.0;
+  }
+
+  function stepFlashes(nowSec) {
+    if (LOOK.lightning > 0.005) {
+      if (nowSec >= nextAutoFlash) {
+        // Pick a spot inside an active lobe
+        const idx = Math.floor(Math.random() * NOW.activeCount);
+        const l = [
+          NOW.packedSeeds[idx * 4] + (Math.random() - 0.5) * 0.32,
+          NOW.packedSeeds[idx * 4 + 1] + (Math.random() - 0.5) * 0.32,
+          NOW.packedSeeds[idx * 4 + 2] + (Math.random() - 0.5) * 0.32
+        ];
+        const wp = outside(l);
+        const H = NOW.hand;
+        const dx = wp[0] - HEART[0], dy = wp[1] - HEART[1], dz = wp[2] - HEART[2];
+        const worldPos = [
+          HEART[0] + H[0] * dx + H[1] * dy + H[2] * dz,
+          HEART[1] + H[3] * dx + H[4] * dy + H[5] * dz,
+          HEART[2] + H[6] * dx + H[7] * dy + H[8] * dz
+        ];
+        spawnFlash(worldPos, nowSec, 0.7 + 0.5 * LOOK.lightning);
+        const avgGap = mix(11.0, 1.3, Math.pow(LOOK.lightning, 0.75));
+        nextAutoFlash = nowSec + avgGap * (0.45 + Math.random() * 1.15);
+      }
+    } else {
+      nextAutoFlash = nowSec + 1.5;
+    }
+
+    for (let i = 0; i < 2; i++) {
+      const f = flashes[i];
+      const age = nowSec - f.t0;
+      let val = 0;
+      if (age >= 0 && age < f.dur) {
+        const u = age / f.dur;
+        // Multi-pulse realistic internal storm flicker
+        const p1 = Math.exp(-Math.pow((u - 0.08) / 0.07, 2));
+        const p2 = 0.85 * Math.exp(-Math.pow((u - 0.28) / 0.11, 2));
+        const p3 = 0.45 * Math.exp(-Math.pow((u - 0.56) / 0.18, 2));
+        val = (p1 + p2 + p3) * (1 - ease(0.65, 1.0, u)) * f.strength;
+      }
+      flashUniform[i * 4] = f.pos[0];
+      flashUniform[i * 4 + 1] = f.pos[1];
+      flashUniform[i * 4 + 2] = f.pos[2];
+      flashUniform[i * 4 + 3] = val;
+    }
+  }
+
+  // ---------- Start WebGL2 Engine ----------
+  function start(canvas, onStats) {
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+    if (!gl) {
+      document.body.style.background = SKY.page;
+      alert('WebGL 2 is required to view this cloud.');
+      return null;
+    }
+
+    const COVER = `#version 300 es
+      in vec2 corner;
+      void main() { gl_Position = vec4(corner, 0.0, 1.0); }`;
+
+    function makeProgram(fragSrc) {
+      const p = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, COVER], [gl.FRAGMENT_SHADER, fragSrc]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      gl.bindAttribLocation(p, 0, 'corner');
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    // 64^3 3D Noise Generator
+    const PATTERN_SRC = `#version 300 es
+      precision highp float; precision highp int;
+      uniform float slice;
+      out vec4 result;
+      vec3 scatter(ivec3 cell, int repeat) {
+        cell = (cell + repeat * 4) % repeat;
+        uvec3 x = uvec3(cell) + uint(repeat) * 7919u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        x = ((x >> 8u) ^ x.yzx) * 1103515245u;
+        return vec3(x) * (1.0 / 4294967295.0);
+      }
+      float bumps(vec3 p, int repeat) {
+        p *= float(repeat);
+        ivec3 cell = ivec3(floor(p)); vec3 f = fract(p);
+        float nearest = 1.0;
+        for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec3 r = vec3(i, j, k) + scatter(cell + ivec3(i, j, k), repeat) - f;
+          nearest = min(nearest, dot(r, r));
+        }
+        return clamp(1.0 - nearest, 0.0, 1.0);
+      }
+      float rolling(vec3 p, int repeat) {
+        p *= float(repeat);
+        ivec3 c = ivec3(floor(p)); vec3 f = fract(p);
+        vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        float n[8];
+        for (int k = 0; k < 2; k++) for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++)
+          n[i + 2 * j + 4 * k] = dot(scatter(c + ivec3(i, j, k), repeat) * 2.0 - 1.0, f - vec3(i, j, k));
+        return mix(mix(mix(n[0], n[1], u.x), mix(n[2], n[3], u.x), u.y),
+                   mix(mix(n[4], n[5], u.x), mix(n[6], n[7], u.x), u.y), u.z);
+      }
+      float bumpLayers(vec3 p, int r) { return bumps(p, r) * 0.625 + bumps(p, r * 2) * 0.25 + bumps(p, r * 4) * 0.125; }
+      float rollingLayers(vec3 p, int r) { return rolling(p, r) + rolling(p, r * 2) * 0.5 + rolling(p, r * 4) * 0.25; }
+      void main() {
+        vec3 p = vec3(gl_FragCoord.xy / float(${NOISE_SIZE}), slice);
+        float large = bumpLayers(p, 3);
+        float swell = abs(rollingLayers(p, 3));
+        result.r = large + swell * (1.0 - large);
+        result.g = bumpLayers(p, 7);
+        result.b = bumps(p, 14) * 0.65 + bumps(p, 24) * 0.35;
+        result.a = rollingLayers(p, 6) * 0.5 + 0.5;
+      }`;
+
+    const num = n => n.toFixed(4);
+
+    // Pass 1: Upgraded Volumetric Raymarcher (Quarter-Res Interleaved)
+    const CLOUD_SRC = `#version 300 es
+      precision highp float; precision highp sampler3D; precision highp sampler2D;
+
+      const int SETS = ${SETS.length};
+      const int SPIKES = ${SPIKES};
+      const int MAX_SEEDS = ${NSEED};
+      const int LENSES = ${LENSES};
+      const int COUNT[SETS] = int[SETS](${COUNTS.join(', ')});
+      const int FROM[SETS]  = int[SETS](${FROM.join(', ')});
+      const vec3 CONE[SPIKES] = vec3[SPIKES](${[].concat(...SETS.map(s => s.all.map(sp => sp.cone ? `vec3(${sp.cone.map(num).join(',')})` : 'vec3(0.0)'))).join(',')});
+      const vec2 EDGE[SPIKES] = vec2[SPIKES](${[].concat(...SETS.map(s => s.all.map(sp => sp.cone ? `vec2(${sp.edge.map(num).join(',')})` : 'vec2(0.0)'))).join(',')});
+      const int CONE_N[SPIKES] = int[SPIKES](${[].concat(...SETS.map(s => s.all.map(sp => sp.cone ? sp.coneN : 0))).join(',')});
+      const float KIND[SPIKES] = float[SPIKES](${[].concat(...SETS.map(s => s.all.map(sp => sp.kind + '.0'))).join(',')});
+
+      uniform sampler3D pattern;
+      uniform sampler2D spikeTable;
+      uniform vec2 fullFrame;
+      uniform vec2 subOffset;
+      uniform float zoom;
+      uniform float time;
+      uniform float tick;
+
+      uniform vec4 setBall[SETS];
+      uniform vec4 mouth[${NOW.mouths.length / 4}];
+      uniform vec4 mouthWas[${NOW.mouths.length / 4}];
+
+      uniform mat3 turned;
+      uniform mat3 hand;
+      uniform vec4 skin;
+      uniform int activeSeeds;
+      uniform vec4 seed[MAX_SEEDS];
+      uniform vec4 seedMore[MAX_SEEDS];
+      uniform vec4 seedLife[MAX_SEEDS];
+      uniform float roundNow;
+      uniform vec4 lensAt[LENSES];
+      uniform vec4 lensLine[LENSES];
+      uniform vec4 lensMore[LENSES];
+      uniform vec4 lensSide[LENSES];
+      uniform vec4 creaseNow;
+      uniform vec3 creaseSide;
+      uniform vec4 bendNow;
+
+      uniform vec3 SKY_TOP, SKY_BOTTOM, SUN_LIGHT, SKY_LIGHT;
+      uniform float REST, VOLUMES, MIST, SEAM, CURL, darkBelow, surgeMist;
+      uniform vec4 flashPos[2]; // .xyz in cloud-own space, .w = intensity
+
+      out vec4 result;
+
+      const vec3 HEART = vec3(${HEART.map(num)});
+      const vec3 EYE = vec3(${EYE.map(num)});
+      const vec3 LOOK_AT = vec3(${LOOK_AT.map(num)});
+      const float VIEW_WIDTH = ${num(VIEW_WIDTH)};
+      const vec3 SUN_FROM = vec3(${SKY.sunFrom.map(num)});
+      const float CRISP = ${num(CRISP)};
+      const float DARK = ${num(DARK)};
+      const float KICK = ${num(KICK)};
+      const float CREASE_DARK = ${num(CREASE_DARK)};
+      const float BEND = ${num(BEND)};
+      const float TIGHT = 0.08;
+      const float LENS_MELT = 0.14;
+      const float CALM_BILLOW = 0.15;
+      const float CALM_GRAIN = 0.30;
+      const float CALM_SWELL = 1.6;
+      const float CALM_SOFT = 0.30;
+      const float CALM_CREASE = 0.6;
+      const float SPIKE_JOIN = ${num(SPIKE_JOIN)};
+      const float FINE_JOIN = ${num(FINE_JOIN)};
+      const float JET_JOIN = ${num(JET_JOIN)};
+      const float EXPOSED = ${num(EXPOSED)};
+      const float CONE_SOFT = 0.40;
+      const float CONE_FLARE = 1.5;
+      const float CONE_MOUTH = 0.50;
+      const vec2 CONE_LIT = vec2(0.20, 0.40);
+      const float VAPOUR = ${num(VAPOUR)};
+      const float VAPOUR_FROM = ${num(VAPOUR_FROM)};
+      const float FRAY = ${num(FRAY)};
+      const float REACH = 0.38;
+      const float NEAR_A_SET = 0.18;
+      const float SEAM_PARTS = 0.7;
+      const float THICKNESS = 26.0;
+      const vec4 LEVEL = vec4(0.75, 0.70, 0.70, 0.50);
+      const float TURNOVER = 44.0;
+      const float BILLOW = ${num(BILLOW)};
+      const float GRAIN = ${num(GRAIN)};
+      const float UNDULATE = ${num(UNDULATE)};
+
+      #define MIST_MORE  clamp(2.0 * MIST - 1.0, 0.0, 1.0)
+      #define MIST_HIGH  (mix(0.14, 0.25, MIST_MORE) * (1.0 + 0.42 * surgeMist))
+      #define MIST_WIDE  (mix(0.18, 0.27, MIST_MORE) * (1.0 + 0.25 * surgeMist))
+      #define MIST_THICK mix(12.0, 20.0, MIST_MORE)
+
+      float bodyEdge, spikeEdge, creaseGap, seamGap, seamGrown, crownEdge;
+      float calmHere, lensHere, vapourHere, mistPair, softHere;
+      float spikeGirth, spikeSharp, spikeJet, spikeShows, spikeAlong, spikeWisp, clearAir, mouthWasHere;
+      vec3 spikeSide, spikeCone, outHere, lobeMidHere;
+      vec2 coneEdge;
+
+      vec3 own(vec3 p) { return HEART + hand * (p - HEART); }
+      vec3 bent(vec3 p) {
+        vec3 q = p - HEART;
+        return p + BEND * sin(q.yzx * 2.3 + bendNow.xyz) + BEND * 0.35 * sin(q.zxy * 5.1 + bendNow.yzw);
+      }
+      float join(float a, float b, float k) {
+        float h = max(k - abs(a - b), 0.0) / k;
+        return min(a, b) - h * h * k * 0.25;
+      }
+
+      // Curving, wind-sheared vapour jets & soft cones
+      float spikeDist(vec3 p, vec4 root, vec3 tip, float kind, vec3 cone, float leaves, out vec3 away, out float girth, out float h) {
+        vec3 line = tip - root.xyz;
+        float len2 = max(dot(line, line), 1e-6);
+        vec3 rel = p - root.xyz;
+        float h0 = clamp(dot(rel, line) / len2, 0.0, 1.0);
+
+        if (CURL > 0.005 && (kind > 1.5 || cone.x > 0.0)) {
+          float bendAmt = h0 * h0 * CURL * (kind > 1.5 ? 0.16 : 0.08 * cone.x);
+          vec3 axis = line * inversesqrt(len2);
+          vec3 perpA = normalize(cross(axis, abs(axis.y) < 0.85 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+          vec3 perpB = cross(axis, perpA);
+          float ph = dot(root.xyz, vec3(7.1, 11.3, 5.7)) + time * (kind > 1.5 ? 1.15 : 0.45);
+          vec3 shear = perpA * (sin(ph + h0 * 2.6) * 0.7 + 0.35) + perpB * cos(ph * 0.85 + h0 * 2.1);
+          p -= shear * bendAmt;
+          rel = p - root.xyz;
+        }
+
+        h = clamp(dot(rel, line) / len2, 0.0, 1.0);
+        float taper = kind > 1.5 ? 0.40 + 0.60 * (1.0 - h) : mix(pow(1.0 - h, 1.25), pow(1.0 - h, 1.6), kind);
+        float above = clamp((h - leaves) / max(1.0 - leaves, 0.05), 0.0, 1.0);
+        if (cone.x > 0.0)
+          taper = min(pow((1.0 - h) / max(1.0 - leaves, 0.05), cone.y), CONE_FLARE) * mix(1.0, CONE_MOUTH, smoothstep(0.0, 0.3, mouthWasHere));
+        float point = min(cone.x > 0.0 ? 0.020 : kind > 0.5 && kind < 1.5 ? 0.007 : 0.010, root.w * 0.3);
+        away = rel - line * h;
+        girth = point + (root.w - point) * taper;
+        float d = length(away) - girth;
+        if (cone.x > 0.0) h = above;
+        return d;
+      }
+
+      float skinOver(vec3 p, float step_, bool keep, out float spreadThin) {
+        vec3 fromHeart = bent(own(p)) - HEART, q = turned * fromHeart;
+        spreadThin = 0.0;
+        vec3 u = q / skin.xyz, v = u / skin.xyz;
+        float k0 = length(u), e = k0 * (k0 - 1.0) / max(length(v), 1e-5);
+        if (e > 1.2) {
+          calmHere = 0.0; vapourHere = 0.0; lensHere = 0.0; mistPair = 0.0; lobeMidHere = HEART;
+          if (keep) { creaseGap = 1.0; seamGap = 1.0; seamGrown = 1.0; crownEdge = 1.0; outHere = normalize(p - HEART); }
+          return e - 0.75;
+        }
+
+        float first = 1e9, second = 1e9; int who = 0;
+        float claimOf[MAX_SEEDS];
+        for (int i = 0; i < activeSeeds; i++) {
+          float f = length(q - seed[i].xyz) - seed[i].w + seedLife[i].x;
+          claimOf[i] = f;
+          if (f < first) { second = first; first = f; who = i; } else if (f < second) second = f;
+        }
+        float s = 0.5 * (second - first);
+        float parts = SEAM_PARTS;
+        if (s > 1e-5 && activeSeeds > 1) {
+          float sum = 0.0, all = 0.0;
+          vec3 mineOut = keep ? normalize(q - seed[who].xyz + 1e-7) : vec3(0.0);
+          for (int i = 0; i < activeSeeds; i++) {
+            if (i == who) continue;
+            float r = 2.0 * s / max(claimOf[i] - first, 2.0 * s); r *= r; r *= r; r *= r; sum += r;
+            if (keep && r > 1e-4) all += r * length(normalize(q - seed[i].xyz + 1e-7) - mineOut);
+          }
+          if (keep && sum > 0.0) parts = all / sum;
+          if (sum > 0.0) s *= inversesqrt(inversesqrt(inversesqrt(sum)));
+        }
+
+        vec4 mine = seedMore[who], blent = mine;
+        vec3 middle = seed[who].xyz;
+        float low = 1.0 - min(s / roundNow, 1.0);
+        float d = e - mine.x * (1.0 - low * low * low);
+
+        float grown = 1.0, shares = 1.0;
+        for (int i = 0; i < activeSeeds; i++) {
+          float gap = claimOf[i] - first, near_ = gap / 0.12;
+          grown *= 1.0 - exp(-near_ * near_) * (1.0 - seedLife[i].y);
+          if (i == who || gap >= 0.16) continue;
+          float u_ = 1.0 - smoothstep(0.0, 0.16, gap), k_ = u_ / (2.0 - u_);
+          blent += k_ * seedMore[i]; shares += k_;
+          if (keep) middle += k_ * seed[i].xyz;
+        }
+        blent /= shares; middle /= shares;
+        lobeMidHere = HEART + middle * turned;
+
+        d += TIGHT * grown * mix(0.15, 1.0, VOLUMES) * (0.6 + 0.6 * skin.w) * exp(-s * s / 0.0009) * (0.55 + 0.45 * sin(dot(q, vec3(3.1, 2.3, 2.7)) + bendNow.w));
+
+        float nearBody = 0.03 + max(d, 0.0), weigh = 1.0 / (nearBody * nearBody * nearBody), vapour = 0.0, sum = weigh;
+        float calm = weigh * blent.y, lens = 0.0;
+        vec3 out_ = keep ? normalize(mix(normalize(q + 1e-7), normalize(q - middle * 0.6 + 1e-7), 0.8)) * weigh : vec3(0.0);
+        float alone = smoothstep(-0.02, 0.06, d);
+
+        if (creaseNow.x > 0.0) {
+          int ca = int(creaseNow.y + 0.5), cb = int(creaseNow.z + 0.5);
+          float over = 1e9, claimA = claimOf[ca], claimB = claimOf[cb];
+          for (int i = 0; i < activeSeeds; i++) { if (i != ca && i != cb) over = min(over, claimOf[i]); }
+          float from_ = (claimA - claimB) / max(length(normalize(q - seed[ca].xyz + 1e-7) - normalize(q - seed[cb].xyz + 1e-7)), 0.15);
+          d += creaseNow.x * smoothstep(-0.3, 0.5, dot(normalize(q + 1e-7), creaseSide)) * exp(-from_ * from_ / 0.001225) * smoothstep(0.0, 0.08, over - max(claimA, claimB));
+        }
+
+        // Undulating shelf discs (Disc 87)
+        for (int k = 0; k < LENSES; k++) {
+          float thick = lensAt[k].w;
+          if (thick < 0.004) continue;
+          vec3 r = q - lensAt[k].xyz, line = lensLine[k].xyz;
+          float h = dot(r, line), reach = lensLine[k].w;
+          vec3 level = r - line * h; float round_ = length(level);
+          float about = atan(dot(level, cross(line, lensSide[k].xyz)), dot(level, lensSide[k].xyz));
+          float toward = dot(level, lensSide[k].xyz) / max(round_, 1e-4);
+          float rimWave = CURL * sin(4.0 * about - time * 0.65 + lensSide[k].w) * 0.055;
+          float reachHere = reach * mix(0.66, 1.0, smoothstep(-0.7, 0.8, toward))
+                          * (1.0 + 0.09 * sin(3.0 * about + lensSide[k].w) + 0.05 * sin(5.0 * about - 1.7 * lensSide[k].w) + rimWave);
+          float rim = smoothstep(0.45, 1.0, round_ / max(reachHere, 1e-4));
+          // Vertical traveling undulation near the outer shelf rim
+          h += CURL * sin(3.0 * about - time * 0.85 + lensSide[k].w) * 0.026 * rim;
+          float past = max(round_ - (reachHere - thick), 0.0), l = length(vec2(past, h)) - thick;
+          float thinned = 1.0 - lensMore[k].z * (1.0 - lensMore[k].y * rim);
+          if (thick < 0.5 * step_) { spreadThin += clamp(1.0 - (l + thick) / step_, 0.0, 1.0) * 2.0 * thick / step_ * (1.0 - thinned); continue; }
+          d = join(d, l, LENS_MELT);
+          float nearLens = 0.03 + max(l, 0.0), w = 1.0 / (nearLens * nearLens * nearLens);
+          calm += w; vapour += w * thinned; sum += w; lens += w;
+          if (keep) out_ += normalize(level / max(round_, 1e-4) * past + line * h + vec3(0.0, 1e-6, 0.0)) * w;
+        }
+
+        calmHere = calm / sum; vapourHere = alone * vapour / sum; lensHere = lens / sum;
+        if (keep && MIST > 0.0) {
+          float claims = 0.0, leans = 0.0;
+          for (int i = 0; i < activeSeeds; i++) { float w = exp((first - claimOf[i]) * 16.0); leans += w * seedMore[i].w; claims += w; }
+          mistPair = leans / max(claims, 1e-4);
+        }
+        if (keep) {
+          creaseGap = 2.0 * s + 0.25 * calmHere;
+          seamGap = 2.0 * s * SEAM_PARTS / max(parts, 0.15);
+          seamGrown = grown; crownEdge = e - blent.x;
+          outHere = (normalize(out_) * turned) * hand;
+        }
+        return d;
+      }
+
+      float form(vec3 p) {
+        float thin, d = skinOver(p, 0.0, true, thin);
+        bodyEdge = d;
+        float exact = 1e9, atLeast = 1e9;
+        spikeGirth = 0.0; spikeSharp = 0.0; spikeJet = 0.0; spikeShows = 1.0; spikeAlong = 0.0;
+        spikeWisp = 0.5; spikeCone = vec3(0.0); coneEdge = vec2(0.0);
+
+        for (int g = 0; g < SETS; g++) {
+          float away = length(p - setBall[g].xyz) - setBall[g].w;
+          if (away > NEAR_A_SET) { atLeast = min(atLeast, away); continue; }
+          for (int k = FROM[g]; k < FROM[g] + COUNT[g]; k++) {
+            vec4 root = texelFetch(spikeTable, ivec2(k, 0), 0);
+            if (root.w <= 0.0) continue;
+            vec4 tip = texelFetch(spikeTable, ivec2(k, 1), 0);
+            vec3 side; float girth, far;
+            mouthWasHere = CONE[k].x > 0.0 ? mouthWas[CONE_N[k] / 4][CONE_N[k] % 4] : 0.0;
+            float s = spikeDist(p, root, tip.xyz, KIND[k], CONE[k], CONE[k].x > 0.0 ? mouth[CONE_N[k] / 4][CONE_N[k] % 4] : 0.0, side, girth, far);
+            if (s < exact) {
+              exact = s; spikeCone = CONE[k]; coneEdge = EDGE[k]; spikeSide = side;
+              spikeGirth = girth; spikeSharp = min(KIND[k], 1.0); spikeJet = step(1.5, KIND[k]);
+              spikeShows = tip.w; spikeAlong = far;
+            }
+          }
+        }
+        spikeEdge = exact;
+        clearAir = min((d - REACH) * 0.8, min(exact, atLeast) * 0.85);
+        return min(d, min(exact, atLeast));
+      }
+
+      // Rolling convective curl on the billows
+      vec4 billows(vec3 p) {
+        vec3 rel = p - lobeMidHere;
+        float r2 = dot(rel.xz, rel.xz);
+        float up = smoothstep(0.15, 1.0, p.y);
+        float side = min(1.0, p.x * p.x);
+        // Convective toroidal roll around active lobe center + gentle swirl warp
+        vec3 roll = vec3(rel.x * (0.022 * rel.y + 0.014 * up), 0.026 * (1.0 - 1.45 * r2), rel.z * (0.022 * rel.y + 0.014 * up));
+        vec3 baseCur = vec3(p.x * 0.018 * up, 0.020 * (1.0 - 1.3 * side), p.z * 0.018 * up);
+        vec3 current = mix(baseCur, roll, CURL * 0.85);
+        vec3 swirl = CURL * 0.085 * vec3(
+          sin(p.y * 2.6 + time * 0.22 + p.z * 1.3),
+          cos(p.z * 2.4 - time * 0.19 + p.x * 1.1),
+          sin(p.x * 2.5 + time * 0.20 - p.y * 1.2)
+        );
+
+        vec2 beat = time / TURNOVER + vec2(0.0, 0.5);
+        vec2 age = fract(beat), born = floor(beat) + vec2(0.0, 0.5), weight = 1.0 - abs(age * 2.0 - 1.0);
+        vec3 at = (p + swirl) * 0.52;
+        vec4 a = texture(pattern, at - current * 0.52 * TURNOVER * (age.x - 0.5) + fract(born.x * vec3(0.37, 0.61, 0.23)));
+        vec4 b = texture(pattern, at - current * 0.52 * TURNOVER * (age.y - 0.5) + fract(born.y * vec3(0.37, 0.61, 0.23)));
+        return LEVEL + ((a - LEVEL) * weight.x + (b - LEVEL) * weight.y) / length(weight);
+      }
+
+      float depthFrom(vec3 p, float fromBody, float fromSpike, bool fine, out float fold) {
+        fold = 1.0;
+        bool jet = spikeJet > 0.5, cone = spikeCone.x > 0.0;
+        softHere = 0.0;
+        vec3 op = own(p);
+        if ((jet || cone) && fromSpike < 0.09) {
+          vec4 wisp = texture(pattern, op * 2.3 + vec3(sin(time * 0.2) * 0.05 * CURL, -time * 0.018, time * 0.008));
+          spikeWisp = wisp.a;
+          fromSpike -= ((wisp.g - LEVEL.g) * 0.9 + (wisp.a - 0.5) * 1.25) * (spikeGirth + 0.012) * FRAY * mix(0.35, 1.1, spikeAlong) * (jet ? 1.0 : 0.48 * coneEdge.y);
+        }
+        float onSpike = smoothstep(-0.03, 0.03, fromBody - fromSpike);
+        softHere = cone ? onSpike * coneEdge.x * smoothstep(0.0, 0.5, spikeAlong) : 0.0;
+        float slight = smoothstep(0.018, 0.060, spikeGirth);
+        float whole = join(fromBody, fromSpike, jet ? JET_JOIN : mix(SPIKE_JOIN, FINE_JOIN, spikeSharp));
+        if (whole > REACH) return -whole;
+        float depth = -whole;
+        float thin = mix(1.0, clamp(spikeGirth / 0.055, 0.28, 1.0) * (jet ? 0.30 : mix(1.0, 0.60, spikeSharp)), onSpike);
+        vec4 big = billows(op);
+        float calm = calmHere * (1.0 - onSpike);
+        depth += ((big.r - LEVEL.r) * 0.72 * BILLOW * mix(1.0, CALM_BILLOW, calm) + (big.a - 0.5) * UNDULATE * mix(1.0, CALM_SWELL, calm)) * thin;
+        float ride = smoothstep(-0.16, -0.03, depth);
+        float grainy = GRAIN * mix(REST, 1.0, max(onSpike, lensHere)) * max(0.0, 1.0 - calm * (1.0 - CALM_GRAIN));
+        depth += ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * ride * grainy * thin * mix(1.0, mix(0.7, 1.2, slight), onSpike);
+        depth = mix(depth, max(depth, -whole - 0.35 * spikeGirth), onSpike);
+        fold = mix(1.0, mix(0.68, 1.02, smoothstep(0.47, 0.73, big.g)) * mix(0.88, 1.0, smoothstep(0.45, 0.72, big.b)), grainy);
+        if (fine && depth > -0.07) {
+          vec4 small = texture(pattern, op * 1.95 + vec3(time * 0.005, -time * 0.020, 0.0));
+          float soft = 1.0 - CRISP + CALM_SOFT * calm;
+          depth += ((small.g - LEVEL.g) * 0.062 + (small.b - LEVEL.b) * 0.030) * (0.7 + 0.3 * CRISP) * mix(0.25 * mix(REST, 1.0, max(onSpike, lensHere)), 1.0, grainy) * mix(thin, 1.0, 0.4) * mix(1.0, mix(0.45, 1.6, slight), onSpike);
+          depth += (small.a - 0.5) * 0.40 * soft * soft * (1.0 - smoothstep(0.0, 0.25, depth));
+          fold *= mix(1.0, mix(0.91, 1.0, smoothstep(0.48, 0.72, small.g)), grainy);
+        }
+        return depth;
+      }
+
+      float amountFrom(float depth) {
+        float soft = 1.0 - CRISP + CALM_SOFT * calmHere + CONE_SOFT * softHere;
+        float edge = mix(0.018, 0.30, soft * soft);
+        float mist = mix(1.0, 0.35, soft * soft);
+        return smoothstep(0.0, edge, depth) * mix(mist, 1.0, smoothstep(0.08, 0.24, depth));
+      }
+
+      float shadeOver(vec3 p, float step_) {
+        float fold, thin, d = skinOver(p, step_, false, thin);
+        return max(amountFrom(depthFrom(p, d, 1e9, false, fold)) * (1.0 - vapourHere), min(thin, 1.0));
+      }
+
+      // Breathing Seam Mist drift (curls outward along seam normal)
+      vec2 seamDrift(vec3 p, vec3 outward) {
+        vec3 o = own(p);
+        vec3 outOwn = hand * outward;
+        vec3 vent = outOwn * (time * (0.020 + 0.028 * CURL) + surgeMist * 0.18);
+        vec3 tang = cross(outOwn, vec3(0.0, 1.0, 0.0)) * (sin(time * 0.35 + o.y * 3.0) * 0.06 * CURL);
+        float fine = texture(pattern, o * 1.45 - vent + tang - vec3(0.0, time * 0.022, 0.0)).a;
+        float broad = texture(pattern, o * 0.72 - vent * 0.5 + vec3(time * 0.009, -time * 0.006, 0.37)).a;
+        return vec2(mix(fine, broad, 0.35), mix(fine, broad, 0.8));
+      }
+
+      // Dual-lobe Henyey-Greenstein phase function for cinematic silver lining
+      float hgPhase(float cosTheta, float g) {
+        float g2 = g * g;
+        return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.05), 1.5));
+      }
+
+      // Internal sheet lightning glow contribution
+      vec3 lightningAt(vec3 pOwn, float seamNear, float mistBoost) {
+        vec3 add = vec3(0.0);
+        for (int i = 0; i < 2; i++) {
+          float inten = flashPos[i].w;
+          if (inten <= 0.002) continue;
+          float d2 = dot(pOwn - flashPos[i].xyz, pOwn - flashPos[i].xyz);
+          float atten = inten / (0.14 + d2 * 2.4);
+          // Crevices and mist channel the internal flash brighter
+          float channel = 1.0 + 1.15 * seamNear + 0.9 * mistBoost;
+          add += vec3(0.66, 0.80, 1.05) * atten * channel * 1.35;
+        }
+        return add;
+      }
+
+      vec3 lightAt(vec3 p, vec3 sight, float amount, float inFold, float jitter) {
+        float gap = creaseGap, young = 1.0 - seamGrown, seam = seamGap;
+        float onSpike = 1.0 - smoothstep(-0.02, 0.02, spikeEdge - bodyEdge);
+        float sharp = spikeSharp, standsOut = smoothstep(0.0, 0.11, bodyEdge), calm = calmHere;
+        float leftDark = onSpike * smoothstep(0.0, 0.10, bodyEdge);
+        float clear = mix(1.0, smoothstep(-0.10, 0.08, crownEdge), step(0.001, spikeCone.x));
+        leftDark *= mix(1.0, clear * mix(CONE_LIT.y, CONE_LIT.x, smoothstep(0.03, 0.09, spikeGirth)), step(0.001, spikeCone.x));
+        // Sharper sculptural tension at spike & disc roots
+        float rootShade = mix(1.0, mix(0.46, 1.05, smoothstep(0.0, 0.13, bodyEdge)), onSpike);
+
+        vec3 facing = normalize(mix(normalize(p - HEART), outHere, 0.72));
+        facing = normalize(mix(facing, normalize(spikeSide + 1e-5), onSpike * mix(mix(0.22, 0.45, sharp), 0.82, standsOut)));
+
+        // Fast 3-step jittered sun shadow march + 1-step sky march (temporally smoothed!)
+        float blocked = 0.0;
+        float s0 = 0.045 + 0.025 * jitter;
+        float s1 = 0.165 + 0.065 * jitter;
+        float s2 = 0.440 + 0.160 * jitter;
+        blocked += shadeOver(p + SUN_FROM * s0, 0.06) * 0.075;
+        blocked += shadeOver(p + SUN_FROM * s1, 0.14) * 0.185;
+        blocked += shadeOver(p + SUN_FROM * s2, 0.28) * 0.360;
+        blocked *= THICKNESS * mix(0.62, 1.48, DARK);
+
+        // Dual-lobe HG + Beer-Powder scattering
+        float toward = dot(SUN_FROM, sight);
+        float phase = mix(hgPhase(toward, -0.24), hgPhase(toward, 0.72), 0.38) * 8.5;
+        float rim = clamp(0.82 + 0.26 * phase, 0.75, 2.35);
+        float powder = mix(1.0, 1.0 - 0.58 * exp(-blocked * 2.1), 0.52);
+
+        float sun = (exp(-blocked) * rim * powder + 0.52 * exp(-blocked * 0.24) * mix(1.0, rim, 0.45) + 0.26 * exp(-blocked * 0.06)) / 1.75;
+        sun *= 1.0 + 0.36 * (1.0 - amount);
+        sun *= mix(1.0, smoothstep(-0.92, 0.48, dot(facing, SUN_FROM)), DARK * 0.9);
+        // Crisp ridge highlight where spikes/discs catch grazing sun
+        float ridge = (onSpike * standsOut + lensHere * 0.55) * pow(max(0.0, dot(facing, SUN_FROM)), 2.2) * 0.28;
+        sun += ridge * exp(-blocked * 0.35);
+
+        float above = shadeOver(p + vec3(0.0, 0.14 + 0.08 * jitter, 0.0), 0.18) * 0.28;
+        float lift = 1.0 - darkBelow;
+        float open = exp(-above * THICKNESS * 0.36) * mix(mix(mix(0.80, 0.08, DARK), 1.0, smoothstep(-0.35, 1.45, p.y)), 1.0, lift)
+                   * mix(mix(0.50, 1.0, 0.5 + 0.5 * facing.y), 1.0, lift);
+        float below = lift * 0.36 * smoothstep(0.55, -0.70, facing.y) * smoothstep(0.50, -0.45, p.y - HEART.y);
+
+        open = mix(open, mix(0.60, 1.0, 0.5 + 0.5 * facing.y), 0.90 * leftDark);
+        sun = max(sun, 0.34 * (spikeCone.x > 0.0 ? 0.72 : 1.0) * leftDark * mix(0.45, 1.0, smoothstep(-0.7, 0.7, dot(facing, SUN_FROM))));
+
+        vec3 kickFrom = normalize(vec3(-SUN_FROM.x, -0.35, -SUN_FROM.z * 0.4 + 0.6));
+        float kick = pow(max(0.0, dot(facing, kickFrom)), 1.4) * (1.0 - 0.5 * amount) * exp(-above * THICKNESS * 0.2);
+
+        float crease = mix(mix(mix(mix(CREASE_DARK, 1.0, max(CALM_CREASE * calm, young)), 1.0, SEAM), 1.0, smoothstep(0.0, 0.11, gap)), 1.0, onSpike * standsOut * clear) * rootShade;
+        float exposed = 1.0 + EXPOSED * onSpike * standsOut * clear;
+
+        vec3 lit = ((SUN_LIGHT * (sun * 1.25 + below) + SKY_LIGHT * open * 0.50 * exposed) * inFold + SKY_LIGHT * kick * KICK * exposed) * crease;
+
+        float seamNear = (1.0 - smoothstep(0.0, 0.14, seam)) * (1.0 - onSpike * standsOut * clear);
+        float glows = SEAM * seamNear;
+        if (glows > 0.002) {
+          float gw = seamDrift(p, outHere).y;
+          lit = mix(lit, max(lit, SKY_LIGHT * (0.42 + 0.62 * smoothstep(0.28, 0.72, gw))), glows);
+        }
+
+        if (flashPos[0].w + flashPos[1].w > 0.002) {
+          lit += lightningAt(own(p), seamNear, 0.0) * (0.55 + 0.45 * inFold);
+        }
+        return lit;
+      }
+
+      float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+      void main() {
+        vec2 fullCoord = floor(gl_FragCoord.xy) * 2.0 + subOffset + 0.5;
+        vec2 at = (fullCoord - 0.5 * fullFrame) / min(fullFrame.x, fullFrame.y);
+        vec3 ahead = normalize(LOOK_AT - EYE);
+        vec3 right = normalize(cross(ahead, vec3(0.0, 1.0, 0.0)));
+        vec3 camUp = cross(right, ahead);
+        vec3 sight = normalize(ahead + (at.x * right + at.y * camUp) * (VIEW_WIDTH / zoom));
+
+        vec3 behind = mix(SKY_BOTTOM, SKY_TOP, smoothstep(0.0, 1.0, fullCoord.y / fullFrame.y));
+
+        vec3 ROOM_LOW = vec3(-2.4, -1.45, -2.0), ROOM_HIGH = vec3(2.4, 2.80, 2.0);
+        vec3 al = sight + vec3(lessThan(abs(sight), vec3(1e-6))) * 1e-6;
+        vec3 a = (ROOM_LOW - EYE) / al, b = (ROOM_HIGH - EYE) / al;
+        vec3 lo = min(a, b), hi = max(a, b);
+        float near = max(max(lo.x, lo.y), lo.z), far = min(min(hi.x, hi.y), hi.z);
+
+        const float STEP = 0.022;
+        const float SPIKE_STEP = 0.010;
+        vec3 seen = vec3(0.0);
+        float through = 1.0;
+        float depthSum = 0.0;
+        float jNoise = ign(fullCoord + tick * 5.588);
+
+        if (far > near) {
+          float t = near + STEP * jNoise;
+          for (int i = 0; i < 165 && t < far && through > 0.012; i++) {
+            vec3 p = EYE + sight * t;
+            form(p);
+            if (clearAir > STEP) { t += clearAir; continue; }
+            float pace = spikeEdge < 0.03 ? SPIKE_STEP : STEP;
+            float inFold;
+            float depth = depthFrom(p, bodyEdge, spikeEdge, true, inFold);
+
+            if (depth <= 0.0) {
+              float stride = max(pace, -depth * 0.34);
+              float over = max(bodyEdge, 0.0);
+              if (MIST > 0.0 && over < MIST_HIGH && seamGap < MIST_WIDE) {
+                stride = min(stride, MIST_HIGH / 4.5);
+                float lies = MIST * (1.0 + 0.55 * surgeMist) * mix(0.5, 1.0, mistPair)
+                           * (1.0 - smoothstep(0.04, MIST_WIDE, seamGap))
+                           * (1.0 - smoothstep(0.02, MIST_HIGH, over))
+                           * smoothstep(0.02, 0.10, spikeEdge) * (1.0 - lensHere);
+                if (lies > 0.002) {
+                  vec2 drift = seamDrift(p, outHere);
+                  float mist = lies * smoothstep(0.30, 0.68, drift.x);
+                  if (mist > 0.001) {
+                    float passMist = exp(-mist * MIST_THICK * stride);
+                    float forward = pow(max(0.0, dot(SUN_FROM, sight)), 3.0);
+                    vec3 mistLight = SKY_LIGHT * (0.55 + 0.35 * outHere.y)
+                                   + SUN_LIGHT * (0.25 + 0.45 * smoothstep(-0.4, 0.7, dot(outHere, SUN_FROM)) + 0.45 * forward);
+                    mistLight = mix(mistLight, max(mistLight, SKY_LIGHT * (1.0 + 0.55 * smoothstep(0.30, 0.70, drift.y))), SEAM * (1.0 - smoothstep(0.0, MIST_HIGH, over)));
+                    if (flashPos[0].w + flashPos[1].w > 0.002) mistLight += lightningAt(own(p), 1.0, 1.0);
+                    float w = through * (1.0 - passMist);
+                    seen += w * mistLight * mix(mix(0.35, 1.0, smoothstep(-0.20, 0.02, crownEdge)), 1.0, SEAM);
+                    depthSum += w * t;
+                    through *= passMist;
+                  }
+                }
+              }
+              t += stride; continue;
+            }
+
+            float inside = smoothstep(0.0, 0.016, -spikeEdge);
+            float amount = max(amountFrom(depth) * (1.0 - vapourHere * (1.0 - smoothstep(-0.02, 0.02, bodyEdge - spikeEdge))), inside * 0.32 * spikeSharp * (1.0 - spikeJet));
+            float thins = max(
+              spikeJet * VAPOUR * smoothstep(VAPOUR_FROM, 1.0, spikeAlong) * mix(0.55, 1.45, spikeWisp),
+              spikeCone.x * mix(0.15, 1.0, smoothstep(spikeCone.z, 1.0, spikeAlong)) * mix(0.45, 1.5, spikeWisp)
+            );
+            amount *= mix(1.0, (1.0 - min(thins, 1.0)) * spikeShows, smoothstep(0.0, 0.05, bodyEdge) * (1.0 - smoothstep(-0.02, 0.02, spikeEdge - bodyEdge)));
+            if (amount <= 0.001) { t += pace; continue; }
+
+            float pass = exp(-amount * THICKNESS * pace);
+            float w = through * (1.0 - pass);
+            seen += w * lightAt(p, sight, amount, inFold, fract(jNoise + float(i) * 0.618034));
+            depthSum += w * t;
+            through *= pass;
+            t += pace;
+          }
+        }
+
+        seen = seen / pow(1.0 + pow(seen, vec3(3.5)), vec3(1.0 / 3.5));
+        vec3 col = pow(seen + through * pow(behind, vec3(2.2)), vec3(1.0 / 2.2));
+        float opacity = 1.0 - through;
+        float hitT = opacity > 0.01 ? depthSum / opacity : 0.0;
+        float depthNorm = opacity > 0.01 ? clamp((hitT - 2.0) / 8.0, 0.01, 1.0) : 0.0;
+        result = vec4(col, depthNorm);
+      }`;
+
+    // Pass 2: Temporal Reprojection & Variance-Clamped Upscale
+    const RESOLVE_SRC = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      uniform sampler2D currLow;
+      uniform sampler2D prevHist;
+      uniform vec2 fullFrame;
+      uniform vec2 lowFrame;
+      uniform vec2 subOffset;
+      uniform mat3 reprojMat; // prevHand * inv(currHand), column-major
+      uniform float zoom, prevZoom;
+      uniform float historyValid;
+      uniform float motionFactor;
+      out vec4 result;
+
+      const vec3 HEART = vec3(${HEART.map(num)});
+      const vec3 EYE = vec3(${EYE.map(num)});
+      const vec3 LOOK_AT = vec3(${LOOK_AT.map(num)});
+      const float VIEW_WIDTH = ${num(VIEW_WIDTH)};
+
+      void main() {
+        vec2 uv = gl_FragCoord.xy / fullFrame;
+        vec2 lowCoord = (gl_FragCoord.xy - subOffset - 0.5) * 0.5 + 0.5;
+        vec2 lowUV = clamp(lowCoord / lowFrame, vec2(0.5) / lowFrame, 1.0 - vec2(0.5) / lowFrame);
+        vec4 center = texture(currLow, lowUV);
+
+        if (historyValid < 0.5) {
+          result = vec4(center.rgb, 1.0);
+          return;
+        }
+
+        // 3x3 neighborhood moments for anti-ghosting variance clamp
+        vec2 texel = 1.0 / lowFrame;
+        vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+        float bestDepth = center.a;
+        for (int y = -1; y <= 1; y++) {
+          for (int x = -1; x <= 1; x++) {
+            vec4 s = texture(currLow, clamp(lowUV + vec2(x, y) * texel, texel * 0.5, 1.0 - texel * 0.5));
+            m1 += s.rgb; m2 += s.rgb * s.rgb;
+            if (s.a > 0.0 && (bestDepth == 0.0 || s.a < bestDepth)) bestDepth = s.a;
+          }
+        }
+        vec3 mean = m1 / 9.0;
+        vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
+        float gamma = mix(1.35, 0.85, motionFactor);
+        vec3 minC = mean - sigma * gamma;
+        vec3 maxC = mean + sigma * gamma;
+
+        // Reproject previous frame coordinate via 3D cloud rotation + zoom
+        vec2 prevUV = uv;
+        if (bestDepth > 0.005) {
+          float hitT = 2.0 + bestDepth * 8.0;
+          vec2 at = (gl_FragCoord.xy - 0.5 * fullFrame) / min(fullFrame.x, fullFrame.y);
+          vec3 ahead = normalize(LOOK_AT - EYE);
+          vec3 right = normalize(cross(ahead, vec3(0.0, 1.0, 0.0)));
+          vec3 camUp = cross(right, ahead);
+          vec3 sight = normalize(ahead + (at.x * right + at.y * camUp) * (VIEW_WIDTH / zoom));
+          vec3 pCurr = EYE + sight * hitT;
+          vec3 pPrev = HEART + reprojMat * (pCurr - HEART);
+          vec3 toPrev = pPrev - EYE;
+          float zPrev = max(dot(toPrev, ahead), 0.1);
+          vec2 atPrev = vec2(dot(toPrev, right), dot(toPrev, camUp)) / (zPrev * (VIEW_WIDTH / prevZoom));
+          prevUV = (atPrev * min(fullFrame.x, fullFrame.y) + 0.5 * fullFrame) / fullFrame;
+        }
+
+        bool inBounds = prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0;
+        vec3 hist = inBounds ? texture(prevHist, prevUV).rgb : center.rgb;
+        hist = clamp(hist, minC, maxC);
+
+        vec2 cell = mod(floor(gl_FragCoord.xy), 2.0);
+        bool isFresh = abs(cell.x - subOffset.x) < 0.25 && abs(cell.y - subOffset.y) < 0.25;
+        float alpha = isFresh ? mix(0.38, 0.78, motionFactor) : mix(0.18, 0.56, motionFactor);
+        if (!inBounds) alpha = 1.0;
+
+        result = vec4(mix(hist, center.rgb, alpha), 1.0);
+      }`;
+
+    // Pass 3: Display Blit with Subtle Dithering
+    const DISPLAY_SRC = `#version 300 es
+      precision highp float; precision highp sampler2D;
+      uniform sampler2D img;
+      uniform vec2 fullFrame;
+      uniform float tick;
+      out vec4 result;
+      float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+      void main() {
+        vec3 c = texture(img, gl_FragCoord.xy / fullFrame).rgb;
+        c += (ign(gl_FragCoord.yx + tick * 3.3) - 0.5) / 255.0;
+        result = vec4(c, 1.0);
+      }`;
+
+    let vao, pattern, cloudProg, resolveProg, displayProg, spikeTable;
+    let lowFbo, lowTex, histFbo = [null, null], histTex = [null, null];
+    let curW = 0, curH = 0, lowW = 0, lowH = 0, histIdx = 0, historyValid = false;
+    const uCloud = {}, uRes = {}, uDisp = {};
+
+    function makeTex(w, h) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    }
+
+    function allocBuffers(w, h) {
+      if (w === curW && h === curH) return;
+      curW = w; curH = h;
+      lowW = Math.max(1, Math.ceil(w / 2));
+      lowH = Math.max(1, Math.ceil(h / 2));
+      if (lowTex) gl.deleteTexture(lowTex);
+      if (lowFbo) gl.deleteFramebuffer(lowFbo);
+      lowTex = makeTex(lowW, lowH);
+      lowFbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lowFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, lowTex, 0);
+
+      for (let i = 0; i < 2; i++) {
+        if (histTex[i]) gl.deleteTexture(histTex[i]);
+        if (histFbo[i]) gl.deleteFramebuffer(histFbo[i]);
+        histTex[i] = makeTex(w, h);
+        histFbo[i] = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, histFbo[i]);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, histTex[i], 0);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      historyValid = false;
+    }
+
+    function setUp() {
+      vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      // Build 64^3 3D noise texture
+      pattern = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_3D, pattern);
+      gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, w, gl.REPEAT);
+      const pProg = makeProgram(PATTERN_SRC);
+      const pfbo = gl.createFramebuffer();
+      gl.useProgram(pProg);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, pfbo);
+      gl.viewport(0, 0, NOISE_SIZE, NOISE_SIZE);
+      const uSlice = gl.getUniformLocation(pProg, 'slice');
+      for (let z = 0; z < NOISE_SIZE; z++) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, pattern, 0, z);
+        gl.uniform1f(uSlice, (z + 0.5) / NOISE_SIZE);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(pfbo); gl.deleteProgram(pProg);
+
+      // Spike data table
+      spikeTable = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, spikeTable);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, SPIKES, 2);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.activeTexture(gl.TEXTURE0);
+
+      cloudProg = makeProgram(CLOUD_SRC);
+      gl.useProgram(cloudProg);
+      for (const n of ['fullFrame', 'subOffset', 'zoom', 'time', 'tick', 'setBall', 'mouth', 'mouthWas', 'turned', 'hand',
+                       'skin', 'activeSeeds', 'seed', 'seedMore', 'seedLife', 'roundNow', 'lensAt', 'lensLine', 'lensMore',
+                       'lensSide', 'creaseNow', 'creaseSide', 'bendNow', 'SKY_TOP', 'SKY_BOTTOM', 'SUN_LIGHT', 'SKY_LIGHT',
+                       'REST', 'VOLUMES', 'MIST', 'SEAM', 'CURL', 'darkBelow', 'surgeMist', 'flashPos'])
+        uCloud[n] = gl.getUniformLocation(cloudProg, n);
+      gl.uniform1i(gl.getUniformLocation(cloudProg, 'pattern'), 0);
+      gl.uniform1i(gl.getUniformLocation(cloudProg, 'spikeTable'), 1);
+
+      resolveProg = makeProgram(RESOLVE_SRC);
+      gl.useProgram(resolveProg);
+      for (const n of ['fullFrame', 'lowFrame', 'subOffset', 'reprojMat', 'zoom', 'prevZoom', 'historyValid', 'motionFactor'])
+        uRes[n] = gl.getUniformLocation(resolveProg, n);
+      gl.uniform1i(gl.getUniformLocation(resolveProg, 'currLow'), 0);
+      gl.uniform1i(gl.getUniformLocation(resolveProg, 'prevHist'), 1);
+
+      displayProg = makeProgram(DISPLAY_SRC);
+      gl.useProgram(displayProg);
+      for (const n of ['fullFrame', 'tick']) uDisp[n] = gl.getUniformLocation(displayProg, n);
+      gl.uniform1i(gl.getUniformLocation(displayProg, 'img'), 0);
+
+      curW = 0; curH = 0;
+      document.body.style.background = SKY.page;
+    }
+    setUp();
+
+    // Touch controls + Tap hooks
+    const tapConfig = { surge: true, flash: false };
+    let realTime = 20 / MASSES_PACE;
+    let formTime = 20;
+    let innerTime = 40;
+
+    function triggerSurge() {
+      manualSurgeAt = realTime;
+      manualSurgeCount++;
+    }
+
+    function triggerFlashAtScreen(clientX, clientY) {
+      let worldPos;
+      if (clientX !== undefined && clientY !== undefined) {
+        const rect = canvas.getBoundingClientRect();
+        const minSide = Math.min(rect.width, rect.height);
+        const ax = (clientX - rect.left - 0.5 * rect.width) / minSide;
+        const ay = (0.5 * rect.height - (clientY - rect.top)) / minSide;
+        const ahead = unit([LOOK_AT[0] - EYE[0], LOOK_AT[1] - EYE[1], LOOK_AT[2] - EYE[2]]);
+        const right = unit(cross(ahead, [0, 1, 0])), up = cross(right, ahead);
+        const vw = VIEW_WIDTH / touch.zoom();
+        const sight = unit([
+          ahead[0] + (ax * right[0] + ay * up[0]) * vw,
+          ahead[1] + (ax * right[1] + ay * up[1]) * vw,
+          ahead[2] + (ax * right[2] + ay * up[2]) * vw
+        ]);
+        // Intersect ray near the front-interior of the cloud body
+        const dist = dot([HEART[0] - EYE[0], HEART[1] - EYE[1], HEART[2] - EYE[2]], sight) - 0.35;
+        worldPos = along(EYE, sight, dist);
+        // Pull slightly toward heart so taps near the edge still glow inside the cloud
+        worldPos = [mix(worldPos[0], HEART[0], 0.25), mix(worldPos[1], HEART[1], 0.25), mix(worldPos[2], HEART[2], 0.25)];
+      } else {
+        const idx = Math.floor(Math.random() * Math.max(1, NOW.activeCount));
+        const wp = outside([NOW.packedSeeds[idx * 4], NOW.packedSeeds[idx * 4 + 1], NOW.packedSeeds[idx * 4 + 2]]);
+        const H = NOW.hand;
+        const dx = wp[0] - HEART[0], dy = wp[1] - HEART[1], dz = wp[2] - HEART[2];
+        worldPos = [
+          HEART[0] + H[0] * dx + H[1] * dy + H[2] * dz,
+          HEART[1] + H[3] * dx + H[4] * dy + H[5] * dz,
+          HEART[2] + H[6] * dx + H[7] * dy + H[8] * dz
+        ];
+      }
+      spawnFlash(worldPos, realTime, 1.15);
+    }
+
+    const touch = TouchView.start(canvas, {
+      radius: () => 0.80 / (VIEW_WIDTH * Math.hypot(EYE[0] - LOOK_AT[0], EYE[1] - LOOK_AT[1], EYE[2] - LOOK_AT[2])) * Math.min(canvas.clientWidth, canvas.clientHeight),
+      onTap: (cx, cy) => {
+        if (tapConfig.surge) triggerSurge();
+        if (tapConfig.flash) triggerFlashAtScreen(cx, cy);
+      }
+    });
+
+    // Adaptive resolution governor tuned for basic iPhone & Android
+    const maxSharpness = Math.min(window.devicePixelRatio || 1, 1.75);
+    let sharpness = maxSharpness;
+    const SUB_SEQ = [[0, 0], [1, 1], [1, 0], [0, 1]];
+
+    const spikeNumbers = new Float32Array(SPIKES * 8);
+    const roots = spikeNumbers.subarray(0, SPIKES * 4);
+    const tips = spikeNumbers.subarray(SPIKES * 4);
+    const balls = new Float32Array(SETS.length * 4);
+
+    let prevHand = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    let prevZoom = 1.0;
+    let last = performance.now(), count = 0, sumMs = 0, sampleN = 0, steady = 0, fpsShown = 60, raf = 0;
+
+    function frame(now) {
+      raf = requestAnimationFrame(frame);
+      const dtMs = now - last;
+      last = now;
+      const dt = Math.min(dtMs, 100) / 1000;
+
+      innerTime += dt * INNER_SPEED;
+      formTime += dt * MASSES_PACE;
+      realTime += dt;
+
+      // Adaptive sharpness governor (target smooth 45-60fps, graceful fallback on slow devices)
+      if (dtMs < 250 && count > 12) {
+        sumMs += dtMs; sampleN++;
+        if (sampleN >= 16) {
+          const avg = sumMs / sampleN;
+          fpsShown = Math.round(1000 / Math.max(avg, 1));
+          if (avg > 26 && sharpness > 0.65) {
+            sharpness = Math.max(0.65, sharpness * 0.88);
+            steady = 0;
+          } else if (avg < 19 && sharpness < maxSharpness) {
+            if (++steady >= 6) { sharpness = Math.min(maxSharpness, sharpness * 1.10); steady = 0; }
+          } else {
+            steady = 0;
+          }
+          if (onStats) onStats({ fps: fpsShown, w: canvas.width, h: canvas.height, lowW, lowH, sharpness });
+          sumMs = 0; sampleN = 0;
+        }
+      }
+
+      const w = Math.max(2, Math.round(canvas.clientWidth * sharpness));
+      const h = Math.max(2, Math.round(canvas.clientHeight * sharpness));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      allocBuffers(w, h);
+
+      const moveSpeed = touch.step(now);
+      NOW.hand = touch.matrix();
+      const curZoom = touch.zoom();
+      const motionFactor = clamp(moveSpeed * 0.35, 0, 1);
+
+      bodyNow(formTime, realTime);
+      spikesAt(formTime, roots, tips, balls);
+      stepFlashes(realTime);
+
+      const sub = SUB_SEQ[count & 3];
+      count++;
+
+      gl.bindVertexArray(vao);
+
+      // ----- Pass 1: Quarter-res volumetric raymarch -----
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lowFbo);
+      gl.viewport(0, 0, lowW, lowH);
+      gl.useProgram(cloudProg);
+
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, pattern);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, spikeTable);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SPIKES, 1, gl.RGBA, gl.FLOAT, roots);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1, SPIKES, 1, gl.RGBA, gl.FLOAT, tips);
+
+      gl.uniform2f(uCloud.fullFrame, curW, curH);
+      gl.uniform2f(uCloud.subOffset, sub[0], sub[1]);
+      gl.uniform1f(uCloud.zoom, curZoom);
+      gl.uniform1f(uCloud.time, innerTime);
+      gl.uniform1f(uCloud.tick, count % 64);
+
+      const G = NOW.G;
+      gl.uniformMatrix3fv(uCloud.turned, false, [G[0], G[3], G[6], G[1], G[4], G[7], G[2], G[5], G[8]]);
+      gl.uniformMatrix3fv(uCloud.hand, false, NOW.hand); // uploaded transposed = inverse
+      gl.uniform4f(uCloud.skin, NOW.skin[0], NOW.skin[1], NOW.skin[2], NOW.press);
+      gl.uniform1i(uCloud.activeSeeds, NOW.activeCount);
+      gl.uniform4fv(uCloud.seed, NOW.packedSeeds);
+      gl.uniform4fv(uCloud.seedMore, NOW.packedMore);
+      gl.uniform4fv(uCloud.seedLife, NOW.packedLife);
+      gl.uniform1f(uCloud.roundNow, NOW.round);
+      gl.uniform4fv(uCloud.lensAt, NOW.lensAt);
+      gl.uniform4fv(uCloud.lensLine, NOW.lensLine);
+      gl.uniform4fv(uCloud.lensMore, NOW.lensMore);
+      gl.uniform4fv(uCloud.lensSide, NOW.lensSide);
+      gl.uniform4fv(uCloud.creaseNow, NOW.packedCrease);
+      gl.uniform3fv(uCloud.creaseSide, NOW.creaseSide);
+      gl.uniform4fv(uCloud.bendNow, NOW.bend);
+      gl.uniform4fv(uCloud.setBall, balls);
+      gl.uniform4fv(uCloud.mouth, NOW.mouths);
+      gl.uniform4fv(uCloud.mouthWas, NOW.mouthsWas);
+
+      gl.uniform3fv(uCloud.SKY_TOP, SKY.top);
+      gl.uniform3fv(uCloud.SKY_BOTTOM, SKY.bottom);
+      gl.uniform3fv(uCloud.SUN_LIGHT, SKY.sun);
+      gl.uniform3fv(uCloud.SKY_LIGHT, SKY.light);
+      gl.uniform1f(uCloud.REST, LOOK.rest);
+      gl.uniform1f(uCloud.VOLUMES, LOOK.volumes);
+      gl.uniform1f(uCloud.MIST, LOOK.mist);
+      gl.uniform1f(uCloud.SEAM, LOOK.seam);
+      gl.uniform1f(uCloud.CURL, LOOK.curl);
+      gl.uniform1f(uCloud.darkBelow, LOOK.dark);
+      gl.uniform1f(uCloud.surgeMist, NOW.surgeMist);
+      gl.uniform4fv(uCloud.flashPos, flashUniform);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      // ----- Pass 2: Full-res temporal reprojection & resolve -----
+      const readIdx = histIdx;
+      const writeIdx = 1 - histIdx;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, histFbo[writeIdx]);
+      gl.viewport(0, 0, curW, curH);
+      gl.useProgram(resolveProg);
+
+      // reprojMat = prevHand * transpose(currHand), uploaded column-major
+      const curT = [NOW.hand[0], NOW.hand[3], NOW.hand[6], NOW.hand[1], NOW.hand[4], NOW.hand[7], NOW.hand[2], NOW.hand[5], NOW.hand[8]];
+      const R = times(prevHand, curT);
+      gl.uniformMatrix3fv(uRes.reprojMat, false, [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]]);
+      gl.uniform2f(uRes.fullFrame, curW, curH);
+      gl.uniform2f(uRes.lowFrame, lowW, lowH);
+      gl.uniform2f(uRes.subOffset, sub[0], sub[1]);
+      gl.uniform1f(uRes.zoom, curZoom);
+      gl.uniform1f(uRes.prevZoom, prevZoom);
+      gl.uniform1f(uRes.historyValid, historyValid ? 1.0 : 0.0);
+      gl.uniform1f(uRes.motionFactor, motionFactor);
+
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, lowTex);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, histTex[readIdx]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      // ----- Pass 3: Blit to screen -----
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, curW, curH);
+      gl.useProgram(displayProg);
+      gl.uniform2f(uDisp.fullFrame, curW, curH);
+      gl.uniform1f(uDisp.tick, count % 64);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, histTex[writeIdx]);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      histIdx = writeIdx;
+      historyValid = true;
+      prevHand = NOW.hand.slice();
+      prevZoom = curZoom;
+    }
+    raf = requestAnimationFrame(frame);
+
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); cancelAnimationFrame(raf); });
+    canvas.addEventListener('webglcontextrestored', () => { setUp(); last = performance.now(); raf = requestAnimationFrame(frame); });
+
+    return {
+      look(name, val) {
+        if (val !== undefined && isFinite(val) && typeof LOOK[name] === 'number') {
+          LOOK[name] = clamp(+val, 0, 1);
+          if (name === 'pace') MASSES_PACE = Math.max(0.001, LOOK.pace);
+          if (name === 'sky' || name === 'blue') { skyNow(); document.body.style.background = SKY.page; }
+        }
+        return LOOK[name];
+      },
+      tapConfig,
+      triggerSurge,
+      triggerFlash: () => triggerFlashAtScreen(),
+      resetView: () => touch.resetView()
+    };
+  }
+
+  return { start };
+})();
+
+// ============================================================================
+// Mobile Collapsible Drawer UI
+// ============================================================================
+(function initApp() {
+  const canvas = document.getElementById('sky');
+  const fpsEl = document.getElementById('fps');
+  const params = new URLSearchParams(location.search);
+  let showFps = params.has('readout') || params.has('fps');
+  fpsEl.hidden = !showFps;
+
+  const piece = StormMobile.start(canvas, s => {
+    if (showFps) fpsEl.textContent = `${s.fps} fps · ${s.w}×${s.h} (${s.lowW}×${s.lowH})`;
+  });
+  if (!piece) return;
+
+  const ROWS = [
+    ['Grain',           'rest'],
+    ['Volumes',         'volumes'],
+    ['Volume size',     'size'],
+    ['Disc',            'disc'],
+    ['Seam mist',       'mist'],
+    ['Seam glow',       'seam'],
+    ['Pace',            'pace'],
+    ['Fluid curl',      'curl'],
+    ['Dark underneath', 'dark'],
+    ['Lightning',       'lightning'],
+    ['Sky',             'sky'],
+    ['Blue',            'blue']
+  ];
+
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    return n;
+  };
+
+  const drawer = el('div', 'drawer folded');
+  const head = el('div', 'drawer-head');
+  const body = el('div', 'drawer-body');
+
+  const toggleBtn = el('button', 'pill', 'Controls');
+  const surgeBtn = el('button', 'pill drawer-extra', 'Surge');
+  const flashBtn = el('button', 'pill drawer-extra', 'Flash');
+  const resetBtn = el('button', 'pill drawer-extra', 'Reset');
+  const copyBtn = el('button', 'pill drawer-extra', 'Copy');
+  head.append(toggleBtn, surgeBtn, flashBtn, resetBtn, copyBtn);
+
+  // Separate Tap toggles + FPS toggle
+  const tapBar = el('div', 'tap-bar');
+  const tapLabel = el('span', 'tap-label', 'On tap');
+  const tapSurgeBtn = el('button', 'pill on', 'Surge');
+  const tapFlashBtn = el('button', 'pill', 'Flash');
+  const fpsBtn = el('button', 'pill' + (showFps ? ' on' : ''), 'FPS');
+  tapBar.append(tapLabel, tapSurgeBtn, tapFlashBtn, fpsBtn);
+  body.append(tapBar);
+
+  const presetBox = el('div', 'preset-box');
+  presetBox.hidden = true;
+  const presetText = () => '0016: ' + ROWS.map(([name, key]) => `${name} ${Math.round(piece.look(key) * 100)}`).join(', ');
+
+  for (const [name, key] of ROWS) {
+    const row = el('div', 's-row');
+    const track = el('div', 's-track');
+    const fill = el('div', 's-fill');
+    const knob = el('div', 's-knob');
+    const valEl = el('div', 's-val');
+    track.append(fill, knob);
+    row.append(el('div', 's-name', name), track, valEl);
+    body.append(row);
+
+    const render = () => {
+      const v = piece.look(key);
+      const pct = Math.round(v * 100);
+      valEl.textContent = pct;
+      fill.style.width = `${pct}%`;
+      knob.style.left = `calc(9px + ${v} * (100% - 18px))`;
+      if (!presetBox.hidden) presetBox.textContent = presetText();
+    };
+    const updateFromEvent = e => {
+      const box = track.getBoundingClientRect();
+      const v = Math.round(Math.max(0, Math.min(1, (e.clientX - box.left - 9) / Math.max(box.width - 18, 1))) * 100) / 100;
+      piece.look(key, v);
+      render();
+    };
+    let activeId = null;
+    track.addEventListener('pointerdown', e => { e.preventDefault(); activeId = e.pointerId; try { track.setPointerCapture(activeId); } catch (_) {} updateFromEvent(e); });
+    track.addEventListener('pointermove', e => { if (e.pointerId === activeId) updateFromEvent(e); });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) track.addEventListener(ev, e => { if (e.pointerId === activeId) activeId = null; });
+    render();
+  }
+  body.append(presetBox);
+  drawer.append(head, body);
+  document.body.append(drawer);
+
+  if (params.has('sliders')) {
+    drawer.classList.remove('folded');
+    toggleBtn.textContent = 'Hide';
+  }
+
+  toggleBtn.addEventListener('click', () => {
+    const folded = drawer.classList.toggle('folded');
+    toggleBtn.textContent = folded ? 'Controls' : 'Hide';
+  });
+  surgeBtn.addEventListener('click', () => piece.triggerSurge());
+  flashBtn.addEventListener('click', () => piece.triggerFlash());
+  resetBtn.addEventListener('click', () => piece.resetView());
+
+  tapSurgeBtn.addEventListener('click', () => {
+    piece.tapConfig.surge = !piece.tapConfig.surge;
+    tapSurgeBtn.classList.toggle('on', piece.tapConfig.surge);
+  });
+  tapFlashBtn.addEventListener('click', () => {
+    piece.tapConfig.flash = !piece.tapConfig.flash;
+    tapFlashBtn.classList.toggle('on', piece.tapConfig.flash);
+  });
+  fpsBtn.addEventListener('click', () => {
+    showFps = !showFps;
+    fpsEl.hidden = !showFps;
+    fpsBtn.classList.toggle('on', showFps);
+  });
+
+  copyBtn.addEventListener('click', () => {
+    const text = presetText();
+    const done = () => {
+      presetBox.hidden = true;
+      copyBtn.textContent = 'Copied';
+      setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2000);
+    };
+    const fallback = () => {
+      presetBox.textContent = text;
+      presetBox.hidden = false;
+      copyBtn.textContent = 'Select below';
+      setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  });
+})();
+</script>
+</body>
+</html>
