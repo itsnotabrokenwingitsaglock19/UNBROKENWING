@@ -31,7 +31,8 @@ const SpikeShapes = (function () {
   const FINEST = 0.65;    // no spike is drawn thinner than this many points of the held picture: it fades instead, so a needle stays whole
 
   // field: the body's working for the light, where the spikes borrow it (what it is told of, and the working itself)
-  const shape_ = field => `#version 300 es
+  const FINE_SIDES = 12, FINE_RINGS = 24;   // the same where the billows lie over a spike: they are smaller than the plain cut can follow
+  const shape_ = (field, form) => `#version 300 es
     precision highp float;
     layout(location = 0) in vec2 place;    // where on the spike: how far round it (0 .. 1), and which ring
     layout(location = 1) in vec4 root;     // this spike's root, and how thick it is there (nothing: it is not out)
@@ -42,7 +43,8 @@ const SpikeShapes = (function () {
     uniform vec4 view;                     // how the view is laid on the picture: across, up, and two numbers for near and far
     uniform float finest;                  // the thinnest a spike may be drawn, at one unit from the eye
     uniform vec2 cone;                     // a cone's flare down in its hollow, and its breadth where it leaves a deep one
-${field ? `    uniform float turn_;                   // which of the two turns this is: 0 what shows in full, 1 what shows in part
+${field ? `    uniform float turn_;                   // which of the two turns this is: 0 what shows in full, 1 what shows in part${form ? `
+    uniform float cut_;                    // which of the two cuts of the shape this is: 0 the plain one, 1 the finer one` : ''}
 ${field.told}
     out vec3 at; out vec3 outward; out float shows;
     out vec3 facing;    // which way it faces for the light
@@ -56,7 +58,11 @@ ${field.working}` : `    out vec3 at; out vec3 outward; out float reach; out flo
 
     void main() {
       if (root.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // one that is not out is drawn nowhere
-${field ? `      // The spikes are drawn in two turns: what shows in full, then what shows in part. A spike that shows in full
+${form ? `      // A fat spire or a cone wears the billows in full and is cut finely; a finer peak or a jet wears little of them and
+      // is cut plainly. Each is drawn in its own cut only: in the other it is drawn nowhere.
+      if ((fact.y > 0.0 || fact.x < 0.5) != (cut_ > 0.5)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+      float rings_ = cut_ > 0.5 ? ${FINE_RINGS.toFixed(1)} : ${RINGS.toFixed(1)};
+` : ''}${field ? `      // The spikes are drawn in two turns: what shows in full, then what shows in part. A spike that shows in full
       // all along is in the first turn only, and one that shows in full nowhere is in the second only: in the
       // other turn it is drawn nowhere, and nothing of it is worked out.
       {
@@ -69,14 +75,14 @@ ${field ? `      // The spikes are drawn in two turns: what shows in full, then 
       float long_ = max(length(line), 1e-5);
       vec3 way = line / long_;
       vec3 a = normalize(cross(way, abs(way.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), b = cross(way, a);
-      float ring = place.y, h = clamp((ring - 1.0) / ${RINGS.toFixed(1)}, 0.0, 1.0), left = max(1.0 - h, 0.0);
+      float ring = place.y, h = clamp((ring - 1.0) / ${form ? 'rings_' : RINGS.toFixed(1)}, 0.0, 1.0), left = max(1.0 - h, 0.0);
       // the same taper the cloud's drawing gives a spike
       float taper = fact.x > 1.5 ? 0.40 + 0.60 * left : mix(pow(left, 1.25), pow(left, 1.6), fact.x);
       if (fact.y > 0.0) taper = min(pow(left / max(1.0 - fact.w, 0.05), fact.z), cone.x) * mix(1.0, cone.y, smoothstep(0.0, 0.3, more.x));
       float point = min(fact.y > 0.0 ? 0.020 : fact.x > 0.5 && fact.x < 1.5 ? 0.007 : 0.010, root.w * 0.3);
       float girth = point + (root.w - point) * taper;
       vec3 middle = root.xyz + line * h;
-      float closedFoot = step(ring, 0.5), closedTip = step(${(RINGS + 1.5).toFixed(1)}, ring);   // the first ring closes the foot, the last the tip
+      float closedFoot = step(ring, 0.5), closedTip = step(${form ? 'rings_ + 1.5' : (RINGS + 1.5).toFixed(1)}, ring);   // the first ring closes the foot, the last the tip
       middle += way * (closedTip * point - closedFoot * girth * 0.6);
       // never thinner than the held picture can show: it is drawn that thin and shows the less
       float least = finest * max(dot(middle - eye, ahead), 0.1);
@@ -87,20 +93,47 @@ ${field ? `      // The spikes are drawn in two turns: what shows in full, then 
       outward = normalize(outward + way * (closedTip - closedFoot));
 ${field ? '' : `      reach = h * long_;   // how far it has come from its root
 `}      shows = tip.w * clamp(girth / least, 0.0, 1.0);
-${field ? `      // The light, as the cloud's own drawing lights a spike. A spike takes the light of the cloud it grows from
+${form ? `      // Its form, as the cloud's own drawing gives it: the body flares up into its foot; the cloud's billows lie over
+      // it as over the body, smaller where it is thin so its point survives, a finer peak wearing less of them than a
+      // spire and a jet little; and a jet of vapour and a fat cone have ragged sides, more so toward the tip.
+      float flare = 0.0;
+      {
+        vec3 side = cos(turn) * a + sin(turn) * b;
+        bool jet = fact.x > 1.5, fat = fact.y > 0.0;
+        float sharp = min(fact.x, 1.0), far;
+        flare = melted(intoBody(at), turned * (hand * side), jet ? ${form.jetJoin.toFixed(3)} : mix(${form.spikeJoin.toFixed(3)}, ${form.fineJoin.toFixed(3)}, sharp), far);
+        float rides = smoothstep(-0.03, 0.03, far - flare);   // how much it is still the spike there, and not the body flared up to it: what lies over the spike's own side lies there by so much
+        vec3 spot = heart + hand * (at + side * flare - heart);
+        float thin = clamp(girth / 0.055, 0.28, 1.0) * (jet ? 0.30 : mix(1.0, 0.60, sharp)), slight = smoothstep(0.018, 0.060, girth);
+        float push = 0.0;
+        if (jet || fat) {
+          vec4 wisp = textureLod(pattern, spot * 2.3 + vec3(0.0, -flow.x * 0.012, flow.x * 0.005), 0.0);
+          float along = fat ? clamp((h - fact.w) / max(1.0 - fact.w, 0.05), 0.0, 1.0) : h;
+          push = ((wisp.g - LEVEL.g) * 0.9 + (wisp.a - 0.5) * 1.2) * (girth + 0.012) * ${form.fray.toFixed(3)} * mix(0.4, 1.0, along) * (jet ? 1.0 : 0.45 * more.y);
+        }
+        vec4 big = billows(spot);
+        float lump = ((big.r - LEVEL.r) * ${(0.72 * form.billow).toFixed(4)} + (big.a - 0.5) * ${form.undulate.toFixed(4)}) * thin;
+        lump += ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * smoothstep(-0.16, -0.03, lump) * ${form.grain.toFixed(3)} * thin * mix(0.7, 1.2, slight);
+        lump = max(lump, -0.35 * girth);   // a fold between billows takes a third of a spike's thickness at most, so it never cuts one through
+        // (the finest grain is smaller than the corners of a shape lie apart: it is left to the light, which folds it in point by point)
+        // (a shape cannot part: where the cloud's own drawing would cut a ragged jet through, a thread of it is left)
+        flare *= (1.0 - closedFoot) * (1.0 - closedTip);   // (the corners that close its foot and its tip stay on its middle line)
+        at += side * max(flare + (push + lump) * rides, -0.85 * drawn) * (1.0 - closedFoot) * (1.0 - closedTip);
+      }
+` : ''}${field ? `      // The light, as the cloud's own drawing lights a spike. A spike takes the light of the cloud it grows from
       // at its root, and comes to its own roundness as it reaches out: so it reads as that cloud drawn out to a
       // point. It is as dark as its crevice where it leaves the body, and stands in the open once it is out of it.
       // (A corner turned well away from the eye is hidden by the spike's own near side: its light is not worked out.)
       seam = vec3(1.0);${field.billows ? `
       cloudAt = heart + hand * (at - heart);` : ''}
-      if (dot(outward, normalize(at - eye)) > 0.3) { facing = outward; shadow = vec3(0.0); stuff = vec3(0.0, 0.0, 1.0); spike = vec4(1.0, 1.0, 1.0, fact.y > 0.0 ? 0.72 : 1.0); }
+      if (${form ? 'flare < 0.3 * drawn && dot(outward, normalize(at - eye)) > 0.6' : 'dot(outward, normalize(at - eye)) > 0.3'}) { facing = outward; shadow = vec3(0.0); stuff = vec3(0.0, 0.0, 1.0); spike = vec4(1.0, 1.0, 1.0, fact.y > 0.0 ? 0.72 : 1.0); }
       else {
         vec3 q = intoBody(at), side = cos(turn) * a + sin(turn) * b, mid, kind;
         float out_ = body_(q), over = skinHere;   // how far out of the body it is here, and of the one skin
         seam.x = seamHere;
         shared(q, mid, kind);${field.billows ? `
         if (abs(out_) < 0.3) out_ -= swell(q, kind.yz);   // (the body's billows counted)` : ''}
-        float on = smoothstep(-0.02, 0.02, out_), standsOut = smoothstep(0.0, 0.11, out_);
+        float on = ${form ? 'smoothstep(-0.03, 0.03, out_ - flare)' : 'smoothstep(-0.02, 0.02, out_)'}, standsOut = smoothstep(0.0, 0.11, out_);
         // a fat cone is as dark as its hollow until it rises above the masses beside it, and takes less of a spike's own light: it is cloud, lit much as the cloud beside it
         float clear = fact.y > 0.0 ? smoothstep(-0.10, 0.08, over - kind.x) : 1.0;
         float leftDark = on * smoothstep(0.0, 0.10, out_) * (fact.y > 0.0 ? clear * mix(0.40, 0.20, smoothstep(0.03, 0.09, girth)) : 1.0);
@@ -108,7 +141,7 @@ ${field ? `      // The light, as the cloud's own drawing lights a spike. A spik
         facing = normalize(mix(normalize(at - heart), (bodyOut * turned) * hand, 0.7));
         facing = normalize(mix(facing, side, on * mix(mix(0.2, 0.4, min(fact.x, 1.0)), 0.78, standsOut)));
         stuff = vec3(kind.yz * (1.0 - on), mix(${field.rest}, 1.0, on));   // a spike keeps to cloud even where it grows from a calm mass, is never the smooth solid, and keeps all its grain
-        shadow = shadeAt(q, stuff.xy);
+        shadow = shadeAt(${form ? 'q - bodyOut * 0.040 * (1.0 - on)' : 'q'}, stuff.xy);${form ? '   // (where it is the body flared up, the light is asked as the body asks it: a little under the skin)' : ''}
         spike = vec4(on * standsOut * clear, leftDark, mix(1.0, mix(0.55, 1.0, smoothstep(0.0, 0.14, out_)), on), fact.y > 0.0 ? 0.72 : 1.0);
       }` : `      coned = fact.y;`}
       vec3 from = at - eye;
@@ -179,7 +212,8 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
   // light (creviceGlow), and how much more of the shade's light reaches it where it stands out (exposed).
   function make(gl, cloud) {
     const program = gl.createProgram(), body = cloud.straight && cloud.body || null;
-    const texts = body ? [shape_(body.field), body.light({ sun: cloud.spikeLit, sky: cloud.creviceGlow, exposed: cloud.exposed })] : [SHAPE, light(!!cloud.straight)];
+    const form = body && body.field.billows && cloud.form || null;   // the spikes' own form (see shape_): only on a body that billows
+    const texts = body ? [shape_(body.field, form), body.light({ sun: cloud.spikeLit, sky: cloud.creviceGlow, exposed: cloud.exposed })] : [SHAPE, light(!!cloud.straight)];
     for (const [type, text] of [[gl.VERTEX_SHADER, texts[0]], [gl.FRAGMENT_SHADER, texts[1]]]) {
       const s = gl.createShader(type);
       gl.shaderSource(s, text); gl.compileShader(s);
@@ -189,38 +223,47 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     const send = {};
-    for (const name of ['eye', 'ahead', 'right', 'up', 'view', 'finest', 'cone', 'heart', 'sunFrom', 'sunLight', 'skyLight', 'shade', 'turn_']) send[name] = gl.getUniformLocation(program, name);
+    for (const name of ['eye', 'ahead', 'right', 'up', 'view', 'finest', 'cone', 'heart', 'sunFrom', 'sunLight', 'skyLight', 'shade', 'turn_', 'cut_']) send[name] = gl.getUniformLocation(program, name);
     const lent = body ? body.lend(program) : null;   // tells this program of the body as it was last drawn
 
-    // one spike's shape, cut into triangles: a ring that closes the foot, rings along it, a ring that closes the tip
-    const rings = RINGS + 3, places = [], corners = [];
-    for (let r = 0; r < rings; r++) for (let s = 0; s < SIDES; s++) places.push(s / SIDES, r);
-    for (let r = 0; r + 1 < rings; r++) for (let s = 0; s < SIDES; s++) {
-      const a = r * SIDES + s, b = r * SIDES + (s + 1) % SIDES, c = a + SIDES, d = b + SIDES;
-      corners.push(a, b, c, b, d, c);
-    }
-    const placesHeld = gl.createBuffer(), cornersHeld = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, placesHeld);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(places), gl.STATIC_DRAW);
-    // Each spike's own numbers, sent every picture: 14 to a spike. Four lists take turns, each with its own setting
-    // out of the shape, all made here once: so the list being written is never one the device may still be drawing from.
-    const EACH = 14, TURNS = 4, numbers = new Float32Array(cloud.spikes * EACH), lists = [], shapes = [];
+    // one spike's shape, cut into triangles: a ring that closes the foot, rings along it, a ring that closes the tip.
+    // With the spikes' own form there are two cuts of it: the plain one, and a finer one for those that wear the billows in full.
+    // Each spike's own numbers are sent every picture: 14 to a spike. Four lists take turns, each with its own setting
+    // out of each cut, all made here once: so the list being written is never one the device may still be drawing from.
+    const EACH = 14, TURNS = 4, numbers = new Float32Array(cloud.spikes * EACH), lists = [];
     let turn = 0;
     for (let n = 0; n < TURNS; n++) {
-      const shape = gl.createVertexArray(), list = gl.createBuffer();
-      gl.bindVertexArray(shape);
-      gl.bindBuffer(gl.ARRAY_BUFFER, placesHeld);
-      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cornersHeld);
-      if (n === 0) gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(corners), gl.STATIC_DRAW);
+      const list = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, list);
       gl.bufferData(gl.ARRAY_BUFFER, numbers.byteLength, gl.STREAM_DRAW);
-      [[1, 4, 0], [2, 4, 4], [3, 4, 8], [4, 2, 12]].forEach(([where, many, from]) => {
-        gl.enableVertexAttribArray(where); gl.vertexAttribPointer(where, many, gl.FLOAT, false, EACH * 4, from * 4); gl.vertexAttribDivisor(where, 1);
-      });
-      gl.bindVertexArray(null);
-      lists.push(list); shapes.push(shape);
+      lists.push(list);
     }
+    const cuts = (form ? [[SIDES, RINGS], [FINE_SIDES, FINE_RINGS]] : [[SIDES, RINGS]]).map(([sides, along]) => {
+      const rings = along + 3, places = [], corners = [], shapes = [];
+      for (let r = 0; r < rings; r++) for (let s = 0; s < sides; s++) places.push(s / sides, r);
+      for (let r = 0; r + 1 < rings; r++) for (let s = 0; s < sides; s++) {
+        const a = r * sides + s, b = r * sides + (s + 1) % sides, c = a + sides, d = b + sides;
+        corners.push(a, b, c, b, d, c);
+      }
+      const placesHeld = gl.createBuffer(), cornersHeld = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, placesHeld);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(places), gl.STATIC_DRAW);
+      for (let n = 0; n < TURNS; n++) {
+        const shape = gl.createVertexArray();
+        gl.bindVertexArray(shape);
+        gl.bindBuffer(gl.ARRAY_BUFFER, placesHeld);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cornersHeld);
+        if (n === 0) gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(corners), gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, lists[n]);
+        [[1, 4, 0], [2, 4, 4], [3, 4, 8], [4, 2, 12]].forEach(([where, many, from]) => {
+          gl.enableVertexAttribArray(where); gl.vertexAttribPointer(where, many, gl.FLOAT, false, EACH * 4, from * 4); gl.vertexAttribDivisor(where, 1);
+        });
+        gl.bindVertexArray(null);
+        shapes.push(shape);
+      }
+      return { shapes, count: corners.length };
+    });
 
     // the picture held aside: made once as large as is ever asked and never made again for a smaller one
     const held = gl.createFramebuffer(), lit = gl.createTexture(), off = gl.createTexture(), depth = gl.createRenderbuffer();
@@ -283,8 +326,8 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
       turn = (turn + 1) % TURNS;
       gl.bindBuffer(gl.ARRAY_BUFFER, lists[turn]);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, numbers);
-      gl.bindVertexArray(shapes[turn]);
-      if (!now.undrawn) gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);   // (for testing, all but the drawing itself can be asked for)
+      gl.bindVertexArray(cuts[0].shapes[turn]);
+      if (!now.undrawn) gl.drawElementsInstanced(gl.TRIANGLES, cuts[0].count, gl.UNSIGNED_SHORT, 0, cloud.spikes);   // (for testing, all but the drawing itself can be asked for)
       gl.bindVertexArray(null);
       gl.disable(gl.DEPTH_TEST);
       gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);   // what sorted the shapes front to back is not needed again: the device need not keep it
@@ -304,7 +347,7 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
           numbers[o + 8] = cloud.facts[f]; numbers[o + 9] = cloud.facts[f + 1]; numbers[o + 10] = cloud.facts[f + 2];
           numbers[o + 11] = isCone ? now.leaves[n] : 0;
           numbers[o + 12] = isCone ? now.leavesBroad[n] : 0;
-          numbers[o + 13] = 0;
+          numbers[o + 13] = form && isCone ? form.ragged[k] : 0;
         }
         turn = (turn + 1) % TURNS;
         gl.bindBuffer(gl.ARRAY_BUFFER, lists[turn]);
@@ -323,13 +366,17 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
         gl.uniform3f(send.shade, cloud.dark, now.darkBelow, cloud.spikeLit);
       }
       const which = n => { if (lent) gl.uniform1f(send.turn_, n); else gl.uniform2f(send.turn_, n, now.tick); };
-      gl.bindVertexArray(shapes[turn]);
+      const each = () => cuts.forEach((cut, n) => {   // (each cut of the shape in its turn: a spike is drawn in its own only)
+        if (form) gl.uniform1f(send.cut_, n);
+        gl.bindVertexArray(cut.shapes[turn]);
+        gl.drawElementsInstanced(gl.TRIANGLES, cut.count, gl.UNSIGNED_SHORT, 0, cloud.spikes);
+      });
       which(0);
-      gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);
+      each();
       // what shows only in part is laid over what is there, by as much as it shows, and hides nothing behind it
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       which(1);
-      gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);
+      each();
       gl.depthMask(true); gl.disable(gl.BLEND);
       gl.bindVertexArray(null);
       gl.disable(gl.DEPTH_TEST);
@@ -435,6 +482,26 @@ ${billowsOf(b)}
       float grainy = ${b.grain.toFixed(3)} * flow.y * max(0.0, 1.0 - kind.y - kind.x * ${(1 - b.calmGrain).toFixed(3)});
       return (big.r - LEVEL.r) * ${(0.72 * b.billow).toFixed(4)} * mix(1.0, ${b.calmBillow.toFixed(3)}, kind.x) * mix(1.0, ${b.clayBillow.toFixed(3)}, kind.y) + (big.a - 0.5) * ${b.undulate.toFixed(4)} * mix(1.0, ${b.calmSwell.toFixed(3)}, kind.x)
            + ((big.g - LEVEL.g) * 0.27 + (big.b - LEVEL.b) * 0.09) * grainy;
+    }
+    // A form that stands on the body is melted into it over a width, as the cloud's own drawing melts them: the body
+    // flares up into its foot. How far its side stands out for that, at a place this far from the body. (Close to
+    // the body the side goes on down into it at a slope, so it never lies flat along the body's own surface.)
+    float skirt(float far, float width) {
+      float low = width / 16.0, s = sqrt(width) - sqrt(max(far, low));
+      return far >= width ? 0.0 : far >= low ? s * s : min(0.5625 * width + 3.0 * (low - far), 1.2 * width);
+    }
+    // Where a corner comes to lie when its form is melted into the body: how far it is moved along its way out
+    // (q: the corner, in the body's own frame; way: its way out there; width: how widely the two are melted).
+    // Found in two looks at the body (as it is without its billows: they move it far less than the width).
+    // Also hands back how far from the body it then is.
+    float melted(vec3 q, vec3 way, float width, out float far) {
+      far = body_(q);
+      float first = skirt(far, width);
+      if (first <= 0.0) return 0.0;
+      float next = body_(q + way * first), miss = first - skirt(next, width);
+      float moved = miss + first > 0.05 * first ? clamp(first - miss * first / (miss + first), 0.0, 1.2 * width) : first;
+      far = mix(far, next, moved / first);
+      return moved;
     }
 ` : ''}    // How much of the body there is at a place, as the light meets it: none outside, all of it a little way in.
     // edge: how wide the edge is, and how thin the body is just inside it (see the cloud's own drawing). least: the
@@ -889,13 +956,14 @@ ${b ? `      if (glows > 0.002) {
 const DiscShapes = (function () {
   const AROUND = 56;      // how finely a disc is cut round its rim
   const FLAT = [0, 0.34, 0.67, 1];   // the rings across each flat face, from the middle out to where the rim begins (a face is flat: it needs few)
+  const FINE = [0, 0.12, 0.24, 0.36, 0.47, 0.58, 0.68, 0.77, 0.86, 0.93, 1];   // the same where a face is not flat (melted into the body)
   const RIM = 5;          // how finely the round of the rim is cut, from one face to the other
   const MOST = 3;         // the most discs it can be told of at once
   const NEAR = 1.5, FAR = 11.0;   // what is drawn lies between these, from the eye
   const LEAST = 0.004;    // a disc thinner than this is not there
 
   // field: the body's working for the light, where the disc borrows it (what it is told of, and the working itself)
-  const slab_ = field => `#version 300 es
+  const slab_ = (field, melt) => `#version 300 es
     precision highp float;
     layout(location = 0) in vec3 place;    // where on the disc: how far round it (0 .. 1), how far out across the flat face (0 .. 1), and how far round the rim's own round (0 one face .. 3.14 the other)
     uniform vec3 eye, ahead, right, up;    // the view: the same one the cloud is looked at with
@@ -938,7 +1006,11 @@ ${field.working}` : `    uniform vec3 heart;                    // the middle of
       // which way it faces: its faces along its line, its rim outward, leaning as the rim wanders in or out
       float wanders = (reachAt(k, about + 0.01) - reachAt(k, about - 0.01)) / 0.02;
       vec3 faces = sin(place.z) * (way - along * (flat_ > 0.0 ? wanders / max(round_, 1e-3) : 0.0)) + cos(place.z) * line;
-      // out of the body's own frame into the view: its turning undone, the slow unevenness undone, the hand's turning laid over
+${melt ? `      // The disc is melted into the body, as the cloud's own drawing melts them: the body flares up into it, so no
+      // hard line is left where the two meet.
+      float far, flare = melted(q, normalize(faces), ${melt.toFixed(3)}, far);
+      q += normalize(faces) * flare;
+` : ''}      // out of the body's own frame into the view: its turning undone, the slow unevenness undone, the hand's turning laid over
       vec3 x = q * turned, r = x;
       for (int i = 0; i < 3; i++) r = x - pulled(r);
       at = heart + r * hand;
@@ -946,7 +1018,7 @@ ${field.working}` : `    uniform vec3 heart;                    // the middle of
       seam = vec3(1.0);${field.billows ? `
       cloudAt = heart + r;` : ''}
       // a corner turned well away from the eye is on no triangle that is drawn: its light is not worked out
-      if (dot(normalize(outward), normalize(at - eye)) > 0.3) { facing = outward; shadow = vec3(0.0); stuff = vec3(0.0, 0.0, 1.0); }
+      if (${melt ? 'flare < 0.004 && ' : ''}dot(normalize(outward), normalize(at - eye)) > 0.3) { facing = outward; shadow = vec3(0.0); stuff = vec3(0.0, 0.0, 1.0); }
       else {
         // The disc is lit as the cloud's own drawing lights it. Where it leaves the body it is of the body's kind
         // and faces as the body does; clear of the body it is calm, never the smooth solid, and faces as its own
@@ -997,8 +1069,10 @@ ${field.working}` : `    uniform vec3 heart;                    // the middle of
     }`;
 
   // One disc's shape, cut into triangles: across one flat face from the middle, round the rim, and back across the other
-  function slab() {
-    const rings = [...FLAT.map(f => [f, 0]), ...Array.from({ length: RIM - 1 }, (_, n) => [1, Math.PI * (n + 1) / RIM]), ...FLAT.slice().reverse().map(f => [f, Math.PI])];
+  // (finely: with more rings across each face, where the disc is melted into the body: its faces are no longer flat)
+  function slab(finely) {
+    const flat = finely ? FINE : FLAT;
+    const rings = [...flat.map(f => [f, 0]), ...Array.from({ length: RIM - 1 }, (_, n) => [1, Math.PI * (n + 1) / RIM]), ...flat.slice().reverse().map(f => [f, Math.PI])];
     const places = [], corners = [];
     for (const [f, round] of rings) for (let a = 0; a < AROUND; a++) places.push(a / AROUND, f, round);
     // where a corner lies on a plain disc, to tell which way round each triangle is to be laid: the same way, seen from outside
@@ -1021,8 +1095,8 @@ ${field.working}` : `    uniform vec3 heart;                    // the middle of
   // that never change (bend, dark, kick, tone). And, to be lit as the body is, the body drawn as shapes (body): it
   // lends its working for the light, its light and its numbers.
   function make(gl, cloud) {
-    const program = gl.createProgram(), body = cloud.body || null;
-    for (const [type, text] of [[gl.VERTEX_SHADER, body ? slab_(body.field) : SLAB], [gl.FRAGMENT_SHADER, body ? body.light(null) : LIGHT]]) {
+    const program = gl.createProgram(), body = cloud.body || null, melt = body && body.field.billows && cloud.melt || 0;   // (melt: how widely the disc is melted into the body, on a body that billows)
+    for (const [type, text] of [[gl.VERTEX_SHADER, body ? slab_(body.field, melt) : SLAB], [gl.FRAGMENT_SHADER, body ? body.light(null) : LIGHT]]) {
       const s = gl.createShader(type);
       gl.shaderSource(s, text); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -1034,7 +1108,7 @@ ${field.working}` : `    uniform vec3 heart;                    // the middle of
     for (const name of ['eye', 'ahead', 'right', 'up', 'view', 'heart', 'turned', 'hand', 'discAt', 'discLine', 'discSide', 'bendNow', 'bend', 'sunFrom', 'sunLight', 'skyLight', 'shade', 'tone']) send[name] = gl.getUniformLocation(program, name);
     const lent = body ? body.lend(program) : null;   // tells this program of the body as it was last drawn
 
-    const cut = slab(), shape = gl.createVertexArray();
+    const cut = slab(!!melt), shape = gl.createVertexArray();
     gl.bindVertexArray(shape);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, cut.places, gl.STATIC_DRAW);
@@ -1218,6 +1292,7 @@ const Storm = (function () {
   const BODY_DISCS = BODY_SHAPES && ASKED.get('discs') !== 'none' && typeof DiscShapes !== 'undefined';   // and its discs are drawn as shapes of their own (disc-shapes.js), straight into the picture after the body, which has the crease a disc begins as; with ?discs=none neither is there
   const BODY_SPIKES = BODY_SHAPES && !NO_SPIKES && typeof SpikeShapes !== 'undefined';   // and its spikes are drawn as shapes too, straight into the picture after the body; with ?spikes=none the body is alone
   const BODY_BILLOWS = BODY_SHAPES && ASKED.get('billows') !== 'none';   // and a volume that is cloud has its billows; with ?billows=none every volume is smooth
+  const BODY_FORM = BODY_BILLOWS && ASKED.get('form') !== 'plain';   // and what stands on it has the cloud's own form: the body flares up into a spike's foot and into a disc, and the billows lie over the spikes; with ?form=plain spikes and discs are plain shapes pushed into the body
   const HEADROOM = BODY_SHAPES && ASKED.get('headroom') !== null;   // for testing on a phone: with ?body=shapes&headroom the page measures how much more such drawing the device has room for (see `measure` below)
   const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY || ARRAYS_ONLY || OUTER_ONLY || SHAPES;
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
@@ -3152,9 +3227,9 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
           if (BODY_BILLOWS) { pattern = makePattern(); if (!pattern) { stop('This device could not make the detail pattern the cloud needs.'); return false; } }
           // (the billows' numbers, as the cloud's own drawing has them)
           bodyShape = BodyShapes.make(gl, { billows: BODY_BILLOWS ? { billow: BILLOW, grain: GRAIN, undulate: UNDULATE, calmBillow: 0.15, calmGrain: 0.30, calmSwell: 1.6, clayBillow: 0.12 } : null, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, sunFrom: SKY.sunFrom, bend: BEND, tight: 0.08, dark: DARK, kick: KICK, creaseDark: CREASE_DARK, tone: 0.84 });
-          if (BODY_DISCS) discShape = DiscShapes.make(gl, { body: bodyShape, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, sunFrom: SKY.sunFrom, bend: BEND, dark: DARK, kick: KICK, tone: 0.84 });
+          if (BODY_DISCS) discShape = DiscShapes.make(gl, { body: bodyShape, melt: BODY_FORM ? 0.14 : 0, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, sunFrom: SKY.sunFrom, bend: BEND, dark: DARK, kick: KICK, tone: 0.84 });
           // the spikes, as shapes too, drawn straight into the picture after the body (with ?spikes=none the body is alone)
-          if (BODY_SPIKES) shapes = SpikeShapes.make(gl, { straight: true, body: bodyShape, creviceGlow: 0.90, exposed: EXPOSED, spikes: SPIKES, facts: SHAPE_FACTS, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, round: 0.80, sunFrom: SKY.sunFrom, dark: DARK, spikeLit: 0.34, coneFlare: 1.5, coneMouth: 0.50 });
+          if (BODY_SPIKES) shapes = SpikeShapes.make(gl, { straight: true, body: bodyShape, form: BODY_FORM ? { spikeJoin: SPIKE_JOIN, fineJoin: FINE_JOIN, jetJoin: JET_JOIN, fray: FRAY, crisp: CRISP, billow: BILLOW, grain: GRAIN, undulate: UNDULATE, ragged: new Float32Array(SETS.map(set => set.all.map(spike => spike.cone ? spike.edge[1] : 0)).flat()) } : null, creviceGlow: 0.90, exposed: EXPOSED, spikes: SPIKES, facts: SHAPE_FACTS, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, round: 0.80, sunFrom: SKY.sunFrom, dark: DARK, spikeLit: 0.34, coneFlare: 1.5, coneMouth: 0.50 });
           return true;
         }
         pattern = makePattern(); cloud = program(CLOUD);
