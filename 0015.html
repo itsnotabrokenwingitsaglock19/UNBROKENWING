@@ -21,6 +21,8 @@
 // cloud's drawing reads what is held aside. Where a spike stands and how it grows is not decided here.
 // Where the cloud's body is itself drawn as shapes (body-shapes.js), nothing is held aside: the spikes are drawn
 // straight into the picture, after the body, and the device sorts them and the body by how far off they are.
+// There they are lit by the body's own light, where the body is given (`body`): each corner of a spike asks the
+// body's working where it stands on the body and how much of the body is in its light.
 const SpikeShapes = (function () {
   const SIDES = 8, RINGS = 12;   // how finely a spike's round is cut: sides around, and rings along it
   const T_NEAR = 2.0, T_FAR = 10.5;   // how far from the eye anything drawn here can be: nearest, farthest
@@ -28,7 +30,8 @@ const SpikeShapes = (function () {
   const LARGEST = 9e6;    // the held picture is twice as fine as the cloud's each way, unless that would be more points than this: then it is as fine as the cloud's
   const FINEST = 0.65;    // no spike is drawn thinner than this many points of the held picture: it fades instead, so a needle stays whole
 
-  const SHAPE = `#version 300 es
+  // field: the body's working for the light, where the spikes borrow it (what it is told of, and the working itself)
+  const shape_ = field => `#version 300 es
     precision highp float;
     layout(location = 0) in vec2 place;    // where on the spike: how far round it (0 .. 1), and which ring
     layout(location = 1) in vec4 root;     // this spike's root, and how thick it is there (nothing: it is not out)
@@ -39,11 +42,29 @@ const SpikeShapes = (function () {
     uniform vec4 view;                     // how the view is laid on the picture: across, up, and two numbers for near and far
     uniform float finest;                  // the thinnest a spike may be drawn, at one unit from the eye
     uniform vec2 cone;                     // a cone's flare down in its hollow, and its breadth where it leaves a deep one
-    out vec3 at; out vec3 outward; out float reach; out float shows; out float coned;
+${field ? `    uniform float turn_;                   // which of the two turns this is: 0 what shows in full, 1 what shows in part
+${field.told}
+    out vec3 at; out vec3 outward; out float shows;
+    out vec3 facing;    // which way it faces for the light
+    out vec3 seam;      // how far from a seam of the body it is, and (for the light's sake) a grown seam that parts as most do
+    out vec3 shadow;    // how much of the body stands toward the sun; the same without the nearest of it; and how much stands over it
+    out vec2 stuff;     // how calm the surface is here, and how much of it is the smooth solid
+    out vec4 spike;     // how far it stands out of the body and above the masses beside it; how far it has left the crevice's dark; how dark it is where it leaves the body; and how much of a spike's own sun a cone takes
+
+${field.working}` : `    out vec3 at; out vec3 outward; out float reach; out float shows; out float coned;`}
 
     void main() {
       if (root.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // one that is not out is drawn nowhere
-      vec3 line = tip.xyz - root.xyz;
+${field ? `      // The spikes are drawn in two turns: what shows in full, then what shows in part. A spike that shows in full
+      // all along is in the first turn only, and one that shows in full nowhere is in the second only: in the
+      // other turn it is drawn nowhere, and nothing of it is worked out.
+      {
+        vec3 along = normalize(tip.xyz - root.xyz + 1e-7);
+        float thinnest = min(fact.y > 0.0 ? 0.020 : fact.x > 0.5 && fact.x < 1.5 ? 0.007 : 0.010, root.w * 0.3);   // (its point: see below)
+        float farthest = finest * max(max(dot(root.xyz - along * root.w - eye, ahead), dot(tip.xyz + along * thinnest - eye, ahead)), 0.1);
+        if (turn_ > 0.5 ? tip.w * min(thinnest / farthest, 1.0) >= 0.995 : tip.w < 0.985) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+      }
+` : ''}      vec3 line = tip.xyz - root.xyz;
       float long_ = max(length(line), 1e-5);
       vec3 way = line / long_;
       vec3 a = normalize(cross(way, abs(way.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), b = cross(way, a);
@@ -63,13 +84,35 @@ const SpikeShapes = (function () {
       outward = cos(turn) * a + sin(turn) * b;
       at = middle + outward * drawn;
       outward = normalize(outward + way * (closedTip - closedFoot));
-      reach = h * long_;   // how far it has come from its root
-      shows = tip.w * clamp(girth / least, 0.0, 1.0);
-      coned = fact.y;
+${field ? '' : `      reach = h * long_;   // how far it has come from its root
+`}      shows = tip.w * clamp(girth / least, 0.0, 1.0);
+${field ? `      // The light, as the cloud's own drawing lights a spike. A spike takes the light of the cloud it grows from
+      // at its root, and comes to its own roundness as it reaches out: so it reads as that cloud drawn out to a
+      // point. It is as dark as its crevice where it leaves the body, and stands in the open once it is out of it.
+      // (A corner turned well away from the eye is hidden by the spike's own near side: its light is not worked out.)
+      seam = vec3(1.0);
+      if (dot(outward, normalize(at - eye)) > 0.3) { facing = outward; shadow = vec3(0.0); stuff = vec2(0.0); spike = vec4(1.0, 1.0, 1.0, fact.y > 0.0 ? 0.72 : 1.0); }
+      else {
+        vec3 q = intoBody(at), side = cos(turn) * a + sin(turn) * b, mid, kind;
+        float out_ = body_(q), on = smoothstep(-0.02, 0.02, out_), standsOut = smoothstep(0.0, 0.11, out_);
+        seam.x = seamHere;
+        shared(q, mid, kind);
+        // a fat cone is as dark as its hollow until it rises above the masses beside it, and takes less of a spike's own light: it is cloud, lit much as the cloud beside it
+        float clear = fact.y > 0.0 ? smoothstep(-0.10, 0.08, skinHere - kind.x) : 1.0;
+        float leftDark = on * smoothstep(0.0, 0.10, out_) * (fact.y > 0.0 ? clear * mix(0.40, 0.20, smoothstep(0.03, 0.09, girth)) : 1.0);
+        vec3 bodyOut = normalize(mix(normalize(q + 1e-7), normalize(q - mid * 0.6 + 1e-7), 0.8));
+        facing = normalize(mix(normalize(at - heart), (bodyOut * turned) * hand, 0.7));
+        facing = normalize(mix(facing, side, on * mix(mix(0.2, 0.4, min(fact.x, 1.0)), 0.78, standsOut)));
+        stuff = kind.yz * (1.0 - on);   // a spike keeps to cloud even where it grows from a calm mass, and is never the smooth solid
+        shadow = shadeAt(q, edgeOf(stuff));
+        spike = vec4(on * standsOut * clear, leftDark, mix(1.0, mix(0.55, 1.0, smoothstep(0.0, 0.14, out_)), on), fact.y > 0.0 ? 0.72 : 1.0);
+      }` : `      coned = fact.y;`}
       vec3 from = at - eye;
       float deep = dot(from, ahead);
       gl_Position = vec4(dot(from, right) * view.x, dot(from, up) * view.y, deep * view.z + view.w, deep);
     }`;
+
+  const SHAPE = shape_(null);
 
   // `straight`: for drawing straight into the picture, where the light is written as the colour it shows as
   const light = straight => `#version 300 es
@@ -125,9 +168,15 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
     reached: `{ seen += through * shapeShows * shapeLight; through *= 1.0 - shapeShows; shapeAhead = false; }`
   };
 
+  // cloud: its view, its spikes and what never changes of them, and the numbers of its light. With `straight`, the
+  // spikes are for drawing straight into the picture (drawOver); and with `body` too (the body drawn as shapes),
+  // they are lit as the body is: it lends its working for the light, its light and its numbers. For that light the
+  // cloud also says how much sun finds a spike that has left its crevice (spikeLit), how much of the whole sky's
+  // light (creviceGlow), and how much more of the shade's light reaches it where it stands out (exposed).
   function make(gl, cloud) {
-    const program = gl.createProgram();
-    for (const [type, text] of [[gl.VERTEX_SHADER, SHAPE], [gl.FRAGMENT_SHADER, light(!!cloud.straight)]]) {
+    const program = gl.createProgram(), body = cloud.straight && cloud.body || null;
+    const texts = body ? [shape_(body.field), body.light({ sun: cloud.spikeLit, sky: cloud.creviceGlow, exposed: cloud.exposed })] : [SHAPE, light(!!cloud.straight)];
+    for (const [type, text] of [[gl.VERTEX_SHADER, texts[0]], [gl.FRAGMENT_SHADER, texts[1]]]) {
       const s = gl.createShader(type);
       gl.shaderSource(s, text); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -137,6 +186,7 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     const send = {};
     for (const name of ['eye', 'ahead', 'right', 'up', 'view', 'finest', 'cone', 'heart', 'sunFrom', 'sunLight', 'skyLight', 'shade', 'turn_']) send[name] = gl.getUniformLocation(program, name);
+    const lent = body ? body.lend(program) : null;   // tells this program of the body as it was last drawn
 
     // one spike's shape, cut into triangles: a ring that closes the foot, rings along it, a ring that closes the tip
     const rings = RINGS + 3, places = [], corners = [];
@@ -239,16 +289,22 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
     }
     // The same spikes drawn straight into the picture as it stands, where the cloud was made with `straight`: after the
     // body, which has left how far off it is at every point. now: as for draw(), and a count of pictures drawn (tick).
+    // With `again`, the spikes last drawn are drawn once more as they were (for measuring).
     function drawOver(now) {
       const least = Math.min(now.width, now.height);
-      for (let k = 0; k < cloud.spikes; k++) {
-        const o = k * EACH, f = k * 4, isCone = cloud.facts[f + 1] > 0, n = cloud.facts[f + 3];
-        numbers[o] = now.roots[f]; numbers[o + 1] = now.roots[f + 1]; numbers[o + 2] = now.roots[f + 2]; numbers[o + 3] = now.roots[f + 3];
-        numbers[o + 4] = now.tips[f]; numbers[o + 5] = now.tips[f + 1]; numbers[o + 6] = now.tips[f + 2]; numbers[o + 7] = now.tips[f + 3];
-        numbers[o + 8] = cloud.facts[f]; numbers[o + 9] = cloud.facts[f + 1]; numbers[o + 10] = cloud.facts[f + 2];
-        numbers[o + 11] = isCone ? now.leaves[n] : 0;
-        numbers[o + 12] = isCone ? now.leavesBroad[n] : 0;
-        numbers[o + 13] = 0;
+      if (!now.again) {
+        for (let k = 0; k < cloud.spikes; k++) {
+          const o = k * EACH, f = k * 4, isCone = cloud.facts[f + 1] > 0, n = cloud.facts[f + 3];
+          numbers[o] = now.roots[f]; numbers[o + 1] = now.roots[f + 1]; numbers[o + 2] = now.roots[f + 2]; numbers[o + 3] = now.roots[f + 3];
+          numbers[o + 4] = now.tips[f]; numbers[o + 5] = now.tips[f + 1]; numbers[o + 6] = now.tips[f + 2]; numbers[o + 7] = now.tips[f + 3];
+          numbers[o + 8] = cloud.facts[f]; numbers[o + 9] = cloud.facts[f + 1]; numbers[o + 10] = cloud.facts[f + 2];
+          numbers[o + 11] = isCone ? now.leaves[n] : 0;
+          numbers[o + 12] = isCone ? now.leavesBroad[n] : 0;
+          numbers[o + 13] = 0;
+        }
+        turn = (turn + 1) % TURNS;
+        gl.bindBuffer(gl.ARRAY_BUFFER, lists[turn]);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, numbers);
       }
       gl.viewport(0, 0, now.width, now.height);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
@@ -257,17 +313,18 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
       gl.uniform4f(send.view, 2 * least / (now.width * cloud.viewWidth), 2 * least / (now.height * cloud.viewWidth), (FAR + NEAR) / (FAR - NEAR), -2 * FAR * NEAR / (FAR - NEAR));
       gl.uniform1f(send.finest, FINEST * cloud.viewWidth / least);
       gl.uniform2f(send.cone, cloud.coneFlare, cloud.coneMouth);
-      gl.uniform4f(send.heart, cloud.heart[0], cloud.heart[1], cloud.heart[2], cloud.round); gl.uniform3fv(send.sunFrom, cloud.sunFrom); gl.uniform3fv(send.sunLight, now.sun); gl.uniform3fv(send.skyLight, now.sky);
-      gl.uniform3f(send.shade, cloud.dark, now.darkBelow, cloud.spikeLit);
-      turn = (turn + 1) % TURNS;
-      gl.bindBuffer(gl.ARRAY_BUFFER, lists[turn]);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, numbers);
+      if (lent) lent();
+      else {
+        gl.uniform4f(send.heart, cloud.heart[0], cloud.heart[1], cloud.heart[2], cloud.round); gl.uniform3fv(send.sunFrom, cloud.sunFrom); gl.uniform3fv(send.sunLight, now.sun); gl.uniform3fv(send.skyLight, now.sky);
+        gl.uniform3f(send.shade, cloud.dark, now.darkBelow, cloud.spikeLit);
+      }
+      const which = n => { if (lent) gl.uniform1f(send.turn_, n); else gl.uniform2f(send.turn_, n, now.tick); };
       gl.bindVertexArray(shapes[turn]);
-      gl.uniform2f(send.turn_, 0, now.tick);
+      which(0);
       gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);
       // what shows only in part is laid over what is there, by as much as it shows, and hides nothing behind it
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-      gl.uniform2f(send.turn_, 1, now.tick);
+      which(1);
       gl.drawElementsInstanced(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0, cloud.spikes);
       gl.depthMask(true); gl.disable(gl.BLEND);
       gl.bindVertexArray(null);
@@ -291,6 +348,8 @@ ${straight ? `      // what shows in full is drawn first and hides what is behin
 // each corner. What the body is at any moment is not decided here: the cloud says (its skin, its volumes, how it is
 // turned), in the same numbers it gives its own drawing. Nothing is soft yet, and a volume in its cloud phase has no
 // billows yet.
+// What stands on the body or out of it (the discs, the spikes: parts of their own) is lit by the same light: the
+// body lends them its working for the light and its numbers (see `field`, `light` and `lend` below).
 // A phone draws triangles easily, however many points the picture has: the working is done once for each corner
 // of a shape, and not once for each point of the picture.
 const BodyShapes = (function () {
@@ -300,26 +359,91 @@ const BodyShapes = (function () {
   const HELD_BACK = 10;   // a volume held back further than this is not in the body at all, and is left out
   const LIT_DEEP = 0.040; // how far under the skin the light is asked for: about where the cloud's own drawing gathers most of it
 
-  const SKIN = `#version 300 es
-    precision highp float;
-    layout(location = 0) in vec3 way;      // which way out from its volume's middle this corner lies
-    uniform vec3 eye, ahead, right, up;    // the view: the same one the cloud is looked at with
-    uniform vec4 view;                     // how the view is laid on the picture: across, up, and two numbers for near and far
-    uniform vec3 heart;                    // the middle of the body
+  // What the body's working for the light is told of: for the body's own corners, and for any part that borrows it.
+  const TOLD = `    uniform vec3 heart;                    // the middle of the body
     uniform mat3 turned;                   // the whole cloud's own turning
     uniform mat3 hand;                     // the turning the viewer has given it by hand, undone
     uniform vec4 skin;                     // the one skin: its reach three ways, and how hard the cloud is pressed
     uniform int  volumes;                  // how many volumes are told of
     uniform vec4 seed[${MOST}];            // each volume: where, and how much of the body it claims
-    uniform vec4 seedMore[${MOST}];        // how far it stands proud of its creases
+    uniform vec4 seedMore[${MOST}];        // how far it stands proud of its creases, how calm its surface is, and how much of it is the smooth solid
     uniform vec4 seedLife[${MOST}];        // how far it is held back, and how far it has grown
     uniform vec4 shaping;                  // how far from its creases a mass has risen to its full height; (not used); how far the look has the volumes stand; how deep the tight floor of a crease is pressed
     uniform vec4 bendNow;                  // where the slow unevenness stands now
     uniform float bend;                    // and how far it pulls the form about
+    uniform vec3 sunFrom;                  // where the sun is, in the view
+    uniform vec4 look;                     // the look's settings: how firm the solid is, how much the seams glow, sheen, edge glow`;
+
+  // The working for the light, asked of the body at any place: by the body's own corners, and by the corners of what
+  // stands on it.
+  const WORKING = `    float seamHere, skinHere;   // what body_() last found at its place: how far from the nearest seam it is, across it; and how far outside the one skin
+    // How far a place is from the whole body's surface (negative: inside), whichever volume it belongs to: the same
+    // working, without the tight floor of a crease. For the light only.
+    float body_(vec3 q) {
+      vec3 u = q / skin.xyz, v = u / skin.xyz;
+      float k0 = max(length(u), 1e-4), e = k0 * (k0 - 1.0) / max(length(v), 1e-5);
+      skinHere = e;
+      if (e > 0.6) { seamHere = 1.0; return e; }   // further out than any volume stands proud
+      float claim[${MOST}], first = 1e9, second = 1e9, proud = 0.0; int who = 0;
+      for (int i = 0; i < volumes; i++) {
+        float f = length(q - seed[i].xyz) - seed[i].w + seedLife[i].x; claim[i] = f;
+        if (f < first) { second = first; first = f; who = i; proud = seedMore[i].x; } else if (f < second) second = f;
+      }
+      float s = 0.5 * (second - first);
+      if (s > 1e-5) {
+        float sum = 0.0;
+        for (int i = 0; i < volumes; i++) { if (i == who) continue; float r = 2.0 * s / max(claim[i] - first, 2.0 * s); r *= r; r *= r; r *= r; sum += r; }
+        s *= inversesqrt(inversesqrt(inversesqrt(sum)));
+      }
+      seamHere = 2.0 * s;
+      float low = 1.0 - min(s / shaping.x, 1.0);
+      return e - proud * (1.0 - low * low * low);
+    }
+    // How much of the body there is at a place, as the light meets it: none outside, all of it a little way in.
+    // edge: how wide the edge is, and how thin the body is just inside it (see the cloud's own drawing). least: the
+    // edge is taken no narrower than this. For what stands far off it is as wide as the corners of a shape lie
+    // apart: a shade thrown from afar that came on more suddenly than that would show the triangles along its rim.
+    float stands(vec3 q, vec2 edge, float least) { float deep = -body_(q); return smoothstep(0.0, max(edge.x, least), deep) * mix(edge.y, 1.0, smoothstep(0.08, 0.24, deep)); }
+    // What the volumes that claim a place share there, each by how nearly it claims it: where their middle lies,
+    // and of what kind the surface is: how proud it stands, how calm it is and how much of it is the smooth solid.
+    // Deep in a volume its own alone; on a seam both alike: so nothing steps there.
+    void shared(vec3 q, out vec3 middle, out vec3 kind) {
+      float claim[${MOST}], first = 1e9;
+      for (int i = 0; i < volumes; i++) { claim[i] = length(q - seed[i].xyz) - seed[i].w + seedLife[i].x; first = min(first, claim[i]); }
+      float shares = 0.0; middle = vec3(0.0); kind = vec3(0.0);
+      for (int i = 0; i < volumes; i++) {
+        float nearly = claim[i] - first;
+        if (nearly >= 0.16) continue;
+        float u = 1.0 - smoothstep(0.0, 0.16, nearly), k = u / (2.0 - u);
+        shares += k; middle += k * seed[i].xyz; kind += k * vec3(seedMore[i].x, seedMore[i].y * (1.0 - seedMore[i].z), seedMore[i].z);
+      }
+      middle /= shares; kind /= shares;
+    }
+    // The slow unevenness that pulls the whole form about: how far it moves a place (counted from the heart)
+    vec3 pulled(vec3 r) { return bend * sin(r.yzx * 2.3 + bendNow.xyz) + bend * 0.35 * sin(r.zxy * 5.1 + bendNow.yzw); }
+    // Where a place in the view lies in the body's own frame: the hand's turning undone, the slow unevenness laid on, the cloud's own turning
+    vec3 intoBody(vec3 at) { vec3 r = hand * (at - heart); return turned * (r + pulled(r)); }
+    // How soft the body's edge is to the light, for a surface this calm and this much of the smooth solid: how wide
+    // the edge is, and how thin the body is just inside it
+    vec2 edgeOf(vec2 kind) { float soft = mix(0.15 + 0.30 * kind.x, 0.55 * (1.0 - look.x), kind.y); soft *= soft; return vec2(mix(0.020, 0.30, soft), mix(1.0, 0.35, soft)); }
+    // How much of the body stands between a place and the sun; the same without the nearest of it; and how much
+    // stands over it toward the open sky: asked at a few places each way, nearer ones counting for less of the way.
+    // The sun and the sky stand still while the cloud turns: so the ways to them are carried into the body's own frame.
+    vec3 shadeAt(vec3 q, vec2 edge) {
+      vec3 sunWay = turned * (hand * sunFrom), upWay = turned * (hand * vec3(0.0, 1.0, 0.0));
+      float further = 0.140 * stands(q + sunWay * 0.20, edge, 0.10) + 0.260 * stands(q + sunWay * 0.42, edge, 0.10) + 0.315 * stands(q + sunWay * 0.78, edge, 0.10);
+      return vec3(0.030 * stands(q + sunWay * 0.03, edge, 0.0) + 0.048 * stands(q + sunWay * 0.078, edge, 0.0) + further, further,
+                  0.09 * stands(q + upWay * 0.09, edge, 0.0) + 0.21 * stands(q + upWay * 0.30, edge, 0.10));
+    }`;
+
+  const SKIN = `#version 300 es
+    precision highp float;
+    layout(location = 0) in vec3 way;      // which way out from its volume's middle this corner lies
+    uniform vec3 eye, ahead, right, up;    // the view: the same one the cloud is looked at with
+    uniform vec4 view;                     // how the view is laid on the picture: across, up, and two numbers for near and far
+${TOLD}
     uniform vec4 creaseNow;                // the crease a disc begins as: how deep (nothing: none), and the two volumes whose seam it lies along
     uniform vec3 creaseSide;               // and the side of the body it is on
-    uniform vec3 sunFrom;                  // where the sun is, in the view
-    uniform vec4 look;                     // the look's settings: how firm the solid is, how much the seams glow, sheen, edge glow
     out vec3 at;        // where this corner is
     out vec3 outward;   // which way the surface truly faces there
     out vec3 facing;    // which way it faces for the light: each mass is lit by its own roundness
@@ -396,49 +520,7 @@ const BodyShapes = (function () {
       }
       return d;
     }
-    // How far a place is from the whole body's surface (negative: inside), whichever volume it belongs to: the same
-    // working, without the tight floor of a crease. For the light only.
-    float body_(vec3 q) {
-      vec3 u = q / skin.xyz, v = u / skin.xyz;
-      float k0 = max(length(u), 1e-4), e = k0 * (k0 - 1.0) / max(length(v), 1e-5);
-      if (e > 0.6) return e;   // further out than any volume stands proud
-      float claim[${MOST}], first = 1e9, second = 1e9, proud = 0.0; int who = 0;
-      for (int i = 0; i < volumes; i++) {
-        float f = length(q - seed[i].xyz) - seed[i].w + seedLife[i].x; claim[i] = f;
-        if (f < first) { second = first; first = f; who = i; proud = seedMore[i].x; } else if (f < second) second = f;
-      }
-      float s = 0.5 * (second - first);
-      if (s > 1e-5) {
-        float sum = 0.0;
-        for (int i = 0; i < volumes; i++) { if (i == who) continue; float r = 2.0 * s / max(claim[i] - first, 2.0 * s); r *= r; r *= r; r *= r; sum += r; }
-        s *= inversesqrt(inversesqrt(inversesqrt(sum)));
-      }
-      float low = 1.0 - min(s / shaping.x, 1.0);
-      return e - proud * (1.0 - low * low * low);
-    }
-    // How much of the body there is at a place, as the light meets it: none outside, all of it a little way in.
-    // edge: how wide the edge is, and how thin the body is just inside it (see the cloud's own drawing). least: the
-    // edge is taken no narrower than this. For what stands far off it is as wide as the corners of a shape lie
-    // apart: a shade thrown from afar that came on more suddenly than that would show the triangles along its rim.
-    float stands(vec3 q, vec2 edge, float least) { float deep = -body_(q); return smoothstep(0.0, max(edge.x, least), deep) * mix(edge.y, 1.0, smoothstep(0.08, 0.24, deep)); }
-    // What the volumes that claim a place share there, each by how nearly it claims it: where their middle lies,
-    // how calm the surface is and how much of it is the smooth solid. Deep in a volume its own alone; on a seam
-    // both alike: so nothing steps there.
-    void shared(vec3 q, out vec3 middle, out vec2 kind) {
-      float claim[${MOST}], first = 1e9;
-      for (int i = 0; i < volumes; i++) { claim[i] = length(q - seed[i].xyz) - seed[i].w + seedLife[i].x; first = min(first, claim[i]); }
-      float shares = 0.0; middle = vec3(0.0); kind = vec2(0.0);
-      for (int i = 0; i < volumes; i++) {
-        float nearly = claim[i] - first;
-        if (nearly >= 0.16) continue;
-        float u = 1.0 - smoothstep(0.0, 0.16, nearly), k = u / (2.0 - u);
-        shares += k; middle += k * seed[i].xyz; kind += k * vec2(seedMore[i].y * (1.0 - seedMore[i].z), seedMore[i].z);
-      }
-      middle /= shares; kind /= shares;
-    }
-    // The slow unevenness that pulls the whole form about: how far it moves a place (counted from the heart)
-    vec3 pulled(vec3 r) { return bend * sin(r.yzx * 2.3 + bendNow.xyz) + bend * 0.35 * sin(r.zxy * 5.1 + bendNow.yzw); }
-
+${WORKING}
     void main() {
       me = gl_InstanceID;
       // Along the line that leads this way out from the volume's middle, its surface is looked for between two
@@ -478,22 +560,14 @@ const BodyShapes = (function () {
         if (dot(outward, normalize(at - eye)) > 0.3) { facing = outward; shadow = vec3(0.0); stuff = vec2(0.0, 1.0); }
         else {
         // and for the light: out from the heart, and more so out from the middle of the volumes that claim the place
-        vec3 middle;
-        shared(q, middle, stuff);
+        vec3 middle, kind;
+        shared(q, middle, kind);
+        stuff = kind.yz;
         vec3 out_ = normalize(mix(normalize(q + 1e-7), normalize(q - middle * 0.6 + 1e-7), 0.8));
         facing = normalize(mix(normalize(at - heart), (out_ * turned) * hand, 0.7));
-        // How much of the body stands between this corner and the sun, and over it toward the open sky: asked at
-        // a few places each way, nearer ones counting for less of the way. The sun and the sky stand still while
-        // the cloud turns: so the ways to them are carried into the body's own frame.
-        vec3 sunWay = turned * (hand * sunFrom), upWay = turned * (hand * vec3(0.0, 1.0, 0.0));
-        float soft = mix(0.15 + 0.30 * stuff.x, 0.55 * (1.0 - look.x), stuff.y); soft *= soft;   // how soft the edge is here: the solid's own softness where it is solid
-        vec2 edge = vec2(mix(0.020, 0.30, soft), mix(1.0, 0.35, soft));
         // The cloud's own drawing gathers its light a little way inside the skin, where even a face turned to the
-        // sun has some of the body over it: so the ways are walked from such a place under this corner.
-        vec3 in_ = q - normalize(slope) * ${LIT_DEEP.toFixed(3)};
-        float further = 0.140 * stands(in_ + sunWay * 0.20, edge, 0.10) + 0.260 * stands(in_ + sunWay * 0.42, edge, 0.10) + 0.315 * stands(in_ + sunWay * 0.78, edge, 0.10);
-        shadow = vec3(0.030 * stands(in_ + sunWay * 0.03, edge, 0.0) + 0.048 * stands(in_ + sunWay * 0.078, edge, 0.0) + further, further,
-                      0.09 * stands(in_ + upWay * 0.09, edge, 0.0) + 0.21 * stands(in_ + upWay * 0.30, edge, 0.10));
+        // sun has some of the body over it: so the body is asked from such a place under this corner.
+        shadow = shadeAt(q - normalize(slope) * ${LIT_DEEP.toFixed(3)}, edgeOf(stuff));
         }
       }
       vec3 off = at - eye;
@@ -506,9 +580,15 @@ const BodyShapes = (function () {
   // cloud keeps it bright; the sky's light from above, less under an overhang, with the dark underneath; the light
   // from below where that dark is lifted; the faint second light; a crease darker at its floor; a seam's glow; and
   // on the smooth solid a sheen and a glow along its turning edges, in the colour of the sky behind them.
-  const LIGHT = `#version 300 es
+  // spike: for the spikes' part, which borrows this light. Its three numbers: how much sunlight finds a spike that
+  // has left its crevice, how much of the whole sky's light, and how much more of the shade's light reaches it where
+  // it stands out. Such a part hands down, for each corner, what the cloud's own drawing knows of a spike there.
+  const light = spike => `#version 300 es
     precision highp float;
-    in vec3 at; in vec3 outward; in vec3 facing; in vec3 seam; in vec3 shadow; in vec2 stuff;
+    in vec3 at; in vec3 outward; in vec3 facing; in vec3 seam; in vec3 shadow; in vec2 stuff;${spike ? `
+    in vec4 spike;        // how far it stands out of the body and above the masses beside it (0 not at all .. 1); how far it has left the crevice's dark; how dark it is where it leaves the body; and how much of a spike's own sun a cone takes
+    in float shows;       // how much of it shows
+    uniform float turn_;  // which of the two turns this is: 0 what shows in full, 1 what shows in part` : ''}
     uniform vec3 eye, heart, sunFrom, sunLight, skyLight, skyTop, skyBottom, sheenTint;
     uniform vec4 shade;   // how deep the shaded side goes, how much of the dark underneath is kept, how strong the second light is, how dark the floor of a crease is
     uniform vec2 tone;    // how pale the solid is, and a count of pictures drawn
@@ -519,7 +599,9 @@ const BodyShapes = (function () {
 
     float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
-    void main() {
+    void main() {${spike ? `
+      // what shows in full is drawn first and hides what is behind it; what shows in part is laid over afterwards
+      if (shows < 0.004 || (shows < 0.99) != (turn_ > 0.5)) discard;` : ''}
       vec3 sight = normalize(at - eye), face = normalize(facing), trueOut = normalize(outward);
       float calm = stuff.x, clay = stuff.y, young = 1.0 - seam.y;
       // how far from the seam, across it: found here, point by point, so that it comes to nothing exactly on the seam
@@ -531,16 +613,24 @@ const BodyShapes = (function () {
       sun *= mix(1.0, smoothstep(-0.95, 0.45, dot(face, sunFrom)), shade.x * 0.9);   // the side turned from the sun is dark
       float lift = 1.0 - shade.y;
       float open = exp(-shadow.z * THICKNESS * 0.35) * mix(mix(mix(0.80, 0.08, shade.x), 1.0, smoothstep(-0.35, 1.45, at.y)), 1.0, lift) * mix(mix(0.50, 1.0, 0.5 + 0.5 * face.y), 1.0, lift);
-      float below = lift * 0.36 * smoothstep(0.55, -0.70, face.y) * smoothstep(0.50, -0.45, at.y - heart.y);
+      float below = lift * 0.36 * smoothstep(0.55, -0.70, face.y) * smoothstep(0.50, -0.45, at.y - heart.y);${spike ? `
+      // a spike that has climbed out of a dark crevice stands in the open: the whole sky's light reaches it there,
+      // whatever hangs over the crevice, and some sunlight finds it by its own roundness, so it keeps its form
+      open = mix(open, mix(0.60, 1.0, 0.5 + 0.5 * face.y), ${spike.sky.toFixed(2)} * spike.y);
+      sun = max(sun, ${spike.sun.toFixed(2)} * spike.w * spike.y * mix(0.45, 1.0, smoothstep(-0.7, 0.7, dot(face, sunFrom))));` : ''}
       vec3 kickFrom = normalize(vec3(-sunFrom.x, -0.35, -sunFrom.z * 0.4 + 0.6));
       float kick = 0.5 * pow(max(0.0, dot(face, kickFrom)), 1.4) * exp(-shadow.z * THICKNESS * 0.2);
       // the floor of a crease sits darker; a young seam, a calm one and one that glows less so
-      float crease = mix(mix(mix(shade.w, 1.0, max(0.6 * calm, young)), 1.0, look.y), 1.0, smoothstep(0.0, 0.11, gap));
-      vec3 lit = (sunLight * (sun * 1.25 + below) + skyLight * open * 0.50 + skyLight * kick * shade.z) * crease;
+      float crease = mix(mix(mix(shade.w, 1.0, max(0.6 * calm, young)), 1.0, look.y), 1.0, smoothstep(0.0, 0.11, gap));${spike ? `
+      // a spike standing in a crevice is as dark as the crevice at its root and comes into the light as it reaches
+      // out; and what stands out of the cloud is open to the sky all round, so the light of the shade reaches it more freely
+      crease = mix(crease, 1.0, spike.x) * spike.z;
+      float exposed = 1.0 + ${spike.exposed.toFixed(2)} * spike.x;` : ''}
+      vec3 lit = (sunLight * (sun * 1.25 + below) + skyLight * open * 0.50${spike ? ' * exposed' : ''} + skyLight * kick * shade.z${spike ? ' * exposed' : ''}) * crease;
       lit *= mix(1.0, tone.x, clay);
       // a seam glows, in the light of the sky: its floor is lifted toward a set brightness and never past it
       // (evenly along the seam for now: the drifting pattern it follows in the cloud's own drawing is not here yet)
-      float glows = look.y * (1.0 - smoothstep(0.0, 0.14, seamGap));
+      float glows = look.y * (1.0 - smoothstep(0.0, 0.14, seamGap))${spike ? ' * (1.0 - spike.x)' : ''};   // (not on what stands out of the body)
       lit = mix(lit, max(lit, skyLight * 0.7), glows);
       if (clay > 0.0) {
         float lies = clay * 0.72 * smoothstep(0.0, 0.06, gap);   // (its slow banding is not here yet either: the middle of it)
@@ -550,7 +640,7 @@ const BodyShapes = (function () {
         lit += sunLight * sheenTint * look.z * 1.6 * lies * pow(max(dot(trueOut, normalize(sunFrom - sight)), 0.0), 12.0) * exp(-shadow.y * THICKNESS * mix(0.6, 1.5, shade.x));
       }
       lit = lit / pow(1.0 + pow(lit, vec3(3.5)), vec3(1.0 / 3.5));   // the same gentle roll-off as the cloud's own drawing
-      result = vec4(pow(lit, vec3(1.0 / 2.2)) + (grain(gl_FragCoord.yx + tone.y * 3.3) - 0.5) / 255.0, 1.0);
+      result = vec4(pow(lit, vec3(1.0 / 2.2)) + (grain(gl_FragCoord.yx + tone.y * 3.3) - 0.5) / 255.0, ${spike ? 'shows' : '1.0'});
     }`;
 
   // A volume's shape before it is moved: a ball cut into triangles of about one size all over. Twenty faces, each cut into rows.
@@ -593,7 +683,7 @@ const BodyShapes = (function () {
   // that never change (bend, tight, dark, kick, creaseDark, tone).
   function make(gl, cloud) {
     const program = gl.createProgram();
-    for (const [type, text] of [[gl.VERTEX_SHADER, SKIN], [gl.FRAGMENT_SHADER, LIGHT]]) {
+    for (const [type, text] of [[gl.VERTEX_SHADER, SKIN], [gl.FRAGMENT_SHADER, light(null)]]) {
       const s = gl.createShader(type);
       gl.shaderSource(s, text); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -601,8 +691,10 @@ const BodyShapes = (function () {
     }
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    // what the working for the light and the light itself are told of: the same for the body and for a part that borrows them
+    const LENT = ['eye', 'heart', 'turned', 'hand', 'skin', 'volumes', 'seed', 'seedMore', 'seedLife', 'shaping', 'bendNow', 'bend', 'look', 'sunFrom', 'sunLight', 'skyLight', 'skyTop', 'skyBottom', 'sheenTint', 'shade', 'tone'];
     const send = {};
-    for (const name of ['eye', 'ahead', 'right', 'up', 'view', 'heart', 'turned', 'hand', 'skin', 'volumes', 'seed', 'seedMore', 'seedLife', 'shaping', 'bendNow', 'bend', 'creaseNow', 'creaseSide', 'look', 'sunFrom', 'sunLight', 'skyLight', 'skyTop', 'skyBottom', 'sheenTint', 'shade', 'tone']) send[name] = gl.getUniformLocation(program, name);
+    for (const name of ['ahead', 'right', 'up', 'view', 'creaseNow', 'creaseSide', ...LENT]) send[name] = gl.getUniformLocation(program, name);
 
     const cut = ball(FINENESS), shape = gl.createVertexArray();
     gl.bindVertexArray(shape);
@@ -619,17 +711,44 @@ const BodyShapes = (function () {
     const ahead = unit([cloud.lookAt[0] - cloud.eye[0], cloud.lookAt[1] - cloud.eye[1], cloud.lookAt[2] - cloud.eye[2]]);
     const right = unit(cross(ahead, [0, 1, 0])), up = cross(right, ahead);
     const seeds = new Float32Array(MOST * 4), more = new Float32Array(MOST * 4), life = new Float32Array(MOST * 4);
+    let many = 0, last = null;   // how many volumes are told of; and what the body was last drawn as
+
+    // Tells a drawing program, the body's own or one that borrows its light, of the body as it was last drawn
+    function tell(to) {
+      const now = last;
+      gl.uniform3fv(to.eye, cloud.eye); gl.uniform3fv(to.heart, cloud.heart);
+      { const G = now.turned; gl.uniformMatrix3fv(to.turned, false, [G[0], G[3], G[6], G[1], G[4], G[7], G[2], G[5], G[8]]); }
+      gl.uniformMatrix3fv(to.hand, false, now.hand);   // sent row for column, which undoes it
+      gl.uniform4f(to.skin, now.skin[0], now.skin[1], now.skin[2], Math.max(0, Math.min(1, now.press)));
+      gl.uniform1i(to.volumes, many);
+      gl.uniform4fv(to.seed, seeds); gl.uniform4fv(to.seedMore, more); gl.uniform4fv(to.seedLife, life);
+      gl.uniform4f(to.shaping, now.round, 0, now.volumes, cloud.tight);
+      gl.uniform4fv(to.bendNow, now.bend); gl.uniform1f(to.bend, cloud.bend);
+      gl.uniform3fv(to.sunFrom, cloud.sunFrom); gl.uniform3fv(to.sunLight, now.sun); gl.uniform3fv(to.skyLight, now.sky);
+      gl.uniform4f(to.shade, cloud.dark, now.darkBelow, cloud.kick, cloud.creaseDark);
+      gl.uniform3fv(to.skyTop, now.skyTop); gl.uniform3fv(to.skyBottom, now.skyBottom); gl.uniform3fv(to.sheenTint, now.sheenTint);
+      gl.uniform4f(to.look, now.firm, now.seam, now.sheen, now.glow);
+      gl.uniform2f(to.tone, cloud.tone, now.tick);
+    }
+    // For a part that borrows the body's light (its drawing program holds `field` and is lit by `light`): gives back
+    // what tells that program, once it is the one in use, of the body as it was last drawn.
+    function lend(other) {
+      const to = {};
+      for (const name of LENT) to[name] = gl.getUniformLocation(other, name);
+      return () => { if (last) tell(to); };
+    }
 
     // Draws the body into the picture as it stands (over whatever is there, the nearest of it in front): the one
     // shape, once for each volume. now: the
     // size of the picture, the body as the cloud has it at this moment (turned, hand, skin, press, seeds, more, life,
     // round, bend), the look's settings (volumes, firm, seam, sheen, glow), and the light and the sky. And, where
     // the cloud has discs, the crease one of them begins as (crease: how deep, and which two volumes, the second
-    // counted sixteenfold; creaseSide); without these there is none.
+    // counted sixteenfold; creaseSide); without these there is none. With `under`, what is already in the picture
+    // stays in front where it is as near (for measuring: the same picture drawn over itself changes nothing).
     function draw(now) {
       const least = Math.min(now.width, now.height);
       // only the volumes that are in the body are told of
-      let many = 0;
+      many = 0; last = now;
       const pair = now.crease && now.crease[0] > 0 ? Math.round(now.crease[1]) : -1;
       let first = -1, second = -1;   // where the crease's two volumes stand among those told of
       for (let i = 0; i * 4 < now.seeds.length && many < MOST; i++) {
@@ -640,32 +759,21 @@ const BodyShapes = (function () {
         many++;
       }
       gl.viewport(0, 0, now.width, now.height);
-      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+      if (!now.under) { gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); }
       gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
       gl.useProgram(program);
-      gl.uniform3fv(send.eye, cloud.eye); gl.uniform3fv(send.ahead, ahead); gl.uniform3fv(send.right, right); gl.uniform3fv(send.up, up);
+      gl.uniform3fv(send.ahead, ahead); gl.uniform3fv(send.right, right); gl.uniform3fv(send.up, up);
       gl.uniform4f(send.view, 2 * least / (now.width * cloud.viewWidth), 2 * least / (now.height * cloud.viewWidth), (FAR + NEAR) / (FAR - NEAR), -2 * FAR * NEAR / (FAR - NEAR));
-      gl.uniform3fv(send.heart, cloud.heart);
-      { const G = now.turned; gl.uniformMatrix3fv(send.turned, false, [G[0], G[3], G[6], G[1], G[4], G[7], G[2], G[5], G[8]]); }
-      gl.uniformMatrix3fv(send.hand, false, now.hand);   // sent row for column, which undoes it
-      gl.uniform4f(send.skin, now.skin[0], now.skin[1], now.skin[2], Math.max(0, Math.min(1, now.press)));
-      gl.uniform1i(send.volumes, many);
-      gl.uniform4fv(send.seed, seeds); gl.uniform4fv(send.seedMore, more); gl.uniform4fv(send.seedLife, life);
-      gl.uniform4f(send.shaping, now.round, 0, now.volumes, cloud.tight);
-      gl.uniform4fv(send.bendNow, now.bend); gl.uniform1f(send.bend, cloud.bend);
+      tell(send);
       if (first >= 0 && second >= 0 && first !== second) { gl.uniform4f(send.creaseNow, now.crease[0], first, second, 0); gl.uniform3fv(send.creaseSide, now.creaseSide); }
       else { gl.uniform4f(send.creaseNow, 0, 0, 0, 0); gl.uniform3f(send.creaseSide, 1, 0, 0); }
-      gl.uniform3fv(send.sunFrom, cloud.sunFrom); gl.uniform3fv(send.sunLight, now.sun); gl.uniform3fv(send.skyLight, now.sky);
-      gl.uniform4f(send.shade, cloud.dark, now.darkBelow, cloud.kick, cloud.creaseDark);
-      gl.uniform3fv(send.skyTop, now.skyTop); gl.uniform3fv(send.skyBottom, now.skyBottom); gl.uniform3fv(send.sheenTint, now.sheenTint);
-      gl.uniform4f(send.look, now.firm, now.seam, now.sheen, now.glow);
-      gl.uniform2f(send.tone, cloud.tone, now.tick);
       gl.bindVertexArray(shape);
       gl.drawElementsInstanced(gl.TRIANGLES, cut.corners.length, cornerKind, 0, many);
       gl.bindVertexArray(null);
       gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
     }
-    return { draw, triangles: cut.corners.length / 3 };   // (triangles: to one volume)
+    return { draw, lend, field: { told: TOLD, working: WORKING }, light, triangles: cut.corners.length / 3 };   // (triangles: to one volume)
   }
   return { make };
 })();
@@ -677,7 +785,11 @@ const BodyShapes = (function () {
 // in a plain line. Where a disc lies, how thick it is and how far it reaches is not decided here: the cloud says,
 // in the same numbers it gives its own drawing. Nothing of it is soft yet: its rim does not thin to vapour, and a
 // disc that goes grows thinner until it is not there.
-// The light is the same plain one as the body's for now, written out again here so that this part stands alone.
+// The light is the body's own, where the body drawn as shapes is given (`body`): each corner of a disc asks the
+// body's working how much of the body stands between it and the sun and over it, and is lit as the cloud's own
+// drawing lights a disc: by its own faces where it stands clear of the body, as the body beside it where it leaves
+// it, calm and never the smooth solid, with the seam's glow where it lies in its seam. Without a body given it
+// wears a plain light of its own, so that this part also stands alone.
 const DiscShapes = (function () {
   const AROUND = 56;      // how finely a disc is cut round its rim
   const FLAT = [0, 0.34, 0.67, 1];   // the rings across each flat face, from the middle out to where the rim begins (a face is flat: it needs few)
@@ -686,22 +798,30 @@ const DiscShapes = (function () {
   const NEAR = 1.5, FAR = 11.0;   // what is drawn lies between these, from the eye
   const LEAST = 0.004;    // a disc thinner than this is not there
 
-  const SLAB = `#version 300 es
+  // field: the body's working for the light, where the disc borrows it (what it is told of, and the working itself)
+  const slab_ = field => `#version 300 es
     precision highp float;
     layout(location = 0) in vec3 place;    // where on the disc: how far round it (0 .. 1), how far out across the flat face (0 .. 1), and how far round the rim's own round (0 one face .. 3.14 the other)
     uniform vec3 eye, ahead, right, up;    // the view: the same one the cloud is looked at with
     uniform vec4 view;                     // how the view is laid on the picture: across, up, and two numbers for near and far
-    uniform vec3 heart;                    // the middle of the body
-    uniform mat3 turned;                   // the whole cloud's own turning
-    uniform mat3 hand;                     // the turning the viewer has given it by hand, undone
     uniform vec4 discAt[${MOST}];          // each disc: its middle, and how thick (nothing: not there)
     uniform vec4 discLine[${MOST}];        // the line it lies flat across, and how far it reaches
     uniform vec4 discSide[${MOST}];        // the side of the body it presses out of: a way in its own flat; and where round it its rim wanders
+${field ? `${field.told}
+    out vec3 at; out vec3 outward;
+    out vec3 facing;    // which way it faces for the light
+    out vec3 seam;      // how far from a seam of the body it is, and (for the light's sake) a grown seam that parts as most do
+    out vec3 shadow;    // how much of the body stands toward the sun; the same without the nearest of it; and how much stands over it
+    out vec2 stuff;     // how calm the surface is here, and how much of it is the smooth solid
+
+${field.working}` : `    uniform vec3 heart;                    // the middle of the body
+    uniform mat3 turned;                   // the whole cloud's own turning
+    uniform mat3 hand;                     // the turning the viewer has given it by hand, undone
     uniform vec4 bendNow;                  // where the slow unevenness stands now
     uniform float bend;                    // and how far it pulls the form about
     out vec3 at; out vec3 outward;
 
-    vec3 pulled(vec3 r) { return bend * sin(r.yzx * 2.3 + bendNow.xyz) + bend * 0.35 * sin(r.zxy * 5.1 + bendNow.yzw); }
+    vec3 pulled(vec3 r) { return bend * sin(r.yzx * 2.3 + bendNow.xyz) + bend * 0.35 * sin(r.zxy * 5.1 + bendNow.yzw); }`}
 
     // How far a disc reaches one way round it: furthest on its own side of the body, and its rim wanders in and
     // out, as in the cloud's own drawing
@@ -712,7 +832,7 @@ const DiscShapes = (function () {
     void main() {
       int k = gl_InstanceID;
       float thick = discAt[k].w;
-      if (thick < ${LEAST.toFixed(3)}) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); at = vec3(0.0); outward = vec3(0.0, 1.0, 0.0); return; }   // one that is not there is drawn nowhere
+      if (thick < ${LEAST.toFixed(3)}) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); at = vec3(0.0); outward = vec3(0.0, 1.0, 0.0);${field ? ' facing = outward; seam = vec3(1.0); shadow = vec3(0.0); stuff = vec2(0.0);' : ''} return; }   // one that is not there is drawn nowhere
       vec3 line = discLine[k].xyz, side = discSide[k].xyz, across = cross(line, side);
       float about = place.x * 6.283185307, reach = reachAt(k, about);
       float flat_ = max(reach - thick, 0.0), round_ = place.y * flat_ + thick * sin(place.z), h = thick * cos(place.z);
@@ -725,11 +845,34 @@ const DiscShapes = (function () {
       vec3 x = q * turned, r = x;
       for (int i = 0; i < 3; i++) r = x - pulled(r);
       at = heart + r * hand;
-      outward = (faces * turned) * hand;
+      outward = (faces * turned) * hand;${field ? `
+      seam = vec3(1.0);
+      // a corner turned well away from the eye is on no triangle that is drawn: its light is not worked out
+      if (dot(normalize(outward), normalize(at - eye)) > 0.3) { facing = outward; shadow = vec3(0.0); stuff = vec2(0.0); }
+      else {
+        // The disc is lit as the cloud's own drawing lights it. Where it leaves the body it is of the body's kind
+        // and faces as the body does; clear of the body it is calm, never the smooth solid, and faces as its own
+        // faces do: each by how near the place is to the one and to the other.
+        float clear = max(body_(q), 0.0), nearBody = 0.03 / (0.03 + clear);
+        seam.x = seamHere;
+        nearBody *= nearBody * nearBody; nearBody /= nearBody + 1.0;
+        vec3 middle, kind;
+        shared(q, middle, kind);
+        stuff = vec2(mix(1.0, kind.y, nearBody), kind.z * nearBody);
+        vec3 out_ = normalize(mix(normalize(faces), normalize(mix(normalize(q + 1e-7), normalize(q - middle * 0.6 + 1e-7), 0.8)), nearBody));
+        facing = normalize(mix(normalize(at - heart), (out_ * turned) * hand, 0.7));
+        shadow = shadeAt(q, edgeOf(stuff));
+        // and a face turned from the sun has the disc's own thickness in the light's way: about as much of it as
+        // the cloud's own drawing finds in so thin a form with so soft an edge
+        vec3 sunWay = turned * (hand * sunFrom);
+        shadow.x += smoothstep(0.1, -0.3, dot(normalize(faces), sunWay)) * min(0.8 * thick / max(abs(dot(line, sunWay)), 0.25), 0.2);
+      }` : ''}
       vec3 off = at - eye;
       float deep = dot(off, ahead);
       gl_Position = vec4(dot(off, right) * view.x, dot(off, up) * view.y, deep * view.z + view.w, deep);
     }`;
+
+  const SLAB = slab_(null);
 
   const LIGHT = `#version 300 es
     precision highp float;
@@ -777,10 +920,11 @@ const DiscShapes = (function () {
   }
 
   // cloud: its view (eye, lookAt, viewWidth), its heart, where its sun is, and the numbers of its body and light
-  // that never change (bend, dark, kick, tone).
+  // that never change (bend, dark, kick, tone). And, to be lit as the body is, the body drawn as shapes (body): it
+  // lends its working for the light, its light and its numbers.
   function make(gl, cloud) {
-    const program = gl.createProgram();
-    for (const [type, text] of [[gl.VERTEX_SHADER, SLAB], [gl.FRAGMENT_SHADER, LIGHT]]) {
+    const program = gl.createProgram(), body = cloud.body || null;
+    for (const [type, text] of [[gl.VERTEX_SHADER, body ? slab_(body.field) : SLAB], [gl.FRAGMENT_SHADER, body ? body.light(null) : LIGHT]]) {
       const s = gl.createShader(type);
       gl.shaderSource(s, text); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -790,6 +934,7 @@ const DiscShapes = (function () {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
     const send = {};
     for (const name of ['eye', 'ahead', 'right', 'up', 'view', 'heart', 'turned', 'hand', 'discAt', 'discLine', 'discSide', 'bendNow', 'bend', 'sunFrom', 'sunLight', 'skyLight', 'shade', 'tone']) send[name] = gl.getUniformLocation(program, name);
+    const lent = body ? body.lend(program) : null;   // tells this program of the body as it was last drawn
 
     const cut = slab(), shape = gl.createVertexArray();
     gl.bindVertexArray(shape);
@@ -817,17 +962,20 @@ const DiscShapes = (function () {
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
       gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
       gl.useProgram(program);
-      gl.uniform3fv(send.eye, cloud.eye); gl.uniform3fv(send.ahead, ahead); gl.uniform3fv(send.right, right); gl.uniform3fv(send.up, up);
+      gl.uniform3fv(send.ahead, ahead); gl.uniform3fv(send.right, right); gl.uniform3fv(send.up, up);
       gl.uniform4f(send.view, 2 * least / (now.width * cloud.viewWidth), 2 * least / (now.height * cloud.viewWidth), (FAR + NEAR) / (FAR - NEAR), -2 * FAR * NEAR / (FAR - NEAR));
-      gl.uniform3fv(send.heart, cloud.heart);
-      { const G = now.turned; gl.uniformMatrix3fv(send.turned, false, [G[0], G[3], G[6], G[1], G[4], G[7], G[2], G[5], G[8]]); }
-      gl.uniformMatrix3fv(send.hand, false, now.hand);   // sent row for column, which undoes it
       gl.uniform4fv(send.discAt, now.at); gl.uniform4fv(send.discLine, now.line); gl.uniform4fv(send.discSide, now.side);
-      gl.uniform4fv(send.bendNow, now.bend); gl.uniform1f(send.bend, cloud.bend);
-      gl.uniform3fv(send.sunFrom, cloud.sunFrom); gl.uniform3fv(send.sunLight, now.sun); gl.uniform3fv(send.skyLight, now.sky);
-      gl.uniform3f(send.shade, cloud.dark, now.darkBelow, cloud.kick);
+      if (lent) lent();
+      else {
+        gl.uniform3fv(send.eye, cloud.eye); gl.uniform3fv(send.heart, cloud.heart);
+        { const G = now.turned; gl.uniformMatrix3fv(send.turned, false, [G[0], G[3], G[6], G[1], G[4], G[7], G[2], G[5], G[8]]); }
+        gl.uniformMatrix3fv(send.hand, false, now.hand);   // sent row for column, which undoes it
+        gl.uniform4fv(send.bendNow, now.bend); gl.uniform1f(send.bend, cloud.bend);
+        gl.uniform3fv(send.sunFrom, cloud.sunFrom); gl.uniform3fv(send.sunLight, now.sun); gl.uniform3fv(send.skyLight, now.sky);
+        gl.uniform3f(send.shade, cloud.dark, now.darkBelow, cloud.kick);
+        gl.uniform2f(send.tone, cloud.tone, now.tick);
+      }
       gl.bindVertexArray(shape);
-      gl.uniform2f(send.tone, cloud.tone, now.tick);
       gl.drawElementsInstanced(gl.TRIANGLES, cut.corners.length, gl.UNSIGNED_SHORT, 0, many);
       gl.bindVertexArray(null);
       gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
@@ -971,6 +1119,7 @@ const Storm = (function () {
   const BODY_SHAPES = ASKED.get('body') === 'shapes' && typeof BodyShapes !== 'undefined';   // for testing on a phone: the body is drawn as a shape, a skin of small triangles, by a part of its own (body-shapes.js), in a plain light, over the sky alone; the cloud's own drawing is not made at all. Nothing soft
   const BODY_DISCS = BODY_SHAPES && ASKED.get('discs') !== 'none' && typeof DiscShapes !== 'undefined';   // and its discs are drawn as shapes of their own (disc-shapes.js), straight into the picture after the body, which has the crease a disc begins as; with ?discs=none neither is there
   const BODY_SPIKES = BODY_SHAPES && !NO_SPIKES && typeof SpikeShapes !== 'undefined';   // and its spikes are drawn as shapes too, straight into the picture after the body; with ?spikes=none the body is alone
+  const HEADROOM = BODY_SHAPES && ASKED.get('headroom') !== null;   // for testing on a phone: with ?body=shapes&headroom the page measures how much more such drawing the device has room for (see `measure` below)
   const SPIKE_CODE_OUT = NO_SPIKES || LISTS_ONLY || ARRAYS_ONLY || OUTER_ONLY || SHAPES;
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
@@ -2902,9 +3051,9 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
           for (const name of ['frame', 'tick', 'skyTop', 'skyBottom']) send[name] = gl.getUniformLocation(skyAlone, name);
           // (how deep the tight floor of a crease is pressed, and how pale the stone is, as the cloud's own drawing has them)
           bodyShape = BodyShapes.make(gl, { eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, sunFrom: SKY.sunFrom, bend: BEND, tight: 0.08, dark: DARK, kick: KICK, creaseDark: CREASE_DARK, tone: 0.84 });
-          if (BODY_DISCS) discShape = DiscShapes.make(gl, { eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, sunFrom: SKY.sunFrom, bend: BEND, dark: DARK, kick: KICK, tone: 0.84 });
+          if (BODY_DISCS) discShape = DiscShapes.make(gl, { body: bodyShape, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, sunFrom: SKY.sunFrom, bend: BEND, dark: DARK, kick: KICK, tone: 0.84 });
           // the spikes, as shapes too, drawn straight into the picture after the body (with ?spikes=none the body is alone)
-          if (BODY_SPIKES) shapes = SpikeShapes.make(gl, { straight: true, spikes: SPIKES, facts: SHAPE_FACTS, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, round: 0.80, sunFrom: SKY.sunFrom, dark: DARK, spikeLit: 0.34, coneFlare: 1.5, coneMouth: 0.50 });
+          if (BODY_SPIKES) shapes = SpikeShapes.make(gl, { straight: true, body: bodyShape, creviceGlow: 0.90, exposed: EXPOSED, spikes: SPIKES, facts: SHAPE_FACTS, eye: EYE, lookAt: LOOK_AT, viewWidth: VIEW_WIDTH, heart: HEART, round: 0.80, sunFrom: SKY.sunFrom, dark: DARK, spikeLit: 0.34, coneFlare: 1.5, coneMouth: 0.50 });
           return true;
         }
         pattern = makePattern(); cloud = program(CLOUD);
@@ -2981,6 +3130,47 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       picture(now);
       watcher(now, performance.now() - began, sharpness, canvas.width, canvas.height);   // the time, how long the page itself worked, the sharpness, the picture's size
     }
+    // The body as shapes into the picture, and over it its discs and its spikes. again: the same drawn once more as
+    // it was, for measuring: 'under' leaves what is in the picture in front, so nothing of it is changed.
+    function shapesOver(again) {
+      bodyShape.draw({ width: canvas.width, height: canvas.height, turned: NOW.G, hand: NOW.hand, skin: NOW.skin, press: NOW.press, seeds: NOW.seeds, more: NOW.more, life: NOW.life, round: NOW.round, bend: NOW.bend,
+                       crease: BODY_DISCS ? NOW.crease : null, creaseSide: NOW.creaseSide, volumes: LOOK.volumes, firm: LOOK.firm, seam: LOOK.seam, sheen: LOOK.sheen, glow: LOOK.glow,
+                       sun: SKY.sun, sky: SKY.light, skyTop: SKY.top, skyBottom: SKY.bottom, sheenTint: SKY.sheen, darkBelow, tick: count % 64, under: again === 'under' });
+      if (BODY_DISCS) discShape.draw({ width: canvas.width, height: canvas.height, turned: NOW.G, hand: NOW.hand, bend: NOW.bend, at: NOW.lensAt, line: NOW.lensLine, side: NOW.lensSide, sun: SKY.sun, sky: SKY.light, darkBelow, tick: count % 64 });
+      if (BODY_SPIKES) {
+        if (!again) spikesAt(formTime, roots, tips, balls);
+        shapes.drawOver({ width: canvas.width, height: canvas.height, roots, tips, leaves: NOW.mouths, leavesBroad: NOW.mouthsWas, sun: SKY.sun, sky: SKY.light, darkBelow, tick: count % 64, again: !!again });
+      }
+    }
+    // For testing on a phone (?body=shapes&headroom): how much more such drawing the device has room for. From 25
+    // seconds on (a phone settles its own speed in its first seconds) every picture is drawn more than once, and
+    // every 5 seconds more times. First with nothing written into the picture, so that only the corners of the
+    // shapes are worked out again ("corners"); then, after a rest of 3 seconds, whole, over itself ("whole"). What
+    // is seen is never changed. Each of the two stops as soon as pictures come late: when the wait for a picture,
+    // taken over a step, passes 20 ms (or 30 ms within its first second). What it finds is told step by step.
+    const room = HEADROOM ? { times: [1, 2, 3, 4, 6, 8, 12, 16], part: 0, step: -1, from: 0, until: 0, sum: 0, n: 0, counted: 0, found: ['', ''], told: null } : null;
+    const roomSays = () => 'room left · corners again: ' + (room.found[0] || (room.part === 0 && room.step < 0 ? 'starts 25 s in' : '')) + (room.part === 0 && room.step >= 0 ? ' …' : '')
+                         + (room.part > 0 ? ' · whole again: ' + room.found[1] + (room.part === 1 ? ' …' : ' · done') : '');
+    function measure(now, passed) {
+      const r = room;
+      if (r.part > 1) return;
+      if (!r.from) r.from = now + 25000;
+      if (r.step < 0) { if (now < r.from) return; r.step = 0; r.until = now + 5000; r.sum = 0; r.n = 0; }
+      const times = r.times[r.step];
+      if (r.part === 0) gl.colorMask(false, false, false, false);
+      for (let i = 0; i < times; i++) shapesOver(r.part === 0 ? 'under' : 'over');
+      if (r.part === 0) gl.colorMask(true, true, true, true);
+      // the wait for a picture tells of the one before it: so a step's first pictures are not counted, nor is a pause
+      if (++r.n > 20 && passed < 200) { r.sum += passed; r.counted++; }
+      const mean = r.counted ? r.sum / r.counted : 0, late = r.counted >= 40 && mean > 30;
+      if (!late && now < r.until) return;
+      const slow = late || mean > 20;
+      r.found[r.part] += (r.found[r.part] ? ', ' : '') + times + (slow ? ' late' : ' ok') + ' (' + mean.toFixed(1) + ' ms)';
+      if (slow || r.step + 1 === r.times.length) { r.part++; r.step = -1; r.from = now + 3000; }
+      else { r.step++; r.until = now + 5000; }
+      r.sum = 0; r.n = 0; r.counted = 0;
+      if (r.told) r.told(roomSays());
+    }
     function picture(now) {
       const passed = now - last; last = now;
       innerTime += Math.min(passed, 100) / 1000 * INNER_SPEED;   // a long pause never makes the cloud jump
@@ -3003,11 +3193,11 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       else if (count > 15) { slowSum += passed; slowCount++; }
       if (slowCount === 10) {
         const average = slowSum / slowCount;
-        if (!askedSharpness && average > SLOW_FRAME_MS && sharpness > 0.5) {
+        if (!askedSharpness && !HEADROOM && average > SLOW_FRAME_MS && sharpness > 0.5) {   // (while the room left is measured the picture stays as sharp as it is: the measuring is what makes it late)
           sharpness = Math.max(0.5, sharpness * Math.min(0.9, Math.max(0.5, Math.sqrt(SLOW_FRAME_MS / average))));
           if (count - raisedAt < 300) patience = Math.min(patience * 2, 2000);   // finer didn't hold: wait longer before trying again
           steady = 0;
-        } else if (!askedSharpness && average < SLOW_FRAME_MS * 0.7 && sharpness < fullSharpness) {
+        } else if (!askedSharpness && !HEADROOM && average < SLOW_FRAME_MS * 0.7 && sharpness < fullSharpness) {
           if (++steady >= patience) { sharpness = Math.min(fullSharpness, sharpness * 1.15); steady = 0; raisedAt = count; }
         } else steady = 0;
         shown = Math.round(1000 / average);
@@ -3023,14 +3213,8 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
         gl.uniform2f(send.frame, canvas.width, canvas.height); gl.uniform1f(send.tick, count % 64);
         gl.uniform3fv(send.skyTop, SKY.top); gl.uniform3fv(send.skyBottom, SKY.bottom);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        bodyShape.draw({ width: canvas.width, height: canvas.height, turned: NOW.G, hand: NOW.hand, skin: NOW.skin, press: NOW.press, seeds: NOW.seeds, more: NOW.more, life: NOW.life, round: NOW.round, bend: NOW.bend,
-                         crease: BODY_DISCS ? NOW.crease : null, creaseSide: NOW.creaseSide, volumes: LOOK.volumes, firm: LOOK.firm, seam: LOOK.seam, sheen: LOOK.sheen, glow: LOOK.glow,
-                         sun: SKY.sun, sky: SKY.light, skyTop: SKY.top, skyBottom: SKY.bottom, sheenTint: SKY.sheen, darkBelow, tick: count % 64 });
-        if (BODY_DISCS) discShape.draw({ width: canvas.width, height: canvas.height, turned: NOW.G, hand: NOW.hand, bend: NOW.bend, at: NOW.lensAt, line: NOW.lensLine, side: NOW.lensSide, sun: SKY.sun, sky: SKY.light, darkBelow, tick: count % 64 });
-        if (BODY_SPIKES) {
-          spikesAt(formTime, roots, tips, balls);
-          shapes.drawOver({ width: canvas.width, height: canvas.height, roots, tips, leaves: NOW.mouths, leavesBroad: NOW.mouthsWas, sun: SKY.sun, sky: SKY.light, darkBelow, tick: count % 64 });
-        }
+        shapesOver(null);
+        if (room) measure(now, passed);
         return;
       }
       const tableNow = !SPIKE_CODE_OUT && !(TABLE_ONCE && tableSent);
@@ -3117,6 +3301,8 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
       },
       // for the readout: `watch` names what is to be told of each picture, and `facts` is what may be asked at any moment
       watch: told => { watcher = told; },
+      // for testing: what the measuring of the room left finds (see `measure`), told whenever it has more to say
+      ...(room ? { headroom: told => { room.told = told; told(roomSays()); } } : {}),
       facts: () => ({ sharpness, width: canvas.width, height: canvas.height, form: formTime, inner: innerTime, hand: NOW.hand, doing: turning ? turning.doing() : 'none', lost: gl.isContextLost(), graphics: graphicsName() })
     };
   }
@@ -3594,6 +3780,13 @@ const readout = wanted === null ? null : Readout.start(sky, wanted === 'quiet');
 const piece = Storm.start(sky, readout ? readout.told : undefined, LOOK, sliders);
 if (readout && piece) readout.watch(piece);
 if (sliders && piece) Sliders.start(piece);
+// For testing on a phone (?body=shapes&headroom): what the cloud finds as it measures how much room the device has left is written at the foot of the page
+if (piece && piece.headroom) {
+  const line = document.createElement('div');
+  line.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:3;padding:8px 10px calc(8px + env(safe-area-inset-bottom));font:13px/1.4 -apple-system,system-ui,sans-serif;color:#fff;background:rgba(0,0,0,0.6);user-select:text;-webkit-user-select:text';
+  document.body.appendChild(line);
+  piece.headroom(text => { line.textContent = text; });
+}
 </script>
 </body>
 </html>
