@@ -968,7 +968,7 @@ void main(){vec3 p=vec3(gl_FragCoord.xy/float(${NOISE_SIZE}),slice);float lg=bL(
 
     const num=n=>n.toFixed(4);
     const CLOUD_SRC=`#version 300 es
-precision highp float;precision highp sampler3D;precision highp sampler2D;
+precision highp float;precision highp int;precision highp sampler3D;precision highp sampler2D;
 const int SETS=${SETS.length},SPIKES=${SPIKES},MAX_SEEDS=${NSEED},LENSES=${LENSES};
 const int COUNT[SETS]=int[SETS](${COUNTS.join(',')});
 const int FROM[SETS]=int[SETS](${FROM.join(',')});
@@ -1090,25 +1090,34 @@ float skinOver(vec3 p,float step_,bool keep,out float spreadThin){
   return d;
 }
 
-int hitSets[14]; int hitCount;
+highp uint hitLo,hitHi; bool hasRayShade; float rayBlk,rayAbv;
+void checkSet(int g,vec3 p,inout float exact,inout float atLeast){
+  float away=length(p-setBall[g].xyz)-setBall[g].w;
+  if(away>NEAR_A_SET){atLeast=min(atLeast,away);return;}
+  int k0=FROM[g],k1=k0+COUNT[g];
+  for(int k=k0;k<k1;k++){
+    vec4 root=texelFetch(spikeTable,ivec2(k,0),0); if(root.w<=0.)continue;
+    vec4 tip=texelFetch(spikeTable,ivec2(k,1),0);
+    vec4 cn=texelFetch(spikeTable,ivec2(k,2),0);
+    vec4 mt=texelFetch(spikeTable,ivec2(k,3),0);
+    vec3 side; float girth,far; mouthWasHere=mt.w;
+    float s=spikeDist(p,root,tip.xyz,mt.x,cn.xyz,cn.w,side,girth,far);
+    if(s<exact){exact=s;spikeCone=cn.xyz;coneEdge=mt.yz;spikeSide=side;spikeGirth=girth;spikeSharp=min(mt.x,1.);spikeJet=step(1.5,mt.x);spikeShows=tip.w;spikeAlong=far;}
+  }
+}
 float form(vec3 p){
   float thin,d=skinOver(p,0.,true,thin); bodyEdge=d;
   float exact=1e9,atLeast=1e9;
   spikeGirth=0.;spikeSharp=0.;spikeJet=0.;spikeShows=1.;spikeAlong=0.;spikeWisp=.5;spikeCone=vec3(0.);coneEdge=vec2(0.);
-  for(int h=0;h<hitCount;h++){
-    int g=hitSets[h];
-    float away=length(p-setBall[g].xyz)-setBall[g].w;
-    if(away>NEAR_A_SET){atLeast=min(atLeast,away);continue;}
-    int k0=FROM[g],k1=k0+COUNT[g];
-    for(int k=k0;k<k1;k++){
-      vec4 root=texelFetch(spikeTable,ivec2(k,0),0); if(root.w<=0.)continue;
-      vec4 tip=texelFetch(spikeTable,ivec2(k,1),0);
-      vec4 cn=texelFetch(spikeTable,ivec2(k,2),0);
-      vec4 mt=texelFetch(spikeTable,ivec2(k,3),0);
-      vec3 side; float girth,far; mouthWasHere=mt.w;
-      float s=spikeDist(p,root,tip.xyz,mt.x,cn.xyz,cn.w,side,girth,far);
-      if(s<exact){exact=s;spikeCone=cn.xyz;coneEdge=mt.yz;spikeSide=side;spikeGirth=girth;spikeSharp=min(mt.x,1.);spikeJet=step(1.5,mt.x);spikeShows=tip.w;spikeAlong=far;}
-    }
+  highp uint w=hitLo;
+  for(int n=0;n<30&&w!=0u;n++){
+    highp uint b=w&(~w+1u); w^=b;
+    checkSet(int((floatBitsToUint(float(b))>>23u)-127u),p,exact,atLeast);
+  }
+  w=hitHi;
+  for(int n=0;n<30&&w!=0u;n++){
+    highp uint b=w&(~w+1u); w^=b;
+    checkSet(30+int((floatBitsToUint(float(b))>>23u)-127u),p,exact,atLeast);
   }
   spikeEdge=exact; clearAir=min((d-REACH)*.8,min(exact,atLeast)*.85); return min(d,min(exact,atLeast));
 }
@@ -1153,7 +1162,7 @@ float depthFrom(vec3 p,float fB,float fS,bool fine,out float fold){
 
 float amountFrom(float d){
   float sf=1.-CRISP+CALM_SOFT*calmHere+CONE_SOFT*softHere;
-  return smoothstep(0.,mix(.016,.30,sf*sf),d)*mix(mix(1.,.35,sf*sf),1.,smoothstep(.08,.24,d));
+  return smoothstep(0.,mix(.012,.27,sf*sf),d)*mix(mix(1.,.37,sf*sf),1.,smoothstep(.06,.21,d));
 }
 float bodyShadow(vec3 p){
   vec3 q=turned*(bent(own(p))-HEART),u=q/skin.xyz,v=u/skin.xyz;
@@ -1191,7 +1200,7 @@ vec3 lightningAt(vec3 pOwn,float sn,float mb){
   return add;
 }
 
-vec3 lightAt(vec3 p,vec3 sight,float amount,float inFold,float jitter){
+vec3 lightAt(vec3 p,vec3 sight,float amount,float inFold,float jitter,float pace){
   float gap=creaseGap,young=1.-seamGrown,seam=seamGap;
   float onS=1.-smoothstep(-.02,.02,spikeEdge-bodyEdge),stO=smoothstep(0.,.11,bodyEdge),calm=calmHere;
   float lD=onS*smoothstep(0.,.10,bodyEdge),cl=mix(1.,smoothstep(-.10,.08,crownEdge),step(.001,spikeCone.x));
@@ -1201,10 +1210,17 @@ vec3 lightAt(vec3 p,vec3 sight,float amount,float inFold,float jitter){
   vec3 facing=normalize(mix(normalize(p-HEART),outHere,.72));
   facing=normalize(mix(facing,normalize(spikeSide+1e-5),onS*mix(mix(.22,.45,spikeSharp),.82,stO)));
 
-  float sh0=bodyShadow(p+SUN_FROM*(.06+.035*jitter));
-  if(sh0>.01){float n0=texture(pattern,own(p+SUN_FROM*.08)*.52).r;sh0*=clamp(.65+(n0-.5)*.9,.2,1.25);}
-  float sh1=bodyShadow(p+SUN_FROM*(.28+.13*jitter));
-  float blocked=(sh0*.14+sh1*.46)*THICKNESS*mix(.62,1.48,DARK);
+  if(!hasRayShade){
+    float sh0=bodyShadow(p+SUN_FROM*(.055+.03*jitter));
+    if(sh0>.01){vec4 ns=texture(pattern,own(p+SUN_FROM*.08)*.52);sh0*=clamp(.58+(ns.r-.5)*.7+(ns.g-.65)*.85,.18,1.35);}
+    float sh1=bodyShadow(p+SUN_FROM*(.28+.12*jitter));
+    rayBlk=(sh0*.15+sh1*.46)*THICKNESS*mix(.62,1.48,DARK);
+    rayAbv=bodyShadow(p+vec3(0.,.16+.08*jitter,0.))*.26;
+    if(amount>.06)hasRayShade=true;
+  }else{
+    rayBlk+=amount*24.*pace*(.85-.35*dot(sight,SUN_FROM));
+  }
+  float blocked=rayBlk;
 
   float toward=dot(SUN_FROM,sight);
   float phase=mix(hgPhase(toward,-.24),hgPhase(toward,.72),.38)*8.5;
@@ -1218,7 +1234,7 @@ vec3 lightAt(vec3 p,vec3 sight,float amount,float inFold,float jitter){
   float ridge=(onS*stO+lensHere*.55)*pow(max(0.,dot(facing,SUN_FROM)),2.2)*.28;
   sun+=ridge*exp(-blocked*.35);
 
-  float above=bodyShadow(p+vec3(0.,.16+.08*jitter,0.))*.26;
+  float above=rayAbv;
   float skyOccl=exp(-above*THICKNESS*mix(.12,.38,darkBelow));
   float hemi=.78+.22*facing.y;
   float baseGrad=mix(mix(.22,.72,smoothstep(-.55,.95,p.y-HEART.y)),1.,1.-darkBelow);
@@ -1260,27 +1276,32 @@ void main(){
   float near=max(max(lo.x,lo.y),lo.z),far=min(min(hi.x,hi.y),hi.z);
   vec3 ocH=EYE-HEART; float bH=dot(ocH,sight),cH=dot(ocH,ocH)-2.05*2.05,dH=bH*bH-cH;
   if(dH>0.){float sqH=sqrt(dH);near=max(max(near,-bH-sqH),.1);far=min(far,-bH+sqH);}else{near=1.;far=0.;}
-  hitCount=0;
+  hitLo=0u; hitHi=0u;
   if(far>near){
     for(int g=0;g<SETS;g++){
       float rad=setBall[g].w; if(rad<=0.)continue;
       float R=rad+NEAR_A_SET; vec3 oc=setBall[g].xyz-EYE;
       float tCl=clamp(dot(oc,sight),near,far); vec3 df=oc-sight*tCl;
-      if(dot(df,df)<=R*R&&hitCount<14)hitSets[hitCount++]=g;
+      if(dot(df,df)<=R*R){
+        if(g<30)hitLo|=(1u<<uint(g)); else hitHi|=(1u<<uint(g-30));
+      }
     }
   }
 
-  float STEP=.022*stepScale,SPIKE_STEP=.0095*stepScale;
+  float STEP=.023*stepScale,SPIKE_STEP=.010*stepScale;
   vec3 seen=vec3(0.); float through=1.,depthSum=0.,jN=ign(gl_FragCoord.xy+tick*5.588);
+  hasRayShade=false; rayBlk=0.; rayAbv=0.;
+  bool wasAir=true; int refines=0;
 
   if(far>near){
     float t=near+STEP*jN;
-    for(int i=0;i<145&&t<far&&through>.025;i++){
+    for(int i=0;i<120&&t<far&&through>.028;i++){
       vec3 p=EYE+sight*t; form(p);
-      if(clearAir>STEP){t+=clearAir;continue;}
+      if(clearAir>STEP){wasAir=true;hasRayShade=false;t+=clearAir;continue;}
       float pace=spikeEdge<.035?SPIKE_STEP:STEP,inFold;
       float depth=depthFrom(p,bodyEdge,spikeEdge,true,inFold);
       if(depth<=0.){
+        wasAir=true; hasRayShade=false;
         float stride=max(pace,-depth*.34),over=max(bodyEdge,0.);
         if(MIST>0.&&over<MIST_HIGH&&seamGap<MIST_WIDE){
           stride=min(stride,MIST_HIGH/4.5);
@@ -1299,13 +1320,14 @@ void main(){
         }
         t+=stride;continue;
       }
+      if(wasAir){wasAir=false;if(refines<1&&depth>.012){refines++;t-=pace*.45;continue;}}
       float ins=smoothstep(0.,.016,-spikeEdge);
       float amt=max(amountFrom(depth)*(1.-vapourHere*(1.-smoothstep(-.02,.02,bodyEdge-spikeEdge))),ins*.34*spikeSharp*(1.-spikeJet));
       float thins=max(spikeJet*VAPOUR*smoothstep(VAPOUR_FROM,1.,spikeAlong)*mix(.55,1.45,spikeWisp),spikeCone.x*mix(.15,1.,smoothstep(spikeCone.z,1.,spikeAlong))*mix(.45,1.5,spikeWisp));
       amt*=mix(1.,(1.-min(thins,1.))*spikeShows,smoothstep(0.,.05,bodyEdge)*(1.-smoothstep(-.02,.02,spikeEdge-bodyEdge)));
       if(amt<=.001){t+=pace;continue;}
       float pass=exp(-amt*THICKNESS*pace),w=through*(1.-pass);
-      seen+=w*lightAt(p,sight,amt,inFold,fract(jN+float(i)*.618034));
+      seen+=w*lightAt(p,sight,amt,inFold,fract(jN+float(i)*.618034),pace);
       depthSum+=w*t; through*=pass; t+=pace;
     }
   }
@@ -1383,9 +1405,9 @@ void main(){
       return t;
     }
     function allocBuffers(w,h){
-      if(w===curW&&h===curH)return; curW=w;curH=h; lowW=w;lowH=h;
+      if(w===curW&&h===curH)return; curW=w;curH=h; lowW=Math.max(2,Math.ceil(w*.85));lowH=Math.max(2,Math.ceil(h*.85));
       if(lowTex)gl.deleteTexture(lowTex); if(lowFbo)gl.deleteFramebuffer(lowFbo);
-      lowTex=makeTex(w,h); lowFbo=gl.createFramebuffer();
+      lowTex=makeTex(lowW,lowH); lowFbo=gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER,lowFbo); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,lowTex,0);
       for(let i=0;i<2;i++){
         if(histTex[i])gl.deleteTexture(histTex[i]); if(histFbo[i])gl.deleteFramebuffer(histFbo[i]);
@@ -1458,10 +1480,10 @@ void main(){
       onTap:(cx,cy)=>{if(tapConfig.surge)triggerSurge();if(tapConfig.flash)triggerFlashAt(cx,cy);}
     });
 
-    const displayScale=Math.min(window.devicePixelRatio||1,1.5);
+    const displayScale=Math.min(window.devicePixelRatio||1,1.35);
     const HALTON=[[0,-.1667],[-.25,.1667],[.25,-.3889],[-.375,-.0556],[.125,.2778],[-.125,-.2778],[.375,.0556],[-.4375,.3889]];
-    const maxPix=()=>sharpMode?92000:56000,minPix=()=>sharpMode?34000:26000;
-    let pixBudget=sharpMode?70000:44000,prevHand=[1,0,0,0,1,0,0,0,1],prevZoom=1,last=performance.now(),count=0,sumMs=0,sampleN=0,steady=0,fpsShown=60,raf=0;
+    const maxPix=()=>sharpMode?130000:80000,minPix=()=>sharpMode?48000:32000;
+    let pixBudget=sharpMode?88000:56000,prevHand=[1,0,0,0,1,0,0,0,1],prevZoom=1,last=performance.now(),count=0,sumMs=0,sampleN=0,steady=0,fpsShown=60,raf=0;
     const spikeNums=new Float32Array(SPIKES*16),roots=spikeNums.subarray(0,SPIKES*4),tips=spikeNums.subarray(SPIKES*4,SPIKES*8),cones=spikeNums.subarray(SPIKES*8,SPIKES*12),metas=spikeNums.subarray(SPIKES*12,SPIKES*16),balls=new Float32Array(SETS.length*4);
     SETS.forEach((set,g)=>set.all.forEach((sp,i)=>{
       const o=(FROM[g]+i)*4;
@@ -1479,13 +1501,10 @@ void main(){
       const w=Math.max(2,Math.round(canvas.clientWidth*displayScale)),h=Math.max(2,Math.round(canvas.clientHeight*displayScale));
       if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
       allocBuffers(w,h);
-      const rCloud=.46*curZ*Math.min(curW,curH);
-      const effW=Math.min(curW,rCloud*2),effH=Math.min(curH,rCloud*2);
-      const cloudArea=Math.min(curW*curH,Math.PI*rCloud*rCloud,effW*effH*.86);
-      const cov=clamp(cloudArea/(curW*curH),.20,1.);
-      const effScreenPix=(pixBudget*(1.-.26*mF))/cov;
-      const rScale=clamp(Math.sqrt(effScreenPix/(curW*curH)),.28,.92);
-      const renW=Math.max(2,Math.round(curW*rScale)),renH=Math.max(2,Math.round(curH*rScale));
+      const zoomLoad=.72+.28*curZ*curZ;
+      const effPix=(pixBudget/zoomLoad)*(1.-.24*mF);
+      const rScale=clamp(Math.sqrt(effPix/(curW*curH)),.32,.84);
+      const renW=Math.max(2,Math.min(lowW,Math.round(curW*rScale))),renH=Math.max(2,Math.min(lowH,Math.round(curH*rScale)));
 
       if(dtMs<250&&count>12){
         sumMs+=dtMs; sampleN++;
@@ -1534,7 +1553,7 @@ void main(){
       const curT=[NOW.hand[0],NOW.hand[3],NOW.hand[6],NOW.hand[1],NOW.hand[4],NOW.hand[7],NOW.hand[2],NOW.hand[5],NOW.hand[8]];
       const R=times(prevHand,curT);
       gl.uniformMatrix3fv(uR.reprojMat,false,[R[0],R[3],R[6],R[1],R[4],R[7],R[2],R[5],R[8]]);
-      gl.uniform2f(uR.fullFrame,curW,curH);gl.uniform2f(uR.renderFrame,renW,renH);gl.uniform2f(uR.lowTexSize,curW,curH);gl.uniform2f(uR.jitter,jit[0],jit[1]);
+      gl.uniform2f(uR.fullFrame,curW,curH);gl.uniform2f(uR.renderFrame,renW,renH);gl.uniform2f(uR.lowTexSize,lowW,lowH);gl.uniform2f(uR.jitter,jit[0],jit[1]);
       gl.uniform1f(uR.zoom,curZ);gl.uniform1f(uR.prevZoom,prevZoom);gl.uniform1f(uR.historyValid,historyValid?1:0);
       gl.uniform1f(uR.motionFactor,mF);gl.uniform1f(uR.snapFactor,snapF);
       gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,lowTex);
@@ -1543,7 +1562,7 @@ void main(){
 
       gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,curW,curH); gl.useProgram(displayProg);
       gl.uniform2f(uD.fullFrame,curW,curH);gl.uniform1f(uD.tick,count%64);
-      gl.uniform1f(uD.sharpAmt,sharpMode?.115:.065);
+      gl.uniform1f(uD.sharpAmt,sharpMode?.125:.075);
       gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,histTex[wI]);
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,null);
       gl.drawArrays(gl.TRIANGLES,0,3);
@@ -1566,7 +1585,7 @@ void main(){
         }
         return LOOK[name];
       },
-      setSharp(on){sharpMode=!!on;pixBudget=sharpMode?70000:44000;steady=0;sumMs=0;sampleN=0;return sharpMode;},
+      setSharp(on){sharpMode=!!on;pixBudget=sharpMode?88000:56000;steady=0;sumMs=0;sampleN=0;return sharpMode;},
       isSharp:()=>sharpMode,
       tapConfig,triggerSurge,triggerFlash:()=>triggerFlashAt(),resetView:()=>{touch.resetView();snapFrames=4;}
     };
