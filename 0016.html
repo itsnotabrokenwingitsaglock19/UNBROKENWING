@@ -806,7 +806,7 @@ const StormMobile=(function(){
   }
   const asThen=(th,t,ask)=>{const kp=REAL;if(REAL!==null)REAL-=(t-th)/MASSES_PACE;const w=ask();REAL=kp;return w;};
 
-  function spikesAt(t,roots,tips,balls){
+  function spikesAt(t,roots,tips,cones,metas,balls){
     boundUntil(t);
     const spikeScale=LOOK.spikes<=.002?0:mix(.22,1.30,LOOK.spikes);
     if(spikeScale===0){roots.fill(0);tips.fill(0);for(let g=0;g<SETS.length;g++)balls.set([HEART[0],HEART[1],HEART[2],-1],g*4);return;}
@@ -896,8 +896,8 @@ const StormMobile=(function(){
         if(run.swept){const to=turnedBack(run.swept),fr=set.jets?2:sp.swept!==undefined?sp.swept:1;aim=unit(aim.map((v,k)=>v+to[k]*fr));}
         const way=turnedOut(aim),deep=open?0:NOW.more[a*4]+.05,lenS=sp.length*spikeScale,whole=(sp.base||0)*deep+lenS*lf[3];
         if(sp.cone){
-          NOW.mouths[sp.coneN]=clamp((sp.base||0)*deep/Math.max(whole*up,1e-4),0,.8);
-          const dw=open?0:NOW.was[a]+.05; NOW.mouthsWas[sp.coneN]=clamp((sp.base||0)*dw/Math.max(((sp.base||0)*dw+lenS*lf[3])*up,1e-4),0,.8);
+          cones[at+3]=clamp((sp.base||0)*deep/Math.max(whole*up,1e-4),0,.8);
+          const dw=open?0:NOW.was[a]+.05; metas[at+3]=clamp((sp.base||0)*dw/Math.max(((sp.base||0)*dw+lenS*lf[3])*up,1e-4),0,.8);
         }
         const foot=along(outside(footIn),way,whole*left),tip=along(foot,way,whole*up+.001);
         roots.set([foot[0],foot[1],foot[2],root],at); tips.set([tip[0],tip[1],tip[2],sh],at);
@@ -972,14 +972,10 @@ precision highp float;precision highp sampler3D;precision highp sampler2D;
 const int SETS=${SETS.length},SPIKES=${SPIKES},MAX_SEEDS=${NSEED},LENSES=${LENSES};
 const int COUNT[SETS]=int[SETS](${COUNTS.join(',')});
 const int FROM[SETS]=int[SETS](${FROM.join(',')});
-const vec3 CONE[SPIKES]=vec3[SPIKES](${[].concat(...SETS.map(s=>s.all.map(sp=>sp.cone?`vec3(${sp.cone.map(num).join(',')})`:'vec3(0.)'))).join(',')});
-const vec2 EDGE[SPIKES]=vec2[SPIKES](${[].concat(...SETS.map(s=>s.all.map(sp=>sp.cone?`vec2(${sp.edge.map(num).join(',')})`:'vec2(0.)'))).join(',')});
-const int CONE_N[SPIKES]=int[SPIKES](${[].concat(...SETS.map(s=>s.all.map(sp=>sp.cone?sp.coneN:0))).join(',')});
-const float KIND[SPIKES]=float[SPIKES](${[].concat(...SETS.map(s=>s.all.map(sp=>sp.kind+'.'))).join(',')});
 
 uniform sampler3D pattern;uniform sampler2D spikeTable;
 uniform vec2 fullFrame,renderFrame,jitter;uniform float zoom,time,tick,stepScale;
-uniform vec4 setBall[SETS],mouth[${NOW.mouths.length/4}],mouthWas[${NOW.mouths.length/4}];
+uniform vec4 setBall[SETS];
 uniform mat3 turned,hand;uniform vec4 skin;uniform int activeSeeds;
 uniform vec4 seed[MAX_SEEDS],seedMore[MAX_SEEDS],seedLife[MAX_SEEDS];
 uniform float roundNow;uniform vec4 lensAt[LENSES],lensLine[LENSES],lensMore[LENSES],lensSide[LENSES],creaseNow,bendNow;
@@ -1094,19 +1090,24 @@ float skinOver(vec3 p,float step_,bool keep,out float spreadThin){
   return d;
 }
 
+int hitSets[14]; int hitCount;
 float form(vec3 p){
   float thin,d=skinOver(p,0.,true,thin); bodyEdge=d;
   float exact=1e9,atLeast=1e9;
   spikeGirth=0.;spikeSharp=0.;spikeJet=0.;spikeShows=1.;spikeAlong=0.;spikeWisp=.5;spikeCone=vec3(0.);coneEdge=vec2(0.);
-  for(int g=0;g<SETS;g++){
+  for(int h=0;h<hitCount;h++){
+    int g=hitSets[h];
     float away=length(p-setBall[g].xyz)-setBall[g].w;
     if(away>NEAR_A_SET){atLeast=min(atLeast,away);continue;}
-    for(int k=FROM[g];k<FROM[g]+COUNT[g];k++){
+    int k0=FROM[g],k1=k0+COUNT[g];
+    for(int k=k0;k<k1;k++){
       vec4 root=texelFetch(spikeTable,ivec2(k,0),0); if(root.w<=0.)continue;
-      vec4 tip=texelFetch(spikeTable,ivec2(k,1),0); vec3 side; float girth,far;
-      mouthWasHere=CONE[k].x>0.?mouthWas[CONE_N[k]/4][CONE_N[k]%4]:0.;
-      float s=spikeDist(p,root,tip.xyz,KIND[k],CONE[k],CONE[k].x>0.?mouth[CONE_N[k]/4][CONE_N[k]%4]:0.,side,girth,far);
-      if(s<exact){exact=s;spikeCone=CONE[k];coneEdge=EDGE[k];spikeSide=side;spikeGirth=girth;spikeSharp=min(KIND[k],1.);spikeJet=step(1.5,KIND[k]);spikeShows=tip.w;spikeAlong=far;}
+      vec4 tip=texelFetch(spikeTable,ivec2(k,1),0);
+      vec4 cn=texelFetch(spikeTable,ivec2(k,2),0);
+      vec4 mt=texelFetch(spikeTable,ivec2(k,3),0);
+      vec3 side; float girth,far; mouthWasHere=mt.w;
+      float s=spikeDist(p,root,tip.xyz,mt.x,cn.xyz,cn.w,side,girth,far);
+      if(s<exact){exact=s;spikeCone=cn.xyz;coneEdge=mt.yz;spikeSide=side;spikeGirth=girth;spikeSharp=min(mt.x,1.);spikeJet=step(1.5,mt.x);spikeShows=tip.w;spikeAlong=far;}
     }
   }
   spikeEdge=exact; clearAir=min((d-REACH)*.8,min(exact,atLeast)*.85); return min(d,min(exact,atLeast));
@@ -1242,6 +1243,17 @@ void main(){
   vec3 al=sight+vec3(lessThan(abs(sight),vec3(1e-6)))*1e-6;
   vec3 a=(RLO-EYE)/al,b=(RHI-EYE)/al,lo=min(a,b),hi=max(a,b);
   float near=max(max(lo.x,lo.y),lo.z),far=min(min(hi.x,hi.y),hi.z);
+  vec3 ocH=EYE-HEART; float bH=dot(ocH,sight),cH=dot(ocH,ocH)-2.35*2.35,dH=bH*bH-cH;
+  if(dH>0.){float sqH=sqrt(dH);near=max(max(near,-bH-sqH),.1);far=min(far,-bH+sqH);}else{near=1.;far=0.;}
+  hitCount=0;
+  if(far>near){
+    for(int g=0;g<SETS;g++){
+      float rad=setBall[g].w; if(rad<=0.)continue;
+      float R=rad+NEAR_A_SET; vec3 oc=setBall[g].xyz-EYE;
+      float tCl=clamp(dot(oc,sight),near,far); vec3 df=oc-sight*tCl;
+      if(dot(df,df)<=R*R&&hitCount<14)hitSets[hitCount++]=g;
+    }
+  }
 
   float STEP=.022*stepScale,SPIKE_STEP=.0095*stepScale;
   vec3 seen=vec3(0.); float through=1.,depthSum=0.,jN=ign(gl_FragCoord.xy+tick*5.588);
@@ -1345,7 +1357,7 @@ void main(){
   result=vec4(col+(ign(gl_FragCoord.yx+tick*3.3)-.5)/255.,1.);
 }`;
 
-    let vao,pattern,cloudProg,resolveProg,displayProg,spikeTable,lowFbo,lowTex;
+    let vao,pattern,cloudProg,resolveProg,displayProg,spikeRing=[],spikeRingIdx=0,lowFbo,lowTex;
     let histFbo=[null,null],histTex=[null,null],curW=0,curH=0,lowW=0,lowH=0,histIdx=0,historyValid=false;
     const uC={},uR={},uD={};
     function makeTex(w,h){
@@ -1381,14 +1393,18 @@ void main(){
       for(let z=0;z<NOISE_SIZE;z++){gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,pattern,0,z);gl.uniform1f(uS,(z+.5)/NOISE_SIZE);gl.drawArrays(gl.TRIANGLES,0,3);}
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(pf);gl.deleteProgram(pP);
 
-      spikeTable=gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,spikeTable);
-      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,SPIKES,2);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      spikeRing=[]; spikeRingIdx=0; gl.activeTexture(gl.TEXTURE1);
+      for(let i=0;i<4;i++){
+        const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+        gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,SPIKES,4);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        spikeRing.push(t);
+      }
       gl.activeTexture(gl.TEXTURE0);
 
       cloudProg=makeProg(CLOUD_SRC); gl.useProgram(cloudProg);
-      for(const n of['fullFrame','renderFrame','jitter','zoom','time','tick','stepScale','setBall','mouth','mouthWas','turned','hand','skin','activeSeeds','seed','seedMore','seedLife','roundNow','lensAt','lensLine','lensMore','lensSide','creaseNow','creaseSide','bendNow','SKY_TOP','SKY_BOTTOM','SUN_LIGHT','SKY_LIGHT','REST','VOLUMES','MIST','SEAM','CURL','darkBelow','surgeMist','flashPos'])uC[n]=gl.getUniformLocation(cloudProg,n);
+      for(const n of['fullFrame','renderFrame','jitter','zoom','time','tick','stepScale','setBall','turned','hand','skin','activeSeeds','seed','seedMore','seedLife','roundNow','lensAt','lensLine','lensMore','lensSide','creaseNow','creaseSide','bendNow','SKY_TOP','SKY_BOTTOM','SUN_LIGHT','SKY_LIGHT','REST','VOLUMES','MIST','SEAM','CURL','darkBelow','surgeMist','flashPos'])uC[n]=gl.getUniformLocation(cloudProg,n);
       gl.uniform1i(gl.getUniformLocation(cloudProg,'pattern'),0); gl.uniform1i(gl.getUniformLocation(cloudProg,'spikeTable'),1);
 
       resolveProg=makeProg(RESOLVE_SRC); gl.useProgram(resolveProg);
@@ -1429,29 +1445,33 @@ void main(){
 
     const displayScale=Math.min(window.devicePixelRatio||1,1.5);
     const HALTON=[[0,-.1667],[-.25,.1667],[.25,-.3889],[-.375,-.0556],[.125,.2778],[-.125,-.2778],[.375,.0556],[-.4375,.3889]];
-    const maxFor=()=>sharpMode?.80:.64,minFor=()=>sharpMode?.50:.44;
-    let renderScale=sharpMode?.72:.58,prevHand=[1,0,0,0,1,0,0,0,1],prevZoom=1,last=performance.now(),count=0,sumMs=0,sampleN=0,steady=0,fpsShown=60,raf=0;
-    const spikeNums=new Float32Array(SPIKES*8),roots=spikeNums.subarray(0,SPIKES*4),tips=spikeNums.subarray(SPIKES*4),balls=new Float32Array(SETS.length*4);
+    const maxPix=()=>sharpMode?210000:130000,minPix=()=>sharpMode?75000:50000;
+    let pixBudget=sharpMode?155000:95000,prevHand=[1,0,0,0,1,0,0,0,1],prevZoom=1,last=performance.now(),count=0,sumMs=0,sampleN=0,steady=0,fpsShown=60,raf=0;
+    const spikeNums=new Float32Array(SPIKES*16),roots=spikeNums.subarray(0,SPIKES*4),tips=spikeNums.subarray(SPIKES*4,SPIKES*8),cones=spikeNums.subarray(SPIKES*8,SPIKES*12),metas=spikeNums.subarray(SPIKES*12,SPIKES*16),balls=new Float32Array(SETS.length*4);
+    SETS.forEach((set,g)=>set.all.forEach((sp,i)=>{
+      const o=(FROM[g]+i)*4;
+      if(sp.cone){cones[o]=sp.cone[0];cones[o+1]=sp.cone[1];cones[o+2]=sp.cone[2];metas[o+1]=sp.edge[0];metas[o+2]=sp.edge[1];}
+      metas[o]=sp.kind;
+    }));
 
     function frame(now){
       raf=requestAnimationFrame(frame);
       const dtMs=now-last; last=now; const dt=Math.min(dtMs,100)/1000;
       innerTime+=dt*INNER_SPEED; formTime+=dt*MASSES_PACE; realTime+=dt;
 
-      const maxR=maxFor(),minR=minFor();
-      if(renderScale>maxR)renderScale=maxR;
-      if(renderScale<minR)renderScale=minR;
+      pixBudget=clamp(pixBudget,minPix(),maxPix());
       const w=Math.max(2,Math.round(canvas.clientWidth*displayScale)),h=Math.max(2,Math.round(canvas.clientHeight*displayScale));
       if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
       allocBuffers(w,h);
-      const renW=Math.max(2,Math.round(curW*renderScale)),renH=Math.max(2,Math.round(curH*renderScale));
+      const rScale=clamp(Math.sqrt(pixBudget/(curW*curH)),.30,.82);
+      const renW=Math.max(2,Math.round(curW*rScale)),renH=Math.max(2,Math.round(curH*rScale));
 
       if(dtMs<250&&count>12){
         sumMs+=dtMs; sampleN++;
-        if(sampleN>=18){
+        if(sampleN>=14){
           const avg=sumMs/sampleN; fpsShown=Math.round(1000/Math.max(avg,1));
-          if(avg>28&&renderScale>minR){renderScale=Math.max(minR,renderScale*.90);steady=0;}
-          else if(avg<19&&renderScale<maxR){if(++steady>=6){renderScale=Math.min(maxR,renderScale*1.06);steady=0;}}
+          if(avg>24&&pixBudget>minPix()){pixBudget=Math.max(minPix(),pixBudget*.84);steady=0;}
+          else if(avg<17&&pixBudget<maxPix()){if(++steady>=6){pixBudget=Math.min(maxPix(),pixBudget*1.08);steady=0;}}
           else steady=0;
           if(onStats)onStats({fps:fpsShown,w:curW,h:curH,renW,renH,mode:sharpMode?'Sharp':'Fast'});
           sumMs=0;sampleN=0;
@@ -1459,7 +1479,7 @@ void main(){
       }
 
       const moveS=touch.step(now); NOW.hand=touch.matrix(); const curZ=touch.zoom(),mF=clamp(moveS*.35,0,1);
-      bodyNow(formTime,realTime); spikesAt(formTime,roots,tips,balls);
+      bodyNow(formTime,realTime); spikesAt(formTime,roots,tips,cones,metas,balls);
       const fTot=stepFlashes(realTime);
       if(Math.abs(fTot-prevFlashTot)>.04)snapFrames=Math.max(snapFrames,4);
       prevFlashTot=fTot;
@@ -1469,12 +1489,12 @@ void main(){
       gl.bindVertexArray(vao);
       gl.bindFramebuffer(gl.FRAMEBUFFER,lowFbo); gl.viewport(0,0,renW,renH); gl.useProgram(cloudProg);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D,pattern);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,spikeTable);
-      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,SPIKES,1,gl.RGBA,gl.FLOAT,roots);
-      gl.texSubImage2D(gl.TEXTURE_2D,0,0,1,SPIKES,1,gl.RGBA,gl.FLOAT,tips);
+      spikeRingIdx=(spikeRingIdx+1)&3;
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,spikeRing[spikeRingIdx]);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,SPIKES,4,gl.RGBA,gl.FLOAT,spikeNums);
       gl.uniform2f(uC.fullFrame,curW,curH);gl.uniform2f(uC.renderFrame,renW,renH);gl.uniform2f(uC.jitter,jit[0],jit[1]);
       gl.uniform1f(uC.zoom,curZ);gl.uniform1f(uC.time,innerTime);gl.uniform1f(uC.tick,count%64);
-      gl.uniform1f(uC.stepScale,sharpMode?1.0:1.20);
+      gl.uniform1f(uC.stepScale,(sharpMode?1.0:1.18)*(1.+.20*mF));
       const G=NOW.G; gl.uniformMatrix3fv(uC.turned,false,[G[0],G[3],G[6],G[1],G[4],G[7],G[2],G[5],G[8]]);
       gl.uniformMatrix3fv(uC.hand,false,NOW.hand);
       gl.uniform4f(uC.skin,NOW.skin[0],NOW.skin[1],NOW.skin[2],NOW.press);
@@ -1483,7 +1503,7 @@ void main(){
       gl.uniform1f(uC.roundNow,NOW.round);
       gl.uniform4fv(uC.lensAt,NOW.lensAt);gl.uniform4fv(uC.lensLine,NOW.lensLine);gl.uniform4fv(uC.lensMore,NOW.lensMore);gl.uniform4fv(uC.lensSide,NOW.lensSide);
       gl.uniform4fv(uC.creaseNow,NOW.packedCrease);gl.uniform3fv(uC.creaseSide,NOW.creaseSide);gl.uniform4fv(uC.bendNow,NOW.bend);
-      gl.uniform4fv(uC.setBall,balls);gl.uniform4fv(uC.mouth,NOW.mouths);gl.uniform4fv(uC.mouthWas,NOW.mouthsWas);
+      gl.uniform4fv(uC.setBall,balls);
       gl.uniform3fv(uC.SKY_TOP,SKY.top);gl.uniform3fv(uC.SKY_BOTTOM,SKY.bottom);gl.uniform3fv(uC.SUN_LIGHT,SKY.sun);gl.uniform3fv(uC.SKY_LIGHT,SKY.light);
       gl.uniform1f(uC.REST,LOOK.rest);gl.uniform1f(uC.VOLUMES,LOOK.volumes);gl.uniform1f(uC.MIST,LOOK.mist);gl.uniform1f(uC.SEAM,LOOK.seam);
       gl.uniform1f(uC.CURL,LOOK.curl);gl.uniform1f(uC.darkBelow,LOOK.dark);gl.uniform1f(uC.surgeMist,NOW.surgeMist);gl.uniform4fv(uC.flashPos,flashUniform);
@@ -1526,7 +1546,7 @@ void main(){
         }
         return LOOK[name];
       },
-      setSharp(on){sharpMode=!!on;renderScale=sharpMode?.72:.58;steady=0;sumMs=0;sampleN=0;return sharpMode;},
+      setSharp(on){sharpMode=!!on;pixBudget=sharpMode?155000:95000;steady=0;sumMs=0;sampleN=0;return sharpMode;},
       isSharp:()=>sharpMode,
       tapConfig,triggerSurge,triggerFlash:()=>triggerFlashAt(),resetView:()=>{touch.resetView();snapFrames=4;}
     };
