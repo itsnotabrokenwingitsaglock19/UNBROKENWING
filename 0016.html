@@ -39,7 +39,7 @@
 
 <script>
 const TouchView=(function(){
-  const FOLLOW_S=.05,DRIFT_S=.60,BRAKE=.40,FASTEST=10.5,FLICK=[.8,3.0],JUDGED_MS=100,STILL_MS=80,ZOOM_MIN=.65,ZOOM_MAX=2.15;
+  const FOLLOW_S=.05,DRIFT_S=.60,BRAKE=.40,FASTEST=10.5,FLICK=[.8,3.0],JUDGED_MS=100,STILL_MS=80,ZOOM_MIN=.65,ZOOM_MAX=1.85;
   function about(v){
     const a=Math.hypot(v[0],v[1],v[2]); if(a<1e-9)return[1,0,0,0,1,0,0,0,1];
     const x=v[0]/a,y=v[1]/a,z=v[2]/a,c=Math.cos(a),s=Math.sin(a),t=1-c;
@@ -1141,7 +1141,7 @@ float depthFrom(vec3 p,float fB,float fS,bool fine,out float fold){
   float ride=smoothstep(-.16,-.03,depth),gr=GRAIN*mix(REST,1.,max(onS,lensHere))*max(0.,1.-calm*(1.-CALM_GRAIN));
   depth+=((big.g-LEVEL.g)*.27+(big.b-LEVEL.b)*.09)*ride*gr*thin*mix(1.,mix(.7,1.2,sl),onS);
   depth=mix(depth,max(depth,-whole-.35*spikeGirth),onS);
-  fold=mix(1.,mix(.67,1.02,smoothstep(.47,.73,big.g))*mix(.87,1.,smoothstep(.45,.72,big.b)),gr);
+  fold=mix(1.,mix(.60,1.04,smoothstep(.46,.74,big.g))*mix(.84,1.,smoothstep(.44,.72,big.b)),gr);
   if(fine&&depth>-.07){
     vec4 sm=texture(pattern,op*1.95+vec3(time*.005,-time*.020,0.)); float sf=1.-CRISP+CALM_SOFT*calm;
     depth+=((sm.g-LEVEL.g)*.064+(sm.b-LEVEL.b)*.032)*(.7+.3*CRISP)*mix(.25*mix(REST,1.,max(onS,lensHere)),1.,gr)*mix(thin,1.,.4)*mix(1.,mix(.45,1.6,sl),onS);
@@ -1258,7 +1258,7 @@ void main(){
   vec3 al=sight+vec3(lessThan(abs(sight),vec3(1e-6)))*1e-6;
   vec3 a=(RLO-EYE)/al,b=(RHI-EYE)/al,lo=min(a,b),hi=max(a,b);
   float near=max(max(lo.x,lo.y),lo.z),far=min(min(hi.x,hi.y),hi.z);
-  vec3 ocH=EYE-HEART; float bH=dot(ocH,sight),cH=dot(ocH,ocH)-2.35*2.35,dH=bH*bH-cH;
+  vec3 ocH=EYE-HEART; float bH=dot(ocH,sight),cH=dot(ocH,ocH)-2.05*2.05,dH=bH*bH-cH;
   if(dH>0.){float sqH=sqrt(dH);near=max(max(near,-bH-sqH),.1);far=min(far,-bH+sqH);}else{near=1.;far=0.;}
   hitCount=0;
   if(far>near){
@@ -1349,7 +1349,7 @@ void main(){
   bool inB=pUV.x>=0.&&pUV.x<=1.&&pUV.y>=0.&&pUV.y<=1.;
   vec3 hist=inB?texture(prevHist,pUV).rgb:center.rgb;
   vec3 histC=clamp(hist,mn-sg*gm,mn+sg*gm);
-  float alpha=inB?mix(.18,.65,dyn):1.;
+  float alpha=inB?mix(.24,.72,dyn):1.;
   result=vec4(mix(histC,center.rgb,alpha),1.);
 }`;
 
@@ -1460,8 +1460,8 @@ void main(){
 
     const displayScale=Math.min(window.devicePixelRatio||1,1.5);
     const HALTON=[[0,-.1667],[-.25,.1667],[.25,-.3889],[-.375,-.0556],[.125,.2778],[-.125,-.2778],[.375,.0556],[-.4375,.3889]];
-    const maxPix=()=>sharpMode?150000:95000,minPix=()=>sharpMode?55000:42000;
-    let pixBudget=sharpMode?115000:70000,prevHand=[1,0,0,0,1,0,0,0,1],prevZoom=1,last=performance.now(),count=0,sumMs=0,sampleN=0,steady=0,fpsShown=60,raf=0;
+    const maxPix=()=>sharpMode?92000:56000,minPix=()=>sharpMode?34000:26000;
+    let pixBudget=sharpMode?70000:44000,prevHand=[1,0,0,0,1,0,0,0,1],prevZoom=1,last=performance.now(),count=0,sumMs=0,sampleN=0,steady=0,fpsShown=60,raf=0;
     const spikeNums=new Float32Array(SPIKES*16),roots=spikeNums.subarray(0,SPIKES*4),tips=spikeNums.subarray(SPIKES*4,SPIKES*8),cones=spikeNums.subarray(SPIKES*8,SPIKES*12),metas=spikeNums.subarray(SPIKES*12,SPIKES*16),balls=new Float32Array(SETS.length*4);
     SETS.forEach((set,g)=>set.all.forEach((sp,i)=>{
       const o=(FROM[g]+i)*4;
@@ -1479,8 +1479,12 @@ void main(){
       const w=Math.max(2,Math.round(canvas.clientWidth*displayScale)),h=Math.max(2,Math.round(canvas.clientHeight*displayScale));
       if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
       allocBuffers(w,h);
-      const effPix=pixBudget*(1.-.28*mF);
-      const rScale=clamp(Math.sqrt(effPix/(curW*curH)),.28,.80);
+      const rCloud=.46*curZ*Math.min(curW,curH);
+      const effW=Math.min(curW,rCloud*2),effH=Math.min(curH,rCloud*2);
+      const cloudArea=Math.min(curW*curH,Math.PI*rCloud*rCloud,effW*effH*.86);
+      const cov=clamp(cloudArea/(curW*curH),.20,1.);
+      const effScreenPix=(pixBudget*(1.-.26*mF))/cov;
+      const rScale=clamp(Math.sqrt(effScreenPix/(curW*curH)),.28,.92);
       const renW=Math.max(2,Math.round(curW*rScale)),renH=Math.max(2,Math.round(curH*rScale));
 
       if(dtMs<250&&count>12){
@@ -1539,7 +1543,7 @@ void main(){
 
       gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,curW,curH); gl.useProgram(displayProg);
       gl.uniform2f(uD.fullFrame,curW,curH);gl.uniform1f(uD.tick,count%64);
-      gl.uniform1f(uD.sharpAmt,sharpMode?.075:.045);
+      gl.uniform1f(uD.sharpAmt,sharpMode?.115:.065);
       gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,histTex[wI]);
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,null);
       gl.drawArrays(gl.TRIANGLES,0,3);
@@ -1562,7 +1566,7 @@ void main(){
         }
         return LOOK[name];
       },
-      setSharp(on){sharpMode=!!on;pixBudget=sharpMode?115000:70000;steady=0;sumMs=0;sampleN=0;return sharpMode;},
+      setSharp(on){sharpMode=!!on;pixBudget=sharpMode?70000:44000;steady=0;sumMs=0;sampleN=0;return sharpMode;},
       isSharp:()=>sharpMode,
       tapConfig,triggerSurge,triggerFlash:()=>triggerFlashAt(),resetView:()=>{touch.resetView();snapFrames=4;}
     };
