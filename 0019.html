@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>0019</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+</style>
+</head>
+<body>
+<canvas id="egg"></canvas>
+<script>
+(function () {
+  // ---------- Settings ----------
+  const BACKGROUND   = '#FFFFFF';
+  const LINE         = '0, 0, 0';       // line colour (r, g, b)
+  const NEAR_ALPHA   = 1.0;             // lines on the side facing the viewer
+  const FAR_ALPHA    = 0.16;            // lines on the far side, seen through the egg
+  const NEAR_WIDTH   = 1.3;             // line width in screen points
+  const FAR_WIDTH    = 1.0;
+  const LONG_LINES   = 32;              // lines from tip to tip (the model has 64)
+  const RING_EVERY   = 8;               // every 8th of the model's 63 rings
+  const TURN_SECONDS = 20;              // one full turn
+  const TILT         = 10;              // degrees: seen slightly from above
+  const VIEW_MM      = 300;             // viewing distance for perspective, in mm
+  const MM_TOUCH     = 6.04;            // screen points per mm on a phone (iPhone 16 Pro)
+  const MM_DESK      = 3.78;            // screen points per mm on a desktop (96 per inch)
+  // ripple: a wave that runs over the egg from the touch and fades
+  const WAVE_SPEED   = 40;              // mm per second
+  const WAVE_LENGTH  = 8;               // mm
+  const WAVE_HEIGHT  = 2.2;             // mm, outward
+  const WAVE_FADE    = 1.3;             // seconds
+  const WAVE_LIFE    = 4.0;             // seconds
+  const MAX_WAVES    = 8;
+
+  // ---------- The egg ----------
+  // From 0019.glb ("Egg_v14_Web"): the model is round about its tall axis,
+  // 65 rings (height, radius in mm) of 64 points each, tips at both ends.
+  const PROFILE = [-27.650,0.000, -27.617,1.171, -27.517,2.338, -27.351,3.497, -27.119,4.645, -26.821,5.778, -26.459,6.891, -26.034,7.982, -25.545,9.048, -24.995,10.084, -24.385,11.088, -23.716,12.057, -22.990,12.988, -22.209,13.879, -21.374,14.728, -20.487,15.532, -19.552,16.289, -18.569,16.998, -17.541,17.658, -16.471,18.267, -15.361,18.823, -14.215,19.328, -13.034,19.779, -11.822,20.176, -10.581,20.519, -9.315,20.808, -8.026,21.043, -6.718,21.225, -5.394,21.353, -4.057,21.427, -2.710,21.450, -1.357,21.421, 0.000,21.341, 1.357,21.211, 2.710,21.032, 4.057,20.806, 5.394,20.533, 6.718,20.215, 8.026,19.852, 9.315,19.447, 10.581,19.001, 11.822,18.515, 13.034,17.990, 14.215,17.429, 15.361,16.832, 16.471,16.201, 17.541,15.538, 18.569,14.845, 19.552,14.122, 20.487,13.373, 21.374,12.598, 22.209,11.798, 22.990,10.977, 23.716,10.135, 24.385,9.274, 24.995,8.395, 25.545,7.502, 26.034,6.594, 26.459,5.674, 26.821,4.745, 27.119,3.806, 27.351,2.861, 27.517,1.910, 27.617,0.956, 27.650,0.000];
+  const RINGS = PROFILE.length / 2, AROUND = 64;
+
+  // Every point of the model with its outward direction, in the egg's own frame.
+  const N = RINGS * AROUND;
+  const px = new Float32Array(N), py = new Float32Array(N), pz = new Float32Array(N);
+  const calm = new Float32Array(N);   // the ripple fades out toward the two tips, where the lines meet
+  const nx = new Float32Array(N), ny = new Float32Array(N), nz = new Float32Array(N);
+  for (let i = 0; i < RINGS; i++) {
+    const y = PROFILE[2 * i], r = PROFILE[2 * i + 1];
+    const a = Math.max(0, i - 1), b = Math.min(RINGS - 1, i + 1);
+    let dy = PROFILE[2 * b] - PROFILE[2 * a], dr = PROFILE[2 * b + 1] - PROFILE[2 * a + 1];
+    let nr = dy, nh = -dr, l = Math.hypot(nr, nh) || 1; nr /= l; nh /= l;
+    if (i === 0) { nr = 0; nh = -1; } else if (i === RINGS - 1) { nr = 0; nh = 1; }
+    for (let k = 0; k < AROUND; k++) {
+      const f = k / AROUND * Math.PI * 2, c = Math.cos(f), s = Math.sin(f), j = i * AROUND + k;
+      px[j] = r * c; py[j] = y; pz[j] = r * s; calm[j] = Math.min(1, r / 10);
+      nx[j] = nr * c; ny[j] = nh; nz[j] = nr * s;
+    }
+  }
+
+  // The lines: lists of model points.
+  const lines = [];
+  for (let m = 0; m < LONG_LINES; m++) {
+    const k = m * (AROUND / LONG_LINES), line = [];
+    for (let i = 0; i < RINGS; i++) line.push(i * AROUND + k);
+    lines.push(line);
+  }
+  for (let i = RING_EVERY; i < RINGS - 1; i += RING_EVERY) {
+    const line = [];
+    for (let k = 0; k <= AROUND; k++) line.push(i * AROUND + (k % AROUND));
+    lines.push(line);
+  }
+
+  // ---------- Page ----------
+  const canvas = document.getElementById('egg');
+  const ctx = canvas.getContext('2d');
+  let W = 0, H = 0, ratio = 1, scale = MM_DESK;
+
+  function fit() {
+    ratio = Math.min(window.devicePixelRatio || 1, 3);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * ratio); canvas.height = Math.round(H * ratio);
+    scale = matchMedia('(pointer: coarse)').matches ? MM_TOUCH : MM_DESK;
+    // never larger than the screen allows
+    scale = Math.min(scale, 0.8 * H / 55.3, 0.8 * W / 42.9);
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  // ---------- Placing and moving ----------
+  const sx = new Float32Array(N), sy = new Float32Array(N), face = new Float32Array(N);
+  const waves = [];   // { x, y, z: where it started on the egg, born: time }
+  const tiltC = Math.cos(TILT * Math.PI / 180), tiltS = Math.sin(TILT * Math.PI / 180);
+  let turn = 0;
+
+  function place(now) {
+    const c = Math.cos(turn), s = Math.sin(turn);
+    while (waves.length && now - waves[0].born > WAVE_LIFE) waves.shift();
+    for (let j = 0; j < N; j++) {
+      // ripple: pushed outward by every wave passing this point
+      let push = 0;
+      for (const w of waves) {
+        const age = now - w.born;
+        const d = Math.hypot(px[j] - w.x, py[j] - w.y, pz[j] - w.z);
+        const u = d - WAVE_SPEED * age;
+        if (u > 2 * WAVE_LENGTH || u < -3 * WAVE_LENGTH) continue;
+        push += WAVE_HEIGHT * Math.exp(-age / WAVE_FADE) *
+                Math.exp(-(u * u) / (2.2 * WAVE_LENGTH * WAVE_LENGTH)) *
+                Math.cos(2 * Math.PI * u / WAVE_LENGTH);
+      }
+      push = WAVE_HEIGHT * Math.tanh(push / WAVE_HEIGHT) * calm[j];   // waves that meet never pile up past one wave
+      const x0 = px[j] + nx[j] * push, y0 = py[j] + ny[j] * push, z0 = pz[j] + nz[j] * push;
+      // turn about the tall axis, then tilt toward the viewer
+      const x1 = x0 * c + z0 * s, z1 = -x0 * s + z0 * c;
+      const y2 = y0 * tiltC - z1 * tiltS, z2 = y0 * tiltS + z1 * tiltC;
+      const nx1 = nx[j] * c + nz[j] * s, nz1 = -nx[j] * s + nz[j] * c;
+      const ny2 = ny[j] * tiltC - nz1 * tiltS, nz2 = ny[j] * tiltS + nz1 * tiltC;
+      const p = VIEW_MM / (VIEW_MM - z2);
+      sx[j] = W / 2 + x1 * scale * p;
+      sy[j] = H / 2 - y2 * scale * p;
+      // facing the viewer: +1 straight on, -1 the far side
+      const vx = -x1, vy = -y2, vz = VIEW_MM - z2, vl = Math.hypot(vx, vy, vz);
+      face[j] = (nx1 * vx + ny2 * vy + nz2 * vz) / vl;
+    }
+  }
+
+  // ---------- Drawing ----------
+  const LEVELS = 12;
+  function draw() {
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.fillStyle = BACKGROUND; ctx.fillRect(0, 0, W, H);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const paths = [];
+    for (let l = 0; l < LEVELS; l++) paths.push(new Path2D());
+    for (const line of lines) {
+      for (let q = 1; q < line.length; q++) {
+        const a = line[q - 1], b = line[q];
+        const f = (face[a] + face[b]) / 2;
+        const t = Math.min(1, Math.max(0, (f + 0.15) / 0.3));
+        const level = Math.min(LEVELS - 1, Math.floor(t * t * (3 - 2 * t) * LEVELS));
+        paths[level].moveTo(sx[a], sy[a]); paths[level].lineTo(sx[b], sy[b]);
+      }
+    }
+    for (let l = 0; l < LEVELS; l++) {
+      const t = (l + 0.5) / LEVELS;
+      ctx.strokeStyle = 'rgba(' + LINE + ',' + (FAR_ALPHA + (NEAR_ALPHA - FAR_ALPHA) * t).toFixed(3) + ')';
+      ctx.lineWidth = FAR_WIDTH + (NEAR_WIDTH - FAR_WIDTH) * t;
+      ctx.stroke(paths[l]);
+    }
+  }
+
+  // ---------- Touch ----------
+  // The wave starts at the point of the egg nearest the finger, on the near side.
+  let lastWave = 0, lastX = 0, lastY = 0, down = false;
+  function touch(x, y, now) {
+    let best = -1, bestD = 40 * 40;
+    for (let j = 0; j < N; j++) {
+      if (face[j] < 0) continue;
+      const d = (sx[j] - x) ** 2 + (sy[j] - y) ** 2;
+      if (d < bestD) { bestD = d; best = j; }
+    }
+    if (best < 0) return;
+    waves.push({ x: px[best], y: py[best], z: pz[best], born: now });
+    if (waves.length > MAX_WAVES) waves.shift();
+    lastWave = now; lastX = x; lastY = y;
+  }
+  canvas.addEventListener('pointerdown', e => { down = true; touch(e.clientX, e.clientY, clock()); });
+  canvas.addEventListener('pointermove', e => {
+    if (!down) return;
+    const now = clock();
+    if (now - lastWave > 0.15 && Math.hypot(e.clientX - lastX, e.clientY - lastY) > 12) touch(e.clientX, e.clientY, now);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) canvas.addEventListener(ev, () => { down = false; });
+
+  // ---------- The loop ----------
+  // requestAnimationFrame stops by itself while the page is hidden.
+  let last = null;
+  function clock() { return performance.now() / 1000; }
+  function frame() {
+    const now = clock();
+    if (last !== null) turn = (turn + Math.min(now - last, 0.1) * 2 * Math.PI / TURN_SECONDS) % (2 * Math.PI);
+    last = now;
+    place(now);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  document.addEventListener('visibilitychange', () => { last = null; });
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
