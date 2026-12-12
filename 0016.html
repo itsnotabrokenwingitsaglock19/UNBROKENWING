@@ -1155,7 +1155,23 @@ float amountFrom(float d){
   float sf=1.-CRISP+CALM_SOFT*calmHere+CONE_SOFT*softHere;
   return smoothstep(0.,mix(.016,.30,sf*sf),d)*mix(mix(1.,.35,sf*sf),1.,smoothstep(.08,.24,d));
 }
-float shadeOver(vec3 p,float st){float f,th,d=skinOver(p,st,false,th);return max(amountFrom(depthFrom(p,d,1e9,false,f))*(1.-vapourHere),min(th,1.));}
+float bodyShadow(vec3 p){
+  vec3 q=turned*(bent(own(p))-HEART),u=q/skin.xyz,v=u/skin.xyz;
+  float k0=length(u),e=k0*(k0-1.)/max(length(v),1e-5);
+  if(e>.75)return 0.;
+  float first=1e9,second=1e9,proud=0.;
+  for(int i=0;i<activeSeeds;i++){
+    float f=length(q-seed[i].xyz)-seed[i].w+seedLife[i].x;
+    if(f<first){second=first;first=f;proud=seedMore[i].x;}else if(f<second)second=f;
+  }
+  float s=.5*(second-first),low=1.-min(s/roundNow,1.),d=e-proud*(1.-low*low*low);
+  for(int k=0;k<LENSES;k++){
+    float th=lensAt[k].w; if(th<.004)continue;
+    vec3 r=q-lensAt[k].xyz,ln=lensLine[k].xyz; float h=dot(r,ln),rd=length(r-ln*h);
+    d=min(d,length(vec2(max(rd-(lensLine[k].w*.88-th),0.),h))-th);
+  }
+  return smoothstep(.04,-.18,d);
+}
 
 vec2 seamDrift(vec3 p,vec3 outw){
   vec3 o=own(p),oO=hand*outw,vt=oO*(time*(.020+.028*CURL)+surgeMist*.18);
@@ -1185,11 +1201,10 @@ vec3 lightAt(vec3 p,vec3 sight,float amount,float inFold,float jitter){
   vec3 facing=normalize(mix(normalize(p-HEART),outHere,.72));
   facing=normalize(mix(facing,normalize(spikeSide+1e-5),onS*mix(mix(.22,.45,spikeSharp),.82,stO)));
 
-  float blocked=0.;
-  blocked+=shadeOver(p+SUN_FROM*(.045+.025*jitter),.06)*.075;
-  blocked+=shadeOver(p+SUN_FROM*(.165+.065*jitter),.14)*.185;
-  blocked+=shadeOver(p+SUN_FROM*(.440+.160*jitter),.28)*.360;
-  blocked*=THICKNESS*mix(.62,1.48,DARK);
+  float sh0=bodyShadow(p+SUN_FROM*(.06+.035*jitter));
+  if(sh0>.01){float n0=texture(pattern,own(p+SUN_FROM*.08)*.52).r;sh0*=clamp(.65+(n0-.5)*.9,.2,1.25);}
+  float sh1=bodyShadow(p+SUN_FROM*(.28+.13*jitter));
+  float blocked=(sh0*.14+sh1*.46)*THICKNESS*mix(.62,1.48,DARK);
 
   float toward=dot(SUN_FROM,sight);
   float phase=mix(hgPhase(toward,-.24),hgPhase(toward,.72),.38)*8.5;
@@ -1203,7 +1218,7 @@ vec3 lightAt(vec3 p,vec3 sight,float amount,float inFold,float jitter){
   float ridge=(onS*stO+lensHere*.55)*pow(max(0.,dot(facing,SUN_FROM)),2.2)*.28;
   sun+=ridge*exp(-blocked*.35);
 
-  float above=shadeOver(p+vec3(0.,.14+.08*jitter,0.),.18)*.26;
+  float above=bodyShadow(p+vec3(0.,.16+.08*jitter,0.))*.26;
   float skyOccl=exp(-above*THICKNESS*mix(.12,.38,darkBelow));
   float hemi=.78+.22*facing.y;
   float baseGrad=mix(mix(.22,.72,smoothstep(-.55,.95,p.y-HEART.y)),1.,1.-darkBelow);
@@ -1260,7 +1275,7 @@ void main(){
 
   if(far>near){
     float t=near+STEP*jN;
-    for(int i=0;i<155&&t<far&&through>.012;i++){
+    for(int i=0;i<145&&t<far&&through>.025;i++){
       vec3 p=EYE+sight*t; form(p);
       if(clearAir>STEP){t+=clearAir;continue;}
       float pace=spikeEdge<.035?SPIKE_STEP:STEP,inFold;
@@ -1445,8 +1460,8 @@ void main(){
 
     const displayScale=Math.min(window.devicePixelRatio||1,1.5);
     const HALTON=[[0,-.1667],[-.25,.1667],[.25,-.3889],[-.375,-.0556],[.125,.2778],[-.125,-.2778],[.375,.0556],[-.4375,.3889]];
-    const maxPix=()=>sharpMode?210000:130000,minPix=()=>sharpMode?75000:50000;
-    let pixBudget=sharpMode?155000:95000,prevHand=[1,0,0,0,1,0,0,0,1],prevZoom=1,last=performance.now(),count=0,sumMs=0,sampleN=0,steady=0,fpsShown=60,raf=0;
+    const maxPix=()=>sharpMode?150000:95000,minPix=()=>sharpMode?55000:42000;
+    let pixBudget=sharpMode?115000:70000,prevHand=[1,0,0,0,1,0,0,0,1],prevZoom=1,last=performance.now(),count=0,sumMs=0,sampleN=0,steady=0,fpsShown=60,raf=0;
     const spikeNums=new Float32Array(SPIKES*16),roots=spikeNums.subarray(0,SPIKES*4),tips=spikeNums.subarray(SPIKES*4,SPIKES*8),cones=spikeNums.subarray(SPIKES*8,SPIKES*12),metas=spikeNums.subarray(SPIKES*12,SPIKES*16),balls=new Float32Array(SETS.length*4);
     SETS.forEach((set,g)=>set.all.forEach((sp,i)=>{
       const o=(FROM[g]+i)*4;
@@ -1459,26 +1474,27 @@ void main(){
       const dtMs=now-last; last=now; const dt=Math.min(dtMs,100)/1000;
       innerTime+=dt*INNER_SPEED; formTime+=dt*MASSES_PACE; realTime+=dt;
 
+      const moveS=touch.step(now); NOW.hand=touch.matrix(); const curZ=touch.zoom(),mF=clamp(moveS*.35,0,1);
       pixBudget=clamp(pixBudget,minPix(),maxPix());
       const w=Math.max(2,Math.round(canvas.clientWidth*displayScale)),h=Math.max(2,Math.round(canvas.clientHeight*displayScale));
       if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
       allocBuffers(w,h);
-      const rScale=clamp(Math.sqrt(pixBudget/(curW*curH)),.30,.82);
+      const effPix=pixBudget*(1.-.28*mF);
+      const rScale=clamp(Math.sqrt(effPix/(curW*curH)),.28,.80);
       const renW=Math.max(2,Math.round(curW*rScale)),renH=Math.max(2,Math.round(curH*rScale));
 
       if(dtMs<250&&count>12){
         sumMs+=dtMs; sampleN++;
-        if(sampleN>=14){
+        if(sampleN>=12){
           const avg=sumMs/sampleN; fpsShown=Math.round(1000/Math.max(avg,1));
-          if(avg>24&&pixBudget>minPix()){pixBudget=Math.max(minPix(),pixBudget*.84);steady=0;}
-          else if(avg<17&&pixBudget<maxPix()){if(++steady>=6){pixBudget=Math.min(maxPix(),pixBudget*1.08);steady=0;}}
+          if(avg>42&&pixBudget>minPix()){pixBudget=Math.max(minPix(),pixBudget*.76);steady=0;}
+          else if(avg>26&&pixBudget>minPix()){pixBudget=Math.max(minPix(),pixBudget*.88);steady=0;}
+          else if(avg<19&&pixBudget<maxPix()){if(++steady>=6){pixBudget=Math.min(maxPix(),pixBudget*1.07);steady=0;}}
           else steady=0;
           if(onStats)onStats({fps:fpsShown,w:curW,h:curH,renW,renH,mode:sharpMode?'Sharp':'Fast'});
           sumMs=0;sampleN=0;
         }
       }
-
-      const moveS=touch.step(now); NOW.hand=touch.matrix(); const curZ=touch.zoom(),mF=clamp(moveS*.35,0,1);
       bodyNow(formTime,realTime); spikesAt(formTime,roots,tips,cones,metas,balls);
       const fTot=stepFlashes(realTime);
       if(Math.abs(fTot-prevFlashTot)>.04)snapFrames=Math.max(snapFrames,4);
@@ -1546,7 +1562,7 @@ void main(){
         }
         return LOOK[name];
       },
-      setSharp(on){sharpMode=!!on;pixBudget=sharpMode?155000:95000;steady=0;sumMs=0;sampleN=0;return sharpMode;},
+      setSharp(on){sharpMode=!!on;pixBudget=sharpMode?115000:70000;steady=0;sumMs=0;sampleN=0;return sharpMode;},
       isSharp:()=>sharpMode,
       tapConfig,triggerSurge,triggerFlash:()=>triggerFlashAt(),resetView:()=>{touch.resetView();snapFrames=4;}
     };
