@@ -14,6 +14,11 @@
 <canvas id="sky"></canvas>
 
 <script>
+// On phones and tablets (a touch screen as the main input) the picture is coarse, so the drawing holds there;
+// an address that names its own sharpness keeps it. Elsewhere the address is read as it is.
+const PIECE_ASKS = (() => { const a = new URLSearchParams(location.search); if (matchMedia('(pointer: coarse)').matches && a.get('sharpness') === null) a.set('sharpness', '0.1'); return a.toString(); })();
+</script>
+<script>
 // The storm cloud.
 const Storm = (function () {
   // ---------- Settings ----------
@@ -129,7 +134,7 @@ const Storm = (function () {
   // One rounded body in one skin. Inside it a few unequal masses press against each other; a crease
   // runs where two meet, and each mass stands proud of its creases like fruit pressed together. Small masses boil
   // up between the large ones and are swallowed. The whole gathers slowly and lets go quickly.
-  const ASKED    = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+  const ASKED    = new URLSearchParams(typeof PIECE_ASKS === 'string' ? PIECE_ASKS : '');   // the piece's own fixed settings, written in its page; the address is not read
   const DRAWINGS = ASKED.get('drawings') === null ? 0.35 : clamp(+ASKED.get('drawings'), 0, 1);   // how strongly the drawn forms act on the body: 0 not at all
   // The paces. Two overall numbers, set by asking: 1 is the pace the cloud was first made at.
   let   MASSES_PACE = ASKED.get('masses') === null ? LOOK.pace : Math.max(0.001, +ASKED.get('masses'));   // the masses: how they wander, gather, boil up
@@ -1331,7 +1336,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
     document.body.style.background = SKY.page;
 
     // ---------- The loop ----------
-    const asked = new URLSearchParams(location.search);
+    const asked = ASKED;
     let darkBelow = asked.get('dark') === null ? clamp(LOOK.dark, 0, 1) : Math.max(0, Math.min(1, +asked.get('dark')));   // for testing: ?dark= fixes it
     // The viewer turns the cloud by hand, if the page carries the turning (turn.js). The finger is taken to hold
     // the cloud about where its surface is, so what is under the finger follows it.
@@ -1357,7 +1362,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
     const roots = new Float32Array(SPIKES * 4), tips = new Float32Array(SPIKES * 4), balls = new Float32Array(SETS.length * 4);
     let last = performance.now(), innerTime = 40, formTime = 20, count = 0, slowSum = 0, slowCount = 0, shown = 0;
     let steady = 0, patience = STEADY_FOR, raisedAt = -1e9, drawn = '', label = '', next = 0, wasLong = false;
-    let watcher = null;   // is told of each picture, if anything has asked to watch (the readout)
+    let watcher = null;   // is told of each picture, if anything has asked to watch
     let realTime = formTime / MASSES_PACE, looked = 0;   // the real seconds so far, counted apart where the pace can be changed; and how often the look has been
     function draw(now) {
       next = requestAnimationFrame(draw);
@@ -1459,7 +1464,7 @@ ${S(`            if (amount <= 0.0) { t += pace; continue; }
         }
         return LOOK[name];
       },
-      // for the readout: `watch` names what is to be told of each picture, and `facts` is what may be asked at any moment
+      // for a page that watches: `watch` names what is to be told of each picture, and `facts` is what may be asked at any moment
       watch: told => { watcher = told; },
       facts: () => ({ sharpness, width: canvas.width, height: canvas.height, form: formTime, inner: innerTime, hand: NOW.hand, doing: turning ? turning.doing() : 'none', lost: gl.isContextLost(), graphics: graphicsName() })
     };
@@ -1928,7 +1933,7 @@ const Sliders = (function () {
 </script>
 <script>
 // The smooth cloud: the storm cloud's body turned to pale stone, with light gliding over it and mist in its seams.
-const LOOK = { smooth: true, clay: 0.90, rest: 0.40, firm: 0.70, volumes: 1.00, mist: 0.50, sheen: 0.50, glow: 0.50, pace: 0.35, dark: 0.50, sky: 0.00, blue: 0.00 };
+const LOOK = { smooth: true, clay: 0.08, rest: 0.58, firm: 0.70, volumes: 1.00, mist: 0.50, sheen: 0.50, glow: 0.79, pace: 0.15, dark: 0.06, sky: 0.00, blue: 0.81 };
 // The readout is off unless the address asks for it: ?readout, or ?readout=quiet. The sliders too: ?sliders
 const sky = document.getElementById('sky'), asks = new URLSearchParams(location.search), wanted = asks.get('readout'), sliders = asks.get('sliders') !== null;
 const readout = wanted === null ? null : Readout.start(sky, wanted === 'quiet');
