@@ -368,6 +368,10 @@ const Camera = (function () {
   const COARSEST   = 5;                  // toward the outline the picture is squeezed ever smaller; it is never read more than this many halvings down
   const RIM        = [0.78, 0.58];       // the egg's own edge: where it begins to darken (1 is the outline) and how much of the light is left there
   const QUIET      = { middle: [0.975, 0.978, 0.985], edge: [0.74, 0.76, 0.80], from: 0.20, lean: 0.06 };   // before a camera is on, the egg mirrors a pale stillness: its colour in the middle and toward the edge, where the one begins to pass into the other, and how much lighter it is above than below
+  const BODY       = { high: [0.965, 0.968, 0.975], low: [0.66, 0.675, 0.70], from: -0.55, to: 0.45, lift: 0.08 };   // with the room behind it the egg mirrors no picture: it is a thing of solid silver in front of the room. Its tone above and below, where up the egg the one passes into the other (-1 underneath, 1 on top), and how much the very underside lightens again
+  const TAKES      = [0.04, 0.18];       // how much of the room's colour that silver takes up: in its middle, and at its edge, where each side takes after its own side of the room
+  const ROOM_SOFT  = 1.6;                // the room is taken up so soft that nothing in it can be told: the higher, the softer
+  const ROOM_LIGHT = [0.5, 0.62];        // how far the silver's light follows the room's (0 not at all, 1 wholly), and the room's light at which the silver is as given above
   const ARRIVE_MS  = 900;                // a camera's picture comes into the egg over this long, and one that is gone leaves it as slowly
   const PASS_MS    = 600;                // one camera's picture passes into the other's over this long
   const HOLD_MS    = 800;                // a finger resting this long on the egg passes to the other camera
@@ -562,17 +566,27 @@ const Camera = (function () {
     precision highp float;
     in vec3 own; in vec3 faces; in vec2 where; in vec3 seen;
     uniform mat3 turned; uniform sampler2D pits; uniform sampler2D grain;
-    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec3 wasFit; uniform vec3 nowFit; uniform float passed;
+    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec4 wasFit; uniform vec4 nowFit; uniform float passed;
     out vec4 colour;
     // Where in the mirror a place lies, by its facing: the very middle where it faces the eye, 1 from the middle at
     // the outline, where it faces sideways. Every facing has its place; none is left out.
     vec2 placed(vec3 facing, vec3 eye, vec3 across, vec3 up) { vec3 p = facing - dot(facing, eye) * eye; return vec2(dot(p, across), dot(p, up)); }
     // The curved mirror's way with it: the middle swells, the edge is squeezed, and the outline stays the outline
     vec2 bent(vec2 p) { return p * ${BEND.toFixed(3)} / (1.0 + ${(BEND - 1).toFixed(3)} * length(p)); }
-    // What the mirror shows there of a camera's picture, read as fine as the egg shows it there and a breath softer;
-    // with no picture, the pale stillness
-    vec3 mirrored(sampler2D picture, vec3 fit, vec2 at, float spread, vec3 quiet) {
+    // What the egg shows there. With no picture, the pale stillness. With the picture of the camera facing the
+    // viewer, the mirror: the picture read as fine as the egg shows it there and a breath softer. With the picture
+    // of the camera facing away, the room is behind the egg and the egg is a thing of solid silver in front of it:
+    // its own tone, lighter above and darker below, lit as the room is lit, and taking up a little of the room's
+    // colour, most at its edge, so soft that nothing of the room can be told in it.
+    vec3 shown(sampler2D picture, vec4 fit, vec2 at, float spread, float edge, vec3 quiet) {
       if (fit.z <= 0.0) return quiet;
+      if (fit.w > 0.5) {
+        vec3 whole = textureLod(picture, vec2(0.5), 99.0).rgb;                                        // the room as one colour
+        vec3 side = textureLod(picture, 0.5 + at * fit.xy, log2(fit.z) - ${ROOM_SOFT.toFixed(2)}).rgb;   // and that side of it
+        vec3 body = mix(${three(BODY.low)}, ${three(BODY.high)}, smoothstep(${BODY.from.toFixed(2)}, ${BODY.to.toFixed(2)}, at.y)) + ${BODY.lift.toFixed(3)} * (1.0 - smoothstep(-1.0, -0.55, at.y));
+        body *= mix(vec3(1.0), min(whole / ${ROOM_LIGHT[1].toFixed(3)}, vec3(1.1)), ${ROOM_LIGHT[0].toFixed(3)});
+        return mix(body, side, mix(${TAKES[0].toFixed(3)}, ${TAKES[1].toFixed(3)}, smoothstep(0.35, 1.0, edge)));
+      }
       return textureLod(picture, 0.5 + at * fit.xy, clamp(spread + log2(fit.z) + ${SOFTER.toFixed(2)}, 0.0, ${COARSEST.toFixed(1)})).rgb;
     }
     void main() {
@@ -583,15 +597,16 @@ const Camera = (function () {
       vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0), share = pow(abs(smooth_), vec3(8.0)); share /= share.x + share.y + share.z;
       vec4 g = texture(grain, q.yz) * share.x + texture(grain, q.zx) * share.y + texture(grain, q.xy) * share.z;
       n = normalize(n + ${(GRAIN[1] * 0.92 * POLISH).toFixed(4)} * (g.rgb - 0.5));
-      // the egg is a mirror: each place shows the part of the picture its facing sends the eye to
+      // where in the mirror each place lies: the part of the picture its facing sends the eye to
       vec3 eye = normalize(vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}) - seen);
       vec3 across = normalize(vec3(1.0, 0.0, 0.0) - eye.x * eye), up = cross(eye, across);
       vec2 plain = placed(normalize(turned * smooth_), eye, across, up), even = bent(plain);   // the shell without its pits and grain
       vec2 at = bent(placed(normalize(turned * n), eye, across, up));                          // and with them
       float spread = 0.5 * log2(max(dot(dFdx(even), dFdx(even)), dot(dFdy(even), dFdy(even))) + 1e-12);   // how much of the picture one point of the screen takes in there
       vec3 quiet = mix(${three(QUIET.middle)}, ${three(QUIET.edge)}, smoothstep(${QUIET.from.toFixed(2)}, 1.0, length(at))) * (1.0 + ${QUIET.lean.toFixed(3)} * at.y);
-      vec3 c = mix(mirrored(wasPic, wasFit, at, spread, quiet), mirrored(nowPic, nowFit, at, spread, quiet), passed) * ${three(SILVER)};
-      c *= mix(1.0, ${RIM[1].toFixed(3)}, smoothstep(${RIM[0].toFixed(3)}, 1.0, length(plain)));   // the egg's own edge, a little darker, so it stands on the white
+      float edge = length(plain);
+      vec3 c = mix(shown(wasPic, wasFit, at, spread, edge, quiet), shown(nowPic, nowFit, at, spread, edge, quiet), passed) * ${three(SILVER)};
+      c *= mix(1.0, ${RIM[1].toFixed(3)}, smoothstep(${RIM[0].toFixed(3)}, 1.0, edge));   // the egg's own edge, a little darker, so it stands on the white, or before the room
       c *= 0.9 + 0.1 * pit.a * 1.25;
       colour = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`;
@@ -679,21 +694,24 @@ const Camera = (function () {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST);
     }
-    // the egg: the largest round of the picture that fits in it is laid over the egg, the egg's outline at the round's rim;
-    // the picture of the camera facing the viewer turned left to right, as a mirror shows it
-    const fits = p => { if (!p) return [0, 0, 0]; const s = REACH * Math.min(p.size[0], p.size[1]) / 2; return [(p.mirrored ? -s : s) / p.size[0], -s / p.size[1], s]; };
+    // the egg: the largest round of the picture that fits in it is laid over the egg, the egg's outline at the round's rim.
+    // The picture of the camera facing the viewer is turned left to right, as a mirror shows it; that of the camera
+    // facing away is not shown in the egg at all, only its light and colours are taken from it.
+    const fits = p => { if (!p) return [0, 0, 0, 0]; const s = REACH * Math.min(p.size[0], p.size[1]) / 2; return [(p.mirrored ? -s : s) / p.size[0], -s / p.size[1], s, away(p) ? 1 : 0]; };
     gl.useProgram(egg.program); gl.bindVertexArray(egg.list);
     gl.uniformMatrix3fv(egg.turned, true, turning.matrix());
     gl.uniform2f(egg.half_, W / 2, H / 2); gl.uniform1f(egg.perMm, perMm * close);
     gl.uniform1i(egg.wasPic, unit(wasPic)); gl.uniform1i(egg.nowPic, unit(nowPic));
-    gl.uniform3fv(egg.wasFit, fits(wasPic)); gl.uniform3fv(egg.nowFit, fits(nowPic)); gl.uniform1f(egg.passed, passed);
+    gl.uniform4fv(egg.wasFit, fits(wasPic)); gl.uniform4fv(egg.nowFit, fits(nowPic)); gl.uniform1f(egg.passed, passed);
     gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
     drawn.push(now);
   }
 
   // ---------- The camera, the pinch and the long hold ----------
   // The first finger to lift anywhere asks for the camera facing the viewer. A no leaves the egg as it is.
-  // Two fingers bring the egg closer. A finger resting on the egg passes to the other camera, and back.
+  // Two fingers bring the egg closer. A finger resting on the egg passes to the other camera, and back:
+  // with the camera facing the viewer the egg is a mirror on the white page; with the one facing away it is
+  // a thing of solid silver in front of the room.
   // These listen before the turning does, so a finger that is not turning the egg can be kept from it.
   let close = 1, pinch = null;            // how many times life size it is seen at; the pinch under way
   let hold = null, fading = false, refused = false;
