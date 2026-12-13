@@ -172,7 +172,11 @@ const Turning = (function () {
 
 (function () {
   // ---------- Settings ----------
-  const PAGE       = [1, 1, 1];          // the page behind the egg
+  const PAGE       = [1, 1, 1];          // the page behind the egg: white paper
+  const PAPER      = [0.35, 0.02];       // the paper's grain: its size (mm) and how much it darkens at most
+  const FAR_GREY   = 0.05;               // how much greyer the paper is on the side away from the light
+  const SHADOW     = [0.16, 14, 5, 0.22]; // the egg's shadow on the paper: its depth; how far the paper lies behind the egg (mm);
+                                         // how soft its edge is (mm), and how much softer for each mm the light throws it aside
   // The finishes, in the order a long hold steps through them. For each: the colour of the shell; the shell in
   // full shade and what the light adds; the colour and strength of its satin sheen and how tightly it gathers;
   // the light caught at the edge; how rough the fine grain is; how much the sheen glitters.
@@ -403,6 +407,33 @@ const Turning = (function () {
       colour = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`;
 
+  // The paper behind the egg: one flat layer over the whole page
+  const SHEET_CORNER = `#version 300 es
+    void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); }`;
+  const SHEET_POINT = `#version 300 es
+    precision highp float;
+    uniform vec2 half_; uniform float sharp; uniform float perMm; uniform vec3 lampAt; uniform vec3 axis; uniform sampler2D grain;
+    out vec4 colour;
+    void main() {
+      vec2 p = (gl_FragCoord.xy / sharp - half_) / perMm;            // this place on the paper, in mm from the middle
+      vec3 lamp = normalize(lampAt); vec2 side = lamp.xy; float low = length(side), tall = max(lamp.z, 0.3);
+      // full white toward the light, a breath greyer on the far side
+      float tone = 1.0 - ${FAR_GREY.toFixed(3)} * smoothstep(-0.2, 1.0, clamp(-dot(p, side) / (length(half_) / perMm), -1.0, 1.0));
+      // the egg's shadow: thrown to the side away from the light, longer and softer the lower the light;
+      // its outline is the egg's as it is turned (an oval, longest when the egg lies across the view)
+      vec2 thrown = -side / tall * ${SHADOW[1].toFixed(1)}, q = p - thrown;
+      if (low > 0.001) { vec2 d = side / low; q += d * dot(q, d) * (1.0 / (1.0 + 0.35 * (1.0 / tall - 1.0)) - 1.0); }
+      float lean = length(axis.xy); vec2 e = lean > 0.001 ? axis.xy / lean : vec2(0.0, 1.0);
+      float along = sqrt(21.45 * 21.45 + (27.65 * 27.65 - 21.45 * 21.45) * lean * lean);
+      float r = length(vec2(dot(q, e) / along, dot(q, vec2(-e.y, e.x)) / 21.45));
+      float soft = (${SHADOW[2].toFixed(1)} + ${SHADOW[3].toFixed(3)} * length(thrown)) / 21.45;
+      tone *= 1.0 - ${SHADOW[0].toFixed(3)} * (1.0 - 0.3 * low) * (1.0 - smoothstep(max(0.0, 1.0 - soft), 1.0 + soft, r));
+      // the paper's grain, barely there
+      float g = texture(grain, p / (${PAPER[0].toFixed(3)} * 128.0)).r * 0.6 + texture(grain, p / (${(PAPER[0] * 4).toFixed(3)} * 128.0) + 0.37).g * 0.4;
+      tone *= 1.0 - ${PAPER[1].toFixed(3)} * g;
+      colour = vec4(${three(PAGE)} * tone, 1.0);
+    }`;
+
   const canvas = document.getElementById('egg');
   const made = { shape: shape(), pits: pitsPicture(), grain: grainPicture() };   // kept, so the drawing can be set up again if the device drops it
   let gl = null, parts = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
@@ -412,10 +443,10 @@ const Turning = (function () {
     if (!gl) return false;
     const part = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-    const program = gl.createProgram();
-    gl.attachShader(program, part(gl.VERTEX_SHADER, CORNER)); gl.attachShader(program, part(gl.FRAGMENT_SHADER, POINT));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    const whole = (corner, point) => { const pr = gl.createProgram();
+      gl.attachShader(pr, part(gl.VERTEX_SHADER, corner)); gl.attachShader(pr, part(gl.FRAGMENT_SHADER, point)); gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr)); return pr; };
+    const sheet = whole(SHEET_CORNER, SHEET_POINT), program = whole(CORNER, POINT);
     gl.useProgram(program);
     const list = gl.createVertexArray(); gl.bindVertexArray(list);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.shape.corners, gl.STATIC_DRAW);
@@ -430,8 +461,10 @@ const Turning = (function () {
     };
     picture(0, MAP[0], MAP[1], made.pits, gl.CLAMP_TO_EDGE); picture(1, 128, 128, made.grain, gl.REPEAT);
     gl.uniform1i(gl.getUniformLocation(program, 'pits'), 0); gl.uniform1i(gl.getUniformLocation(program, 'grain'), 1);
-    parts = {};
+    parts = { program, list, sheet, of: {} };
     for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'shell', 'shade', 'sheenOf', 'tight', 'rimOf', 'rough', 'glitter']) parts[name] = gl.getUniformLocation(program, name);
+    for (const name of ['half_', 'sharp', 'perMm', 'lampAt', 'axis']) parts.of[name] = gl.getUniformLocation(sheet, name);
+    gl.useProgram(sheet); gl.uniform1i(gl.getUniformLocation(sheet, 'grain'), 1);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
     gl.clearColor(PAGE[0], PAGE[1], PAGE[2], 1);
     fresh = true;
@@ -449,7 +482,15 @@ const Turning = (function () {
   function draw() {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniformMatrix3fv(parts.turned, true, turning.matrix());
+    const pose = turning.matrix();
+    // the paper first, behind everything
+    gl.disable(gl.DEPTH_TEST); gl.useProgram(parts.sheet); gl.bindVertexArray(null);
+    gl.uniform2f(parts.of.half_, W / 2, H / 2); gl.uniform1f(parts.of.sharp, canvas.width / W); gl.uniform1f(parts.of.perMm, perMm * close);
+    gl.uniform3fv(parts.of.lampAt, lamp); gl.uniform3f(parts.of.axis, pose[1], pose[4], pose[7]);   // where the egg's tall axis points for the viewer
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    // then the egg
+    gl.enable(gl.DEPTH_TEST); gl.useProgram(parts.program); gl.bindVertexArray(parts.list);
+    gl.uniformMatrix3fv(parts.turned, true, pose);
     gl.uniform2f(parts.half_, W / 2, H / 2); gl.uniform1f(parts.perMm, perMm * close);
     gl.uniform3fv(parts.lampAt, lamp);
     const f = finishNow();
