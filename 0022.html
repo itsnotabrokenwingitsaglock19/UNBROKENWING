@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>0022</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; -webkit-tap-highlight-color: transparent; }
+</style>
+</head>
+<body>
+<canvas id="egg"></canvas>
+<script>
+// Turning by hand.
+// One finger, or the mouse held down, turns an object any way round, with no limit: the thing under the finger
+// follows it, as if held. Let go while moving and it drifts on and settles. It keeps the pose it is left in.
+// This file knows nothing of what is turned. It listens on one element and hands out a turning; the piece uses
+// that turning as it likes. Two fingers are left alone, for whatever a piece wants them for.
+//
+//   const turning = Turning.start(element, { radius: () => pixels });
+//   each picture:  if (turning.step(now)) ...the pose changed...;  turning.matrix()
+//
+// matrix() gives nine numbers, three rows of three: where a direction fixed on the object now points for the
+// viewer (right, up, toward the viewer). Read by columns it is the same turning undone.
+const Turning = (function () {
+  // ---------- Settings ----------
+  const FOLLOW_S     = 0.05;   // how closely the object follows the finger: it closes two thirds of the gap in this many seconds
+  const DRIFT_S      = 0.60;   // after letting go, the drift loses two thirds of its speed in this many seconds
+  const BRAKE        = 0.40;   // and a steady braking besides (radians a second, each second), so the drift comes to rest and does not creep
+  const FASTEST      = 10.5;   // the fastest drift, in radians a second: a hard flick carries a little under one whole turn
+  const FLICK        = [0.8, 3.0];   // letting go slower than the first leaves no drift, so the object stays where it is put; from the second on, the whole drift
+  const JUDGED_MS    = 100;    // the speed at letting go is judged over the last this many thousandths of a second
+  const STILL_MS     = 80;     // a finger that has rested this long before lifting leaves no drift
+  const ROUND_SHARE  = 0.30;   // with no radius given, the object is taken to reach this share of the element's short side from its middle
+  // ------------------------------
+
+  // The turning about a line (given as a direction whose length is the angle), as three rows of three
+  function about(v) {
+    const a = Math.hypot(v[0], v[1], v[2]);
+    if (a < 1e-9) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const x = v[0] / a, y = v[1] / a, z = v[2] / a, c = Math.cos(a), s = Math.sin(a), t = 1 - c;
+    return [t * x * x + c, t * x * y - s * z, t * x * z + s * y,
+            t * x * y + s * z, t * y * y + c, t * y * z - s * x,
+            t * x * z - s * y, t * y * z + s * x, t * z * z + c];
+  }
+  function times(a, b) {
+    const m = [];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]);
+    return m;
+  }
+  // Small errors gather over thousands of turns; this makes the three rows square to each other again
+  function squared(m) {
+    const unit = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const x = unit([m[0], m[1], m[2]]), z = unit(cross(x, [m[3], m[4], m[5]])), y = cross(z, x);
+    return [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
+  }
+
+  // A turning written down as four numbers, the shortest way that loses nothing, and read back from them
+  function asFour(m) {
+    const sum = m[0] + m[4] + m[8];
+    if (sum > 0) { const s = 0.5 / Math.sqrt(sum + 1); return [(m[7] - m[5]) * s, (m[2] - m[6]) * s, (m[3] - m[1]) * s, 0.25 / s]; }
+    if (m[0] > m[4] && m[0] > m[8]) { const s = 2 * Math.sqrt(1 + m[0] - m[4] - m[8]); return [0.25 * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s]; }
+    if (m[4] > m[8]) { const s = 2 * Math.sqrt(1 + m[4] - m[0] - m[8]); return [(m[1] + m[3]) / s, 0.25 * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s]; }
+    const s = 2 * Math.sqrt(1 + m[8] - m[0] - m[4]);
+    return [(m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25 * s, (m[3] - m[1]) / s];
+  }
+  function fromFour(four) {
+    const l = Math.hypot(four[0], four[1], four[2], four[3]);
+    if (!(l > 0)) return [1, 0, 0, 0, 1, 0, 0, 0, 1];   // four numbers that are no turning: unturned
+    const x = four[0] / l, y = four[1] / l, z = four[2] / l, w = four[3] / l;
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+  }
+
+  function start(element, options) {
+    options = options || {};
+    const radius = () => Math.max(1, options.radius ? options.radius() : ROUND_SHARE * Math.min(element.clientWidth, element.clientHeight));
+    let pose = [1, 0, 0, 0, 1, 0, 0, 0, 1];   // the object's turning so far
+    let owed = [0, 0];        // turning the finger has asked for and the object has not yet made: about the level line, about the upright line
+    let spin = [0, 0];        // the drift after letting go, in radians a second
+    let held = null;          // the finger or mouse button that holds it
+    let down = 0;             // how many are down in all
+    let at = [0, 0], moves = [], last = 0, steps = 0;
+
+    function let_go(drift) {
+      if (drift && moves.length) {
+        const now = performance.now(), recent = moves.filter(m => now - m.t <= JUDGED_MS);
+        if (recent.length && now - recent[recent.length - 1].t <= STILL_MS) {
+          const over = Math.max(now - recent[0].t, 40) / 1000;
+          spin = [recent.reduce((s, m) => s + m.v[0], 0) / over, recent.reduce((s, m) => s + m.v[1], 0) / over];
+          const fast = Math.hypot(spin[0], spin[1]);
+          const u = Math.max(0, Math.min(1, (fast - FLICK[0]) / (FLICK[1] - FLICK[0]))), keep = fast > 0 ? u * u * (3 - 2 * u) * Math.min(fast, FASTEST) / fast : 0;
+          spin = [spin[0] * keep, spin[1] * keep];
+        }
+      }
+      held = null; moves = [];
+    }
+    function pressed(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      down++;
+      if (down > 1) { if (held !== null) let_go(false); return; }   // a second finger: the turning lets go, and leaves the two to the piece
+      held = e.pointerId; at = [e.clientX, e.clientY]; moves = []; spin = [0, 0];   // taking hold stops any drift
+      if (element.setPointerCapture) try { element.setPointerCapture(e.pointerId); } catch (error) {}
+      e.preventDefault();
+    }
+    function moved(e) {
+      if (e.pointerId !== held) return;
+      const r = radius(), v = [(e.clientY - at[1]) / r, (e.clientX - at[0]) / r];   // down tips the near side down; right carries it right
+      at = [e.clientX, e.clientY];
+      owed[0] += v[0]; owed[1] += v[1];
+      moves.push({ t: performance.now(), v });
+      if (moves.length > 40) moves.shift();
+      e.preventDefault();
+    }
+    function lifted(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      down = Math.max(0, down - 1);
+      if (e.pointerId === held) let_go(e.type === 'pointerup');
+    }
+    const heard = [['pointerdown', pressed], ['pointermove', moved], ['pointerup', lifted], ['pointercancel', lifted]];
+    for (const [name, fn] of heard) element.addEventListener(name, fn);
+    // the page must not scroll, zoom or select while a finger turns the object
+    const before = { touchAction: element.style.touchAction, userSelect: element.style.userSelect, webkitUserSelect: element.style.webkitUserSelect, webkitTouchCallout: element.style.webkitTouchCallout };
+    element.style.touchAction = 'none'; element.style.userSelect = 'none'; element.style.webkitUserSelect = 'none'; element.style.webkitTouchCallout = 'none';
+
+    function turn(v) {
+      pose = times(about([v[0], v[1], 0]), pose);
+      if (++steps % 200 === 0) pose = squared(pose);
+    }
+    return {
+      // Call once for each picture, with the time in thousandths of a second. Says whether the pose changed.
+      step(now) {
+        const passed = last ? Math.max(0, (now - last) / 1000) : 0; last = now;
+        let changed = false;
+        if (Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6) {
+          const share = passed > 0 ? 1 - Math.exp(-passed / FOLLOW_S) : 0, v = [owed[0] * share, owed[1] * share];
+          owed = [owed[0] - v[0], owed[1] - v[1]];
+          if (Math.abs(owed[0]) + Math.abs(owed[1]) < 2e-4) { v[0] += owed[0]; v[1] += owed[1]; owed = [0, 0]; }
+          if (v[0] || v[1]) { turn(v); changed = true; }
+        }
+        const fast = Math.hypot(spin[0], spin[1]);
+        if (held === null && fast > 0) {
+          // the drift over the time passed, worked out whole, so a slow device ends where a quick one does
+          const drag = BRAKE * DRIFT_S, rest = DRIFT_S * Math.log((fast + drag) / drag), t = Math.min(passed, rest);
+          const far = (fast + drag) * DRIFT_S * (1 - Math.exp(-t / DRIFT_S)) - drag * t;
+          const now_ = passed >= rest ? 0 : (fast + drag) * Math.exp(-t / DRIFT_S) - drag;
+          if (far > 0) { turn([spin[0] / fast * far, spin[1] / fast * far]); changed = true; }
+          spin = [spin[0] / fast * now_, spin[1] / fast * now_];
+        }
+        return changed;
+      },
+      matrix() { return pose; },
+      held() { return held !== null; },
+      // What it is doing now: 'drag' while a finger holds it, 'drift' while it still moves after one, 'idle' at rest
+      doing() { return held !== null ? 'drag' : Math.hypot(spin[0], spin[1]) > 0 || Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6 ? 'drift' : 'idle'; },
+      // Turns it at once: down by one angle, then right by another (in radians). For a piece that sets a pose.
+      turnBy(down_, right) { pose = times(about([0, right, 0]), times(about([down_, 0, 0]), pose)); },
+      // Sets the pose outright, from nine numbers as matrix() gives them
+      set(m) { pose = squared(m); owed = [0, 0]; spin = [0, 0]; },
+      stop() {
+        for (const [name, fn] of heard) element.removeEventListener(name, fn);
+        Object.assign(element.style, before);
+      }
+    };
+  }
+
+  return { start: start, about: about, times: times, asFour: asFour, fromFour: fromFour };
+})();
+
+// The camera.
+// Asks for one of the device's cameras and keeps what it sees as a picture a piece can draw with. It knows
+// nothing of what the picture is drawn on. One camera runs at a time: asking for the other lets the first go,
+// and the first's last picture is held still until the other has one to show, so a piece can pass from one
+// to the other without a gap. Nothing the camera sees leaves the device.
+//
+//   const camera = Camera.start(gl, [2, 3]);     the two picture units it may use
+//   camera.to('user')  or  camera.to('environment')
+//                        asks for the camera facing the viewer, or the one facing away. Settles true once
+//                        that camera's picture is shown, false if it cannot be had.
+//   each picture:        if (camera.step(now)) ...there is something new to draw...
+//   camera.picture       what is shown now: { unit, size: [across, down], mirrored, facing }, or null
+//   camera.last          what was shown before it, held still, or null
+//   camera.changedAt     when the one took over from the other, on the clock of performance.now()
+//   camera.touched()     call when a finger lifts: some devices let a picture start only at such a moment
+//
+// The picture's first row is its top. One taken by the camera facing the viewer is marked mirrored: a piece
+// that shows it as a mirror would turns it left to right.
+const Camera = (function () {
+  // ---------- Settings ----------
+  const WANTED    = { user: [1280, 720], environment: [1920, 1080] };   // the picture size asked of each camera; it gives the nearest it has
+  const RATE      = 30;     // pictures a second asked of the camera, at most
+  const SKIPPED   = 4;      // a camera's first pictures come dark: this many go by before it is shown
+  const SETTLE_MS = 60;     // after one camera is let go, this long passes before the other is asked for
+  const AGAIN_MS  = 300;    // a camera that cannot be had is asked for once more, more plainly, after this long
+  const QUIET_MS  = 1500;   // a camera that sends no picture for this long is taken as gone
+  const START_MS  = 8000;   // a camera that has shown nothing this long after it was given is given up
+  // ------------------------------
+
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+
+  function start(gl, units) {
+    // The camera plays into a film on the page that is not to be seen: one point large, all but clear,
+    // behind everything, out of the fingers' way. Kept on the page, so the device keeps its pictures coming.
+    const film = document.createElement('video');
+    film.setAttribute('playsinline', ''); film.setAttribute('muted', ''); film.muted = true; film.autoplay = true;
+    Object.assign(film.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0.01', pointerEvents: 'none', zIndex: '-1' });
+    document.body.appendChild(film);
+
+    const slots = units.map(unit => ({ unit, texture: null, size: [0, 0], mirrored: false, facing: null }));
+    let shown = -1, held = -1, changedAt = 0;   // which slot is shown, which was shown before it, and when the one took over
+    let running = null;       // the camera now giving pictures
+    let busy = false, lost = false, came = false, chain = 0, stepped = 0, why = '';
+    let counted = [];         // when the last second's pictures came
+
+    function make() {
+      for (const slot of slots) {
+        slot.texture = gl.createTexture(); slot.size = [0, 0];
+        gl.activeTexture(gl.TEXTURE0 + slot.unit); gl.bindTexture(gl.TEXTURE_2D, slot.texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      }
+    }
+    make();
+
+    // The film's present picture into a slot, whole, so the slot always holds a picture of the size the camera
+    // gives at that moment (it changes when a device is turned on its side), with its smaller copies for
+    // wherever a piece shows it small. Handing the film over whole is the way a device can do it without
+    // carrying the picture through its slower memory.
+    function take(slot) {
+      gl.activeTexture(gl.TEXTURE0 + slot.unit); gl.bindTexture(gl.TEXTURE_2D, slot.texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, film);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      slot.size = [film.videoWidth, film.videoHeight];
+    }
+
+    // Lets the running camera go. What is shown stays as it is, held still.
+    function letGo() {
+      if (!running) return;
+      const r = running; running = null; chain++;
+      for (const track of r.stream.getTracks()) track.stop();
+      film.srcObject = null;
+      r.settle(false);
+    }
+    // The camera is gone, or could not be had: nothing is shown any more
+    function nothing(reason) {
+      why = reason; letGo();
+      if (shown >= 0) { held = shown; shown = -1; changedAt = performance.now(); }
+    }
+
+    // Asks the device for a camera. First with the size and pace wanted; if that cannot be had, once more, plainly.
+    async function open(facing) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { why = 'no camera for pages here'; return null; }
+      const which = facing === 'environment' ? { exact: 'environment' } : 'user';
+      const asks = [{ facingMode: which, width: { ideal: WANTED[facing][0] }, height: { ideal: WANTED[facing][1] }, frameRate: { max: RATE } }, { facingMode: which }];
+      for (let i = 0; i < asks.length; i++) {
+        try { return await navigator.mediaDevices.getUserMedia({ audio: false, video: asks[i] }); }
+        catch (error) {
+          why = error && error.name || 'refused';
+          if (why === 'NotAllowedError' || why === 'SecurityError' || (why === 'OverconstrainedError' && error.constraint === 'facingMode')) return null;   // a no, or no such camera
+          if (i === 0) await wait(AGAIN_MS);
+        }
+      }
+      return null;
+    }
+
+    async function to(facing) {
+      if (busy) return false;
+      busy = true;
+      try {
+        const before = running ? running.facing : null;
+        letGo();
+        if (before) await wait(SETTLE_MS);
+        let stream = await open(facing);
+        if (!stream && before && before !== facing) { facing = before; stream = await open(before); }   // no such camera: back to the one it had
+        if (!stream) { nothing(why); return false; }
+        return await new Promise(settle => {
+          let into = slots.findIndex((slot, i) => i !== shown && i !== held);
+          if (into < 0) into = shown === 0 ? 1 : 0;
+          const track = stream.getVideoTracks()[0], at = performance.now();
+          const mine = running = { stream, track, facing, slot: slots[into], pictures: 0, time: -1, at, byCall: false, waits: false, settle };
+          track.addEventListener('ended', () => { if (running === mine) nothing('ended'); });
+          film.srcObject = stream; came = false;
+          // the film says when it has a new picture, where it can; asked afresh for each camera
+          const link = ++chain;
+          const arm = () => film.requestVideoFrameCallback(() => { if (link !== chain) return; came = true; mine.byCall = true; arm(); });
+          if (film.requestVideoFrameCallback) arm();
+          const played = film.play();
+          if (played && played.catch) played.catch(() => { if (running === mine) mine.waits = true; });   // not allowed to start by itself: it waits for a finger to lift
+        });
+      } finally { busy = false; }
+    }
+
+    // Once for each picture a piece draws. Takes in the camera's new picture if one has come; says whether it did.
+    function step(now) {
+      const r = running;
+      if (now - stepped > 400 && r) r.at = now;   // the page was away: the camera's silence meanwhile is not held against it
+      stepped = now;
+      if (!r || lost) return false;
+      const plays = !r.waits && !film.paused;   // a film that stands still has no picture worth taking
+      let fresh = plays && came; came = false;
+      if (plays && !r.byCall && film.readyState >= 2 && film.currentTime !== r.time && now - r.at >= 1000 / RATE - 4) fresh = true;
+      if (fresh && film.videoWidth > 0 && film.videoHeight > 0) {
+        r.time = film.currentTime; r.at = now; r.pictures++;
+        counted.push(now); while (counted.length && now - counted[0] > 1000) counted.shift();
+        if (r.pictures <= SKIPPED) return false;
+        take(r.slot);
+        if (slots[shown] !== r.slot) {
+          r.slot.mirrored = r.facing === 'user'; r.slot.facing = r.facing;
+          held = shown; shown = slots.indexOf(r.slot); changedAt = now; why = '';
+          r.settle(true);
+        }
+        return true;
+      }
+      if (!r.waits && now - r.at > (r.pictures > SKIPPED ? QUIET_MS : START_MS)) nothing(r.pictures ? 'no more pictures' : 'no picture');
+      return false;
+    }
+
+    // Back on the page after being away: a camera the device has taken back meanwhile is gone
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || !running) return;
+      if (running.track.readyState === 'ended' || running.track.muted) nothing('taken back while away');
+      else running.at = performance.now();
+    });
+
+    return {
+      to: to,
+      step: step,
+      get picture() { return shown >= 0 ? slots[shown] : null; },
+      get last() { return held >= 0 ? slots[held] : null; },
+      get changedAt() { return changedAt; },
+      get busy() { return busy; },
+      touched() {
+        if (!running || !(running.waits || film.paused)) return;
+        const mine = running; mine.waits = false; mine.at = performance.now();
+        const played = film.play();
+        if (played && played.catch) played.catch(() => { if (running === mine) mine.waits = true; });
+      },
+      end() { nothing('ended'); },
+      // The drawing was dropped by the device, and set up again
+      lose() { lost = true; },
+      restore(next) { gl = next; lost = false; held = -1; make(); },
+      // What it is doing, in words and numbers, for a readout
+      report() {
+        const set = running && running.track.getSettings ? running.track.getSettings() : {};
+        return { facing: running ? running.facing : null, size: shown >= 0 ? slots[shown].size.slice() : null, pace: counted.filter(t => performance.now() - t <= 1000).length,
+          lens: running ? running.track.label : '', given: set.width ? [set.width, set.height, set.frameRate || 0] : null, busy, waits: !!(running && running.waits), why };
+      }
+    };
+  }
+
+  return { start: start };
+})();
+
+(function () {
+  // ---------- Settings ----------
+  const PAGE       = [1, 1, 1];          // the page: plain white
+  const FIRST      = 'user';             // the camera asked for first: the one facing the viewer
+  const SILVER     = [0.972, 0.978, 0.99]; // the polish: what the silver gives back of each colour
+  const POLISH     = 0.03;               // how much of the shell's fine grain is left under the polish: the least trace, so a sharp line in the mirror stays a line
+  const BEND       = 0.70;               // how the picture lies over the egg: at 1 it would lie flat across it; lower, the middle swells and the edge is squeezed, as in a curved mirror
+  const REACH      = 0.98;               // at its outline the egg shows the picture this far out toward the picture's nearer border (1 is the border itself)
+  const SOFTER     = 0.35;               // the mirror is a breath softer than the camera's picture: by this many halvings of its sharpness
+  const COARSEST   = 5;                  // toward the outline the picture is squeezed ever smaller; it is never read more than this many halvings down
+  const RIM        = [0.78, 0.58];       // the egg's own edge: where it begins to darken (1 is the outline) and how much of the light is left there
+  const QUIET      = { middle: [0.975, 0.978, 0.985], edge: [0.74, 0.76, 0.80], from: 0.20, lean: 0.06 };   // before a camera is on, the egg mirrors a pale stillness: its colour in the middle and toward the edge, where the one begins to pass into the other, and how much lighter it is above than below
+  // With the room behind it the egg mirrors nothing: it is a thing with a finish of its own, in front of the room.
+  // The finishes, in the order a long hold steps through them before it goes back to the mirror. For each: the
+  // colour of the shell; the shell in full shade and what the light adds; the colour and strength of its satin
+  // sheen and how tightly it gathers; the light caught at the edge; how rough the fine grain is; how much the sheen glitters.
+  const FINISHES = [
+    { shell: [0.80, 0.80, 0.805], shade: [0.40, 0.50], sheen: [0.30, 0.30, 0.30], tight: 5.5, rim: [0.03, 0.03, 0.03], rough: 1.0, glitter: 0.7 },   // soft silver
+    { shell: [0.62, 0.44, 0.27],  shade: [0.38, 0.55], sheen: [0.21, 0.165, 0.11], tight: 4.0, rim: [0.03, 0.025, 0.02], rough: 1.6, glitter: 1.0 }   // binder-jet bronze
+  ];
+  const FINISH_MS  = 500;                // one finish passes into the next over this long
+  const LAMP       = [-0.38, 0.80, 0.46]; // where the soft light on a finish comes from (right, up, toward the viewer)
+  const WARM       = [1.0, 0.985, 0.965], COOL = [0.985, 0.995, 1.0];   // a breath warmer in the shade, cooler in the light
+  const ROOM_LIGHT = [0.5, 0.42];        // a finish dims with the room: how far it follows the room's light (0 not at all, 1 wholly), and the room's light from which it is at its full brightness
+  const ARRIVE_MS  = 900;                // a camera's picture comes into the egg over this long, and one that is gone leaves it as slowly
+  const PASS_MS    = 600;                // one camera's picture passes into the other's over this long
+  const HOLD_MS    = 800;                // a finger resting this long on the egg steps on: from the mirror to the first finish, to the next, and back to the mirror
+  const HOLD_STILL = 8;                  // it counts as resting while it has moved less than this many screen points
+  const CLOSEST    = 2.0;                // pinching brings the egg up to this many times life size
+  const BACK_EASE  = 0.25;               // let go, and it closes two thirds of the way back to life size in this many seconds
+  const UNEVEN     = [13.0, 0.55, 6.0, 0.22];   // broad, shallow unevenness: two sizes (mm) and their depths (mm)
+  const GRAIN      = [0.30, 0.10];       // the shell's fine grain: its size (mm) and how far it tips the surface
+  const GRAIN_READ = 0.68;               // the square of chance values is read this much finer, so its grain comes out at that size
+  const MOTTLE     = [9.0, 0.045, 2.2, 0.03];   // faint clouding of the tone: two sizes (mm) and strengths
+  const PIT_SHADE  = 0.10;               // how much darker a pit sits
+  const START      = [22, 30, -14];      // the pose it is first seen in (degrees)
+  const VIEW_MM    = 300;                // viewing distance for perspective, in mm
+  const MM_TOUCH   = 6.04;               // screen points per mm on a phone (iPhone 16 Pro)
+  const MM_DESK    = 3.78;               // screen points per mm on a desktop (96 per inch)
+  const SHARPEST   = 2;                  // picture points per screen point, at most
+  const RINGS = 128, AROUND = 160;       // the shape's triangles
+  const MAP = [2048, 1024];              // the picture of the pits laid over the shape
+
+  // ---------- The egg ----------
+  // Its outline from tip to tip (height, radius in mm): the rings of the model, which is round about its tall axis.
+  const PROFILE = [-27.650,0.000, -27.617,1.171, -27.517,2.338, -27.351,3.497, -27.119,4.645, -26.821,5.778, -26.459,6.891, -26.034,7.982, -25.545,9.048, -24.995,10.084, -24.385,11.088, -23.716,12.057, -22.990,12.988, -22.209,13.879, -21.374,14.728, -20.487,15.532, -19.552,16.289, -18.569,16.998, -17.541,17.658, -16.471,18.267, -15.361,18.823, -14.215,19.328, -13.034,19.779, -11.822,20.176, -10.581,20.519, -9.315,20.808, -8.026,21.043, -6.718,21.225, -5.394,21.353, -4.057,21.427, -2.710,21.450, -1.357,21.421, 0.000,21.341, 1.357,21.211, 2.710,21.032, 4.057,20.806, 5.394,20.533, 6.718,20.215, 8.026,19.852, 9.315,19.447, 10.581,19.001, 11.822,18.515, 13.034,17.990, 14.215,17.429, 15.361,16.832, 16.471,16.201, 17.541,15.538, 18.569,14.845, 19.552,14.122, 20.487,13.373, 21.374,12.598, 22.209,11.798, 22.990,10.977, 23.716,10.135, 24.385,9.274, 24.995,8.395, 25.545,7.502, 26.034,6.594, 26.459,5.674, 26.821,4.745, 27.119,3.806, 27.351,2.861, 27.517,1.910, 27.617,0.956, 27.650,0.000];
+  // Small dents and pits: where (x, y, z in mm), how deep, how wide. Gathered in three places, with a few strays;
+  // fine specks of unlike sizes, a few a little more present than the rest.
+  const PITS = [10.458,13.439,14.408,0.046,0.187, 14.807,5.890,14.060,0.032,0.186, 10.802,0.611,18.345,0.059,0.189, 17.625,7.454,9.488,0.056,0.127, -14.654,-9.810,14.624,0.077,0.332, -15.312,-15.058,11.187,0.095,0.296, -12.884,-12.256,15.350,0.066,0.183, -18.436,-8.853,9.842,0.061,0.154, -5.649,18.869,-13.496,0.104,0.221, -8.709,15.172,-14.523,0.039,0.160, -8.374,20.395,-10.525,0.087,0.214, -5.341,9.064,-18.785,0.027,0.144, -1.022,21.543,-12.400,0.054,0.190, -8.805,19.823,-10.770,0.068,0.230, -4.180,8.929,-19.122,0.025,0.158, 14.945,-1.483,15.353,0.088,0.194, -13.462,-19.276,-9.536,0.111,0.189, 6.548,13.426,16.562,0.039,0.129, -3.036,-9.109,-20.627,0.055,0.226, -7.938,-12.443,18.336,0.035,0.180, -7.666,19.404,11.994,0.066,0.206];
+
+  // A smooth curve through the rings, walked at an even pace from the lower tip (0) to the upper (1)
+  const curve = (function () {
+    const n = PROFILE.length / 2, at = i => i < 0 ? [2 * PROFILE[0] - PROFILE[2], 2 * PROFILE[1] - PROFILE[3]]
+      : i >= n ? [2 * PROFILE[2 * n - 2] - PROFILE[2 * n - 4], 2 * PROFILE[2 * n - 1] - PROFILE[2 * n - 3]] : [PROFILE[2 * i], PROFILE[2 * i + 1]];
+    const ys = [], rs = [], far = [0];
+    for (let i = 0; i < n - 1; i++) {
+      const a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
+      for (let k = 0; k < 40; k++) {
+        const t = k / 40, t2 = t * t, t3 = t2 * t;
+        ys.push(0.5 * (2 * b[0] + (c[0] - a[0]) * t + (2 * a[0] - 5 * b[0] + 4 * c[0] - d[0]) * t2 + (3 * b[0] - a[0] - 3 * c[0] + d[0]) * t3));
+        rs.push(Math.max(0, 0.5 * (2 * b[1] + (c[1] - a[1]) * t + (2 * a[1] - 5 * b[1] + 4 * c[1] - d[1]) * t2 + (3 * b[1] - a[1] - 3 * c[1] + d[1]) * t3)));
+      }
+    }
+    ys.push(PROFILE[2 * n - 2]); rs.push(0); rs[0] = 0;
+    for (let i = 1; i < ys.length; i++) far.push(far[i - 1] + Math.hypot(ys[i] - ys[i - 1], rs[i] - rs[i - 1]));
+    const whole = far[far.length - 1];
+    let j = 0;
+    // s must not go backward between calls by much: the search starts where the last one ended
+    return function (s) {
+      const want = Math.min(1, Math.max(0, s)) * whole;
+      while (j > 0 && far[j] > want) j--;
+      while (j < far.length - 2 && far[j + 1] < want) j++;
+      const t = (want - far[j]) / (far[j + 1] - far[j] || 1), dy = ys[j + 1] - ys[j], dr = rs[j + 1] - rs[j], l = Math.hypot(dy, dr) || 1;
+      return { y: ys[j] + dy * t, r: rs[j] + dr * t, out: dy / l, up: -dr / l };   // out, up: the smooth shell's facing, away from the axis and along it
+    };
+  })();
+
+  // A cloudy pattern in space: the same value at the same place, every time
+  function hash(x, y, z, seed) {
+    let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483647) + Math.imul(seed, 1274126177)) >>> 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0; n = (n ^ (n >>> 16)) >>> 0;
+    return (n & 0xFFFFFF) / 0x1000000;
+  }
+  function cloudy(x, y, z, size, seed) {
+    x /= size; y /= size; z /= size;
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    let fx = x - ix, fy = y - iy, fz = z - iz;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    const c = (a, b, d) => hash(ix + a, iy + b, iz + d, seed);
+    const x00 = c(0, 0, 0) * (1 - fx) + c(1, 0, 0) * fx, x10 = c(0, 1, 0) * (1 - fx) + c(1, 1, 0) * fx;
+    const x01 = c(0, 0, 1) * (1 - fx) + c(1, 0, 1) * fx, x11 = c(0, 1, 1) * (1 - fx) + c(1, 1, 1) * fx;
+    return (x00 * (1 - fy) + x10 * fy) * (1 - fz) + (x01 * (1 - fy) + x11 * fy) * fz;
+  }
+  // The broad unevenness at a place on the smooth shell, in mm outward. It dies away at the two tips, where the shell closes.
+  function uneven(x, y, z) {
+    const calm = Math.min(1, Math.hypot(x, z) / 2), k = calm * calm * (3 - 2 * calm);
+    return k * ((cloudy(x, y, z, UNEVEN[0], 1) - 0.5) * UNEVEN[1] + (cloudy(x, y, z, UNEVEN[2], 2) - 0.5) * UNEVEN[3]);
+  }
+
+  // The shape: every corner pushed out or in by the unevenness, with the facing that goes with it
+  function shape() {
+    const count = (RINGS + 1) * (AROUND + 1), corners = new Float32Array(count * 8), order = new Uint16Array(RINGS * AROUND * 6);
+    const place = (s, f) => {
+      const c = curve(s), cf = Math.cos(f), sf = Math.sin(f), x = c.r * cf, z = c.r * sf, h = uneven(x, c.y, z);
+      return [x + cf * h, c.y, z + sf * h];
+    };
+    let o = 0;
+    for (let i = 0; i <= RINGS; i++) {
+      const s = i / RINGS, base = curve(s), smooth = [base.out, base.up];
+      for (let k = 0; k <= AROUND; k++) {
+        const f = k / AROUND * Math.PI * 2, p = place(s, f);
+        let n;
+        if (i === 0 || i === RINGS) n = [0, i === 0 ? -1 : 1, 0];
+        else {
+          const ds = 0.25 / RINGS, df = 0.25 / AROUND * Math.PI * 2;
+          const a = place(s - ds, f), b = place(s + ds, f), c = place(s, f - df), d = place(s, f + df);
+          const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - c[0], d[1] - c[1], d[2] - c[2]];
+          n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+          const l = Math.hypot(n[0], n[1], n[2]) || 1; n = [n[0] / l, n[1] / l, n[2] / l];
+          if (n[0] * Math.cos(f) * smooth[0] + n[1] * smooth[1] + n[2] * Math.sin(f) * smooth[0] < 0) n = [-n[0], -n[1], -n[2]];
+        }
+        corners.set([p[0], p[1], p[2], n[0], n[1], n[2], k / AROUND, s], o); o += 8;
+      }
+    }
+    o = 0;
+    for (let i = 0; i < RINGS; i++) for (let k = 0; k < AROUND; k++) {
+      const a = i * (AROUND + 1) + k, b = a + 1, c = a + AROUND + 1, d = c + 1;
+      order.set([a, c, b, b, c, d], o); o += 6;
+    }
+    return { corners, order };
+  }
+
+  // The picture of the pits: for every place on the shell, how the pits tip its facing (red, green, blue)
+  // and how much darker the place sits (the fourth), with the faint clouding of the tone.
+  function pitsPicture() {
+    const [W, H] = MAP, depth = new Float32Array(W * H), reached = new Uint8Array(W * H), out = new Uint8Array(W * H * 4);
+    const R = new Float32Array(H), calm = new Float32Array(H), rowY = new Float32Array(H), rowOut = new Float32Array(H), rowUp = new Float32Array(H);
+    for (let j = 0; j < H; j++) {
+      const c = curve(j / (H - 1)); rowY[j] = c.y; R[j] = c.r; rowOut[j] = c.out; rowUp[j] = c.up;
+      const q = Math.min(1, c.r / 2); calm[j] = q * q * (3 - 2 * q);
+    }
+    // the broad unevenness and the clouding of the tone are smooth: worked out on coarser grids and read between
+    const grid = (w, h, value) => {
+      const g = new Float32Array(w * h);
+      for (let j = 0; j < h; j++) { const c = curve(j / (h - 1));
+        for (let i = 0; i < w; i++) { const f = i / (w - 1) * Math.PI * 2; g[j * w + i] = value(c.r * Math.cos(f), c.y, c.r * Math.sin(f)); } }
+      return (i, j) => {
+        const u = i / W * (w - 1), v = j / (H - 1) * (h - 1), iu = Math.min(w - 2, Math.floor(u)), iv = Math.min(h - 2, Math.floor(v)), fu = u - iu, fv = v - iv, q = iv * w + iu;
+        return (g[q] * (1 - fu) + g[q + 1] * fu) * (1 - fv) + (g[q + w] * (1 - fu) + g[q + w + 1] * fu) * fv;
+      };
+    };
+    const broad = grid(257, 129, uneven);
+    const clouded = grid(513, 257, (x, y, z) => 1 + MOTTLE[1] * (cloudy(x, y, z, MOTTLE[0], 8) - 0.5) + MOTTLE[3] * (cloudy(x, y, z, MOTTLE[2], 9) - 0.5));
+    // each pit, only where it reaches. Twice over: the second time each place is measured where the dented shell really lies.
+    for (let pass = 0; pass < 2; pass++) {
+      const next = new Float32Array(W * H);
+      for (let p = 0; p < PITS.length; p += 5) {
+        const cx = PITS[p], cy = PITS[p + 1], cz = PITS[p + 2], deep = PITS[p + 3], wide = PITS[p + 4], reach = 3.4 * wide + 0.6;
+        const cf = Math.atan2(cz, cx);
+        for (let j = 0; j < H; j++) {
+          if (Math.abs(rowY[j] - cy) > reach) continue;
+          const span = R[j] > 0.05 ? Math.min(Math.PI, reach / R[j]) : Math.PI, i0 = Math.floor((cf - span) / (2 * Math.PI) * W), i1 = Math.ceil((cf + span) / (2 * Math.PI) * W);
+          for (let ii = i0; ii <= i1; ii++) {
+            const i = ((ii % W) + W) % W, f = i / W * Math.PI * 2, q = j * W + i;
+            const shift = pass ? (broad(i, j) - depth[q]) * calm[j] : 0, r = R[j] + shift;
+            const dx = r * Math.cos(f) - cx, dy = rowY[j] - cy, dz = r * Math.sin(f) - cz;
+            next[q] += deep * Math.exp(-(dx * dx + dy * dy + dz * dz) / (2 * wide * wide));
+            reached[q] = 1;
+          }
+        }
+      }
+      depth.set(next);
+    }
+    // where the shell lies with its pits, and where it would lie without: the difference in facing is what the picture keeps
+    const lies = (i, j, withPits) => {
+      i = (i + W) % W; const f = i / W * Math.PI * 2, q = j * W + i, r = R[j] + (broad(i, j) - (withPits ? depth[q] : 0)) * calm[j];
+      return [r * Math.cos(f), rowY[j], r * Math.sin(f)];
+    };
+    const facing = (i, j, withPits) => {
+      const f = i / W * Math.PI * 2, a = lies(i, j - 1, withPits), b = lies(i, j + 1, withPits), c = lies(i - 1, j, withPits), d = lies(i + 1, j, withPits);
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - c[0], vy = d[1] - c[1], vz = d[2] - c[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
+      const side = (nx * Math.cos(f) * rowOut[j] + ny * rowUp[j] + nz * Math.sin(f) * rowOut[j]) < 0 ? -1 : 1;
+      return [side * nx / l, side * ny / l, side * nz / l];
+    };
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const q = j * W + i;
+      let tip = [0, 0, 0];
+      if (reached[q] && j > 0 && j < H - 1 && R[j] >= 0.3) { const a = facing(i, j, true), b = facing(i, j, false); tip = [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+      for (let k = 0; k < 3; k++) out[q * 4 + k] = Math.max(0, Math.min(255, Math.round(tip[k] * 1.2 * 255 + 128)));
+      out[q * 4 + 3] = Math.max(0, Math.min(255, Math.round(clouded(i, j) * (1 - Math.min(1, depth[q] / 0.2) * PIT_SHADE) / 1.25 * 255)));
+    }
+    return out;
+  }
+
+  // The grain: a small square of chance values that repeats, read at the size of the shell's grain
+  function grainPicture() {
+    const out = new Uint8Array(128 * 128 * 4);
+    let n = 20190019;
+    for (let i = 0; i < out.length; i++) { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; out[i] = n >>> 24; }
+    return out;
+  }
+
+  // ---------- Drawing ----------
+  const CORNER = `#version 300 es
+    in vec3 place; in vec3 facing; in vec2 lies;
+    uniform mat3 turned; uniform vec2 half_; uniform float perMm;
+    out vec3 own; out vec3 faces; out vec2 where; out vec3 seen;
+    void main() {
+      vec3 w = turned * place; float away = ${VIEW_MM.toFixed(1)} - w.z;
+      gl_Position = vec4(w.x * perMm * ${VIEW_MM.toFixed(1)} / half_.x, w.y * perMm * ${VIEW_MM.toFixed(1)} / half_.y, -w.z / 60.0 * away, away);
+      own = place; faces = facing; where = lies; seen = w;
+    }`;
+  const three = v => 'vec3(' + v.map(x => x.toFixed(4)).join(', ') + ')';
+  const POINT = `#version 300 es
+    precision highp float;
+    in vec3 own; in vec3 faces; in vec2 where; in vec3 seen;
+    uniform mat3 turned; uniform sampler2D pits; uniform sampler2D grain;
+    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec4 wasFit; uniform vec4 nowFit; uniform float passed;
+    uniform vec3 shell; uniform vec2 shade; uniform vec3 sheenOf; uniform float tight; uniform vec3 rimOf; uniform float rough; uniform float glitter;
+    out vec4 colour;
+    // Where in the mirror a place lies, by its facing: the very middle where it faces the eye, 1 from the middle at
+    // the outline, where it faces sideways. Every facing has its place; none is left out.
+    vec2 placed(vec3 facing, vec3 eye, vec3 across, vec3 up) { vec3 p = facing - dot(facing, eye) * eye; return vec2(dot(p, across), dot(p, up)); }
+    // The curved mirror's way with it: the middle swells, the edge is squeezed, and the outline stays the outline
+    vec2 bent(vec2 p) { return p * ${BEND.toFixed(3)} / (1.0 + ${(BEND - 1).toFixed(3)} * length(p)); }
+    // What the egg shows there. With no picture, the pale stillness. With the picture of the camera facing the
+    // viewer, the mirror: the picture read as fine as the egg shows it there and a breath softer. With the picture
+    // of the camera facing away, the room is behind the egg and the egg shows none of it: it wears its finish,
+    // and only dims as the room dims.
+    vec3 shown(sampler2D picture, vec4 fit, vec2 at, float spread, vec3 quiet, vec3 polish, vec3 finish) {
+      if (fit.z <= 0.0) return quiet;
+      if (fit.w > 0.5) {
+        float room = dot(textureLod(picture, vec2(0.5), 99.0).rgb, vec3(0.299, 0.587, 0.114));   // the room's light, as one value
+        return finish * mix(1.0, min(room / ${ROOM_LIGHT[1].toFixed(3)}, 1.0), ${ROOM_LIGHT[0].toFixed(3)});
+      }
+      return textureLod(picture, 0.5 + at * fit.xy, clamp(spread + log2(fit.z) + ${SOFTER.toFixed(2)}, 0.0, ${COARSEST.toFixed(1)})).rgb * polish;
+    }
+    void main() {
+      vec3 smooth_ = normalize(faces);
+      vec4 pit = texture(pits, where);
+      vec3 n = smooth_ + (pit.rgb - 128.0 / 255.0) / 1.2;
+      // the fine grain, read on the three flat sides and blended by which way the shell faces
+      vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0), share = pow(abs(smooth_), vec3(8.0)); share /= share.x + share.y + share.z;
+      vec4 g = texture(grain, q.yz) * share.x + texture(grain, q.zx) * share.y + texture(grain, q.xy) * share.z;
+      vec3 dented = n;
+      n = normalize(dented + ${(GRAIN[1] * 0.92 * POLISH).toFixed(4)} * (g.rgb - 0.5));   // what is left of the grain under the mirror's polish
+      // the finish, for when the room is behind the egg: a soft light from one side, a broad satin sheen with no
+      // shape of a lamp in it, a little light caught at the edge, the grain at its full roughness
+      vec3 nf = turned * normalize(dented + ${(GRAIN[1] * 0.92).toFixed(4)} * rough * (g.rgb - 0.5)), lamp = normalize(${three(LAMP)}), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
+      float lit = pow(clamp(dot(nf, lamp) * 0.5 + 0.5, 0.0, 1.0), 1.25);
+      float sheen = pow(clamp(dot(reflect(ray, nf), lamp) * 0.5 + 0.5, 0.0, 1.0), tight);
+      float caught = pow(1.0 - clamp(-dot(ray, nf), 0.0, 1.0), 3.0);
+      float tone = (shade.x + shade.y * lit) * pit.a * 1.25 * (1.0 + 0.02 * (g.g - 0.5));
+      vec3 finish = clamp(shell * mix(${three(WARM)}, ${three(COOL)}, lit) * tone + sheenOf * sheen * (0.85 + glitter * (g.a - 0.5)) + rimOf * caught, 0.0, 1.0);
+      // where in the mirror each place lies: the part of the picture its facing sends the eye to
+      vec3 eye = normalize(vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}) - seen);
+      vec3 across = normalize(vec3(1.0, 0.0, 0.0) - eye.x * eye), up = cross(eye, across);
+      vec2 plain = placed(normalize(turned * smooth_), eye, across, up), even = bent(plain);   // the shell without its pits and grain
+      vec2 at = bent(placed(normalize(turned * n), eye, across, up));                          // and with them
+      float spread = 0.5 * log2(max(dot(dFdx(even), dFdx(even)), dot(dFdy(even), dFdy(even))) + 1e-12);   // how much of the picture one point of the screen takes in there
+      vec3 quiet = mix(${three(QUIET.middle)}, ${three(QUIET.edge)}, smoothstep(${QUIET.from.toFixed(2)}, 1.0, length(at))) * (1.0 + ${QUIET.lean.toFixed(3)} * at.y);
+      // the mirror's own tone: the silver's polish, the egg's edge a little darker so it stands on the white, the pits a little darker
+      vec3 polish = ${three(SILVER)} * mix(1.0, ${RIM[1].toFixed(3)}, smoothstep(${RIM[0].toFixed(3)}, 1.0, length(plain))) * (0.9 + 0.1 * pit.a * 1.25);
+      vec3 c = mix(shown(wasPic, wasFit, at, spread, quiet * polish, polish, finish), shown(nowPic, nowFit, at, spread, quiet * polish, polish, finish), passed);
+      colour = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`;
+  // The room behind the egg: the picture of the camera facing away, as it comes, filling the page
+  const ROOM_CORNER = `#version 300 es
+    void main() { gl_Position = vec4(float((gl_VertexID << 1) & 2) * 2.0 - 1.0, float(gl_VertexID & 2) * 2.0 - 1.0, 0.0, 1.0); }`;
+  const ROOM_POINT = `#version 300 es
+    precision highp float;
+    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec3 wasLie; uniform vec3 nowLie; uniform vec2 middle; uniform float passed;
+    out vec4 colour;
+    void main() {
+      vec2 from = gl_FragCoord.xy - middle;
+      vec3 was = mix(${three(PAGE)}, texture(wasPic, 0.5 + from * wasLie.xy, -0.5).rgb, wasLie.z);
+      vec3 now_ = mix(${three(PAGE)}, texture(nowPic, 0.5 + from * nowLie.xy, -0.5).rgb, nowLie.z);
+      colour = vec4(mix(was, now_, passed), 1.0);
+    }`;
+
+  const canvas = document.getElementById('egg');
+  const made = { shape: shape(), pits: pitsPicture(), grain: grainPicture() };   // kept, so the drawing can be set up again if the device drops it
+  let gl = null, egg = null, room = null, camera = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
+
+  function setUp() {
+    gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
+    if (!gl) return false;
+    const part = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const whole = (corner, point, names) => {
+      const program = gl.createProgram();
+      gl.attachShader(program, part(gl.VERTEX_SHADER, corner)); gl.attachShader(program, part(gl.FRAGMENT_SHADER, point));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+      const parts = { program, list: gl.createVertexArray() };
+      for (const name of names) parts[name] = gl.getUniformLocation(program, name);
+      return parts;
+    };
+    room = whole(ROOM_CORNER, ROOM_POINT, ['wasPic', 'nowPic', 'wasLie', 'nowLie', 'middle', 'passed']);
+    egg = whole(CORNER, POINT, ['turned', 'half_', 'perMm', 'pits', 'grain', 'wasPic', 'nowPic', 'wasFit', 'nowFit', 'passed', 'shell', 'shade', 'sheenOf', 'tight', 'rimOf', 'rough', 'glitter']);
+    gl.bindVertexArray(egg.list);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.shape.corners, gl.STATIC_DRAW);
+    [['place', 3, 0], ['facing', 3, 12], ['lies', 2, 24]].forEach(([name, size, from]) => {
+      const at = gl.getAttribLocation(egg.program, name); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, 32, from); });
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, made.shape.order, gl.STATIC_DRAW);
+    const picture = (unit, w, h, data, wrapDown) => {
+      gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapDown);
+    };
+    picture(0, MAP[0], MAP[1], made.pits, gl.CLAMP_TO_EDGE); picture(1, 128, 128, made.grain, gl.REPEAT);
+    gl.useProgram(egg.program); gl.uniform1i(egg.pits, 0); gl.uniform1i(egg.grain, 1);
+    // the camera's two pictures sit beside the egg's own two
+    if (camera) camera.restore(gl); else camera = Camera.start(gl, [2, 3]);
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+    gl.clearColor(PAGE[0], PAGE[1], PAGE[2], 1);
+    fresh = true;
+    return true;
+  }
+
+  function fit() {
+    const sharp = Math.min(window.devicePixelRatio || 1, SHARPEST);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * sharp); canvas.height = Math.round(H * sharp);
+    perMm = Math.min(matchMedia('(pointer: coarse)').matches ? MM_TOUCH : MM_DESK, 0.95 * H / 55.3, 0.95 * W / 55.3);   // life size, never larger than the screen allows
+    fresh = true;
+  }
+
+  // How far the picture shown now has taken over from the one before it: 0 not at all, 1 wholly
+  function passing(now) {
+    if (!camera.changedAt) return 1;
+    return Math.min(1, Math.max(0, (now - camera.changedAt) / (camera.picture && camera.last ? PASS_MS : ARRIVE_MS)));
+  }
+
+  function draw(now) {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const t = passing(now), passed = t * t * (3 - 2 * t), nowPic = camera.picture, wasPic = passed < 1 ? camera.last : null;
+    const unit = p => p ? p.unit : 2, away = p => !!p && p.facing === 'environment';
+    // behind the egg: the white page, or the room as the camera facing away sees it, fitted to fill the page
+    if (away(nowPic) || away(wasPic)) {
+      const lie = p => { if (!away(p)) return [0, 0, 0]; const s = Math.max(canvas.width / p.size[0], canvas.height / p.size[1]); return [1 / (s * p.size[0]), -1 / (s * p.size[1]), 1]; };
+      gl.useProgram(room.program); gl.bindVertexArray(room.list); gl.disable(gl.DEPTH_TEST);
+      gl.uniform1i(room.wasPic, unit(wasPic)); gl.uniform1i(room.nowPic, unit(nowPic));
+      gl.uniform3fv(room.wasLie, lie(wasPic)); gl.uniform3fv(room.nowLie, lie(nowPic));
+      gl.uniform2f(room.middle, canvas.width / 2, canvas.height / 2); gl.uniform1f(room.passed, passed);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.DEPTH_TEST);
+    }
+    // the egg: the largest round of the picture that fits in it is laid over the egg, the egg's outline at the round's rim.
+    // The picture of the camera facing the viewer is turned left to right, as a mirror shows it; that of the camera
+    // facing away is not shown in the egg at all: there the egg wears its finish.
+    const fits = p => { if (!p) return [0, 0, 0, 0]; const s = REACH * Math.min(p.size[0], p.size[1]) / 2; return [(p.mirrored ? -s : s) / p.size[0], -s / p.size[1], s, away(p) ? 1 : 0]; };
+    gl.useProgram(egg.program); gl.bindVertexArray(egg.list);
+    gl.uniformMatrix3fv(egg.turned, true, turning.matrix());
+    gl.uniform2f(egg.half_, W / 2, H / 2); gl.uniform1f(egg.perMm, perMm * close);
+    gl.uniform1i(egg.wasPic, unit(wasPic)); gl.uniform1i(egg.nowPic, unit(nowPic));
+    gl.uniform4fv(egg.wasFit, fits(wasPic)); gl.uniform4fv(egg.nowFit, fits(nowPic)); gl.uniform1f(egg.passed, passed);
+    const f = finishNow();
+    gl.uniform3fv(egg.shell, f.shell); gl.uniform2fv(egg.shade, f.shade); gl.uniform3fv(egg.sheenOf, f.sheen); gl.uniform1f(egg.tight, f.tight);
+    gl.uniform3fv(egg.rimOf, f.rim); gl.uniform1f(egg.rough, f.rough); gl.uniform1f(egg.glitter, f.glitter);
+    gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
+    drawn.push(now);
+  }
+
+  // ---------- The camera, the pinch and the long hold ----------
+  // The first finger to lift anywhere asks for the camera facing the viewer. A no leaves the egg as it is.
+  // Two fingers bring the egg closer. A finger resting on the egg steps on: from the mirror on the white page
+  // (the camera facing the viewer) to the first finish in front of the room (the camera facing away), to the
+  // next finish, and back to the mirror.
+  // These listen before the turning does, so a finger that is not turning the egg can be kept from it.
+  let close = 1, pinch = null;            // how many times life size it is seen at; the pinch under way
+  let hold = null, fading = false, refused = false;
+  let finish = 0, fadeFrom = null, fadeAt = 0;   // the finish worn in front of the room, and the one it is passing from
+  const fingers = new Map();              // each finger down: where it is, where it began, whether the turning is kept from it
+
+  function ask() {
+    if (refused || camera.busy || camera.picture) return;
+    camera.to(FIRST).then(shown => { if (!shown) refused = true; });
+  }
+  const blend = (a, b, t) => Array.isArray(a) ? a.map((v, i) => v + (b[i] - v) * t) : a + (b - a) * t;
+  function finishNow() {
+    const to = FINISHES[finish];
+    if (!fadeFrom) return to;
+    const t = Math.min(1, (performance.now() - fadeAt) / FINISH_MS), e = t * t * (3 - 2 * t), now = {};
+    for (const key in to) now[key] = blend(fadeFrom[key], to[key], e);
+    if (t >= 1) fadeFrom = null;
+    return now;
+  }
+  function stepOn() {
+    if (camera.busy || !camera.picture || fading) return;
+    if (camera.picture.facing === 'user') { finish = 0; fadeFrom = null; camera.to('environment'); }
+    else if (finish < FINISHES.length - 1) { fadeFrom = finishNow(); fadeAt = performance.now(); finish++; fresh = true; }
+    else camera.to('user');
+  }
+
+  // Is this place on the screen on the egg? A straight look through the egg in its present pose.
+  const heights = [], widths = [];
+  for (let i = 0; i <= 200; i++) { const c = curve(i / 200); heights.push(c.y); widths.push(c.r); }
+  function widthAt(y) {
+    if (y <= heights[0] || y >= heights[200]) return -1;
+    let a = 0, b = 200; while (b - a > 1) { const m = (a + b) >> 1; if (heights[m] > y) b = m; else a = m; }
+    return widths[a] + (widths[b] - widths[a]) * (y - heights[a]) / (heights[b] - heights[a] || 1);
+  }
+  function onEgg(x, y) {
+    const m = turning.matrix(), wx = (x - W / 2) / (perMm * close), wy = -(y - H / 2) / (perMm * close);
+    for (let t = -30; t <= 30; t += 1) {
+      const px = m[0] * wx + m[3] * wy + m[6] * t, py = m[1] * wx + m[4] * wy + m[7] * t, pz = m[2] * wx + m[5] * wy + m[8] * t;
+      if (Math.hypot(px, pz) < widthAt(py) + 0.8) return true;
+    }
+    return false;
+  }
+  const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  const noHold = () => { if (hold !== null) { clearTimeout(hold); hold = null; } };
+  function fingerDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const on = onEgg(e.clientX, e.clientY);
+    const kept = fingers.size === 0 ? !on : [...fingers.values()].some(f => f.kept);   // once one finger is kept from the turning, so are those that join it
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, kept, on });
+    if (kept) { e.stopImmediatePropagation(); e.preventDefault(); if (canvas.setPointerCapture) try { canvas.setPointerCapture(e.pointerId); } catch (error) {} }
+    noHold();
+    if (fingers.size === 1) { if (on) hold = setTimeout(() => { hold = null; stepOn(); }, HOLD_MS); }
+    else if (fingers.size === 2) pinch = { spread: spread(), close };
+  }
+  function fingerMoved(e) {
+    const f = fingers.get(e.pointerId); if (!f) return;
+    f.x = e.clientX; f.y = e.clientY;
+    if (f.kept) { e.stopImmediatePropagation(); e.preventDefault(); }
+    if (fingers.size === 1) { if (f.on && Math.hypot(f.x - f.x0, f.y - f.y0) > HOLD_STILL) noHold(); }
+    else if (fingers.size === 2 && pinch) { close = Math.min(CLOSEST, Math.max(1, pinch.close * spread() / pinch.spread)); fresh = true; }
+  }
+  function fingerUp(e) {
+    const f = fingers.get(e.pointerId); if (!f) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (f.kept) { e.stopImmediatePropagation(); e.preventDefault(); }
+    fingers.delete(e.pointerId); noHold();
+    if (fingers.size < 2) pinch = null;
+    if (e.type === 'pointerup') { camera.touched(); ask(); }
+  }
+  canvas.addEventListener('pointerdown', fingerDown); canvas.addEventListener('pointermove', fingerMoved);
+  canvas.addEventListener('pointerup', fingerUp); canvas.addEventListener('pointercancel', fingerUp);
+
+  // ---------- Turning by hand ----------
+  // The viewer turns the egg any way round; the egg never moves by itself. Only what it mirrors does.
+  const turning = Turning.start(canvas, { radius: () => 28 * perMm * close });
+  (function () {
+    const d = Math.PI / 180, about = Turning.about, times = Turning.times;
+    turning.set(times(about([0, 0, START[2] * d]), times(about([START[0] * d, 0, 0]), about([0, START[1] * d, 0]))));
+  })();
+
+  // ---------- The readout ----------
+  // With ?readout in the address, a few lines at the top say what the camera gives and how fast pictures are drawn.
+  const readout = /[?&]readout\b/.test(location.search) ? document.body.appendChild(document.createElement('pre')) : null;
+  if (readout) Object.assign(readout.style, { position: 'fixed', left: '8px', top: 'calc(env(safe-area-inset-top, 0px) + 8px)', margin: '0', padding: '4px 6px',
+    font: '11px/1.4 ui-monospace, Menlo, monospace', color: '#000', background: 'rgba(255, 255, 255, 0.8)', pointerEvents: 'none', whiteSpace: 'pre' });
+  let drawn = [], told = 0;
+  function tell(now) {
+    while (drawn.length && now - drawn[0] > 1000) drawn.shift();
+    if (!readout || now - told < 500) return;
+    told = now;
+    const r = camera.report(), named = { user: 'facing the viewer', environment: 'facing away' };
+    readout.textContent = [
+      'camera   ' + (r.facing ? named[r.facing] : 'none') + (r.busy ? ', being asked for' : '') + (r.waits ? ', waiting for a finger to lift' : ''),
+      'picture  ' + (r.size ? r.size[0] + ' x ' + r.size[1] + ', ' + r.pace + ' a second' : 'none'),
+      'lens     ' + (r.lens || 'none') + (r.given ? ' (' + r.given[0] + ' x ' + r.given[1] + ', ' + Math.round(r.given[2]) + ' a second)' : ''),
+      'drawing  ' + drawn.length + ' a second, ' + canvas.width + ' x ' + canvas.height,
+      'note     ' + (r.why || 'none') + (refused ? ', not asking again' : '')
+    ].join('\n');
+  }
+
+  // ---------- The loop ----------
+  // A picture is drawn only when something has changed: the egg is being turned or brought closer, the camera
+  // has a new picture, or one picture or finish is passing into another. With no camera and no finger, nothing is drawn.
+  // The picture's sharpness is fixed; the page never changes it by itself.
+  let lost = false;
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; if (camera) camera.lose(); });
+  canvas.addEventListener('webglcontextrestored', () => { lost = false; setUp(); });
+  window.addEventListener('resize', fit);
+  let before = 0;
+  function frame(now) {
+    const passed = before ? Math.min(0.1, (now - before) / 1000) : 0; before = now;
+    let changed = turning.step(now);
+    if (fingers.size === 0 && close > 1) { close = close - 1 < 2e-3 ? 1 : 1 + (close - 1) * Math.exp(-passed / BACK_EASE); changed = true; }
+    if (camera.step(now)) changed = true;
+    if (passing(now) < 1) { fading = true; changed = true; } else if (fading) { fading = false; changed = true; }
+    if (fadeFrom) changed = true;
+    if (!lost && gl && (changed || fresh)) { fresh = false; draw(now); }
+    tell(now);
+    requestAnimationFrame(frame);
+  }
+  fit();
+  if (setUp()) requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
