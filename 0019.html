@@ -6,191 +6,460 @@
 <title>0019</title>
 <style>
   html, body { margin: 0; height: 100%; background: #FFFFFF; overflow: hidden; }
-  canvas {
-    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
-    touch-action: none; user-select: none; -webkit-user-select: none;
-    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
-  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; -webkit-tap-highlight-color: transparent; }
 </style>
 </head>
 <body>
 <canvas id="egg"></canvas>
 <script>
+// Turning by hand.
+// One finger, or the mouse held down, turns an object any way round, with no limit: the thing under the finger
+// follows it, as if held. Let go while moving and it drifts on and settles. It keeps the pose it is left in.
+// This file knows nothing of what is turned. It listens on one element and hands out a turning; the piece uses
+// that turning as it likes. Two fingers are left alone, for whatever a piece wants them for.
+//
+//   const turning = Turning.start(element, { radius: () => pixels });
+//   each picture:  if (turning.step(now)) ...the pose changed...;  turning.matrix()
+//
+// matrix() gives nine numbers, three rows of three: where a direction fixed on the object now points for the
+// viewer (right, up, toward the viewer). Read by columns it is the same turning undone.
+const Turning = (function () {
+  // ---------- Settings ----------
+  const FOLLOW_S     = 0.05;   // how closely the object follows the finger: it closes two thirds of the gap in this many seconds
+  const DRIFT_S      = 0.60;   // after letting go, the drift loses two thirds of its speed in this many seconds
+  const BRAKE        = 0.40;   // and a steady braking besides (radians a second, each second), so the drift comes to rest and does not creep
+  const FASTEST      = 10.5;   // the fastest drift, in radians a second: a hard flick carries a little under one whole turn
+  const FLICK        = [0.8, 3.0];   // letting go slower than the first leaves no drift, so the object stays where it is put; from the second on, the whole drift
+  const JUDGED_MS    = 100;    // the speed at letting go is judged over the last this many thousandths of a second
+  const STILL_MS     = 80;     // a finger that has rested this long before lifting leaves no drift
+  const ROUND_SHARE  = 0.30;   // with no radius given, the object is taken to reach this share of the element's short side from its middle
+  // ------------------------------
+
+  // The turning about a line (given as a direction whose length is the angle), as three rows of three
+  function about(v) {
+    const a = Math.hypot(v[0], v[1], v[2]);
+    if (a < 1e-9) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const x = v[0] / a, y = v[1] / a, z = v[2] / a, c = Math.cos(a), s = Math.sin(a), t = 1 - c;
+    return [t * x * x + c, t * x * y - s * z, t * x * z + s * y,
+            t * x * y + s * z, t * y * y + c, t * y * z - s * x,
+            t * x * z - s * y, t * y * z + s * x, t * z * z + c];
+  }
+  function times(a, b) {
+    const m = [];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]);
+    return m;
+  }
+  // Small errors gather over thousands of turns; this makes the three rows square to each other again
+  function squared(m) {
+    const unit = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const x = unit([m[0], m[1], m[2]]), z = unit(cross(x, [m[3], m[4], m[5]])), y = cross(z, x);
+    return [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
+  }
+
+  // A turning written down as four numbers, the shortest way that loses nothing, and read back from them
+  function asFour(m) {
+    const sum = m[0] + m[4] + m[8];
+    if (sum > 0) { const s = 0.5 / Math.sqrt(sum + 1); return [(m[7] - m[5]) * s, (m[2] - m[6]) * s, (m[3] - m[1]) * s, 0.25 / s]; }
+    if (m[0] > m[4] && m[0] > m[8]) { const s = 2 * Math.sqrt(1 + m[0] - m[4] - m[8]); return [0.25 * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s]; }
+    if (m[4] > m[8]) { const s = 2 * Math.sqrt(1 + m[4] - m[0] - m[8]); return [(m[1] + m[3]) / s, 0.25 * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s]; }
+    const s = 2 * Math.sqrt(1 + m[8] - m[0] - m[4]);
+    return [(m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25 * s, (m[3] - m[1]) / s];
+  }
+  function fromFour(four) {
+    const l = Math.hypot(four[0], four[1], four[2], four[3]);
+    if (!(l > 0)) return [1, 0, 0, 0, 1, 0, 0, 0, 1];   // four numbers that are no turning: unturned
+    const x = four[0] / l, y = four[1] / l, z = four[2] / l, w = four[3] / l;
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+  }
+
+  function start(element, options) {
+    options = options || {};
+    const radius = () => Math.max(1, options.radius ? options.radius() : ROUND_SHARE * Math.min(element.clientWidth, element.clientHeight));
+    let pose = [1, 0, 0, 0, 1, 0, 0, 0, 1];   // the object's turning so far
+    let owed = [0, 0];        // turning the finger has asked for and the object has not yet made: about the level line, about the upright line
+    let spin = [0, 0];        // the drift after letting go, in radians a second
+    let held = null;          // the finger or mouse button that holds it
+    let down = 0;             // how many are down in all
+    let at = [0, 0], moves = [], last = 0, steps = 0;
+
+    function let_go(drift) {
+      if (drift && moves.length) {
+        const now = performance.now(), recent = moves.filter(m => now - m.t <= JUDGED_MS);
+        if (recent.length && now - recent[recent.length - 1].t <= STILL_MS) {
+          const over = Math.max(now - recent[0].t, 40) / 1000;
+          spin = [recent.reduce((s, m) => s + m.v[0], 0) / over, recent.reduce((s, m) => s + m.v[1], 0) / over];
+          const fast = Math.hypot(spin[0], spin[1]);
+          const u = Math.max(0, Math.min(1, (fast - FLICK[0]) / (FLICK[1] - FLICK[0]))), keep = fast > 0 ? u * u * (3 - 2 * u) * Math.min(fast, FASTEST) / fast : 0;
+          spin = [spin[0] * keep, spin[1] * keep];
+        }
+      }
+      held = null; moves = [];
+    }
+    function pressed(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      down++;
+      if (down > 1) { if (held !== null) let_go(false); return; }   // a second finger: the turning lets go, and leaves the two to the piece
+      held = e.pointerId; at = [e.clientX, e.clientY]; moves = []; spin = [0, 0];   // taking hold stops any drift
+      if (element.setPointerCapture) try { element.setPointerCapture(e.pointerId); } catch (error) {}
+      e.preventDefault();
+    }
+    function moved(e) {
+      if (e.pointerId !== held) return;
+      const r = radius(), v = [(e.clientY - at[1]) / r, (e.clientX - at[0]) / r];   // down tips the near side down; right carries it right
+      at = [e.clientX, e.clientY];
+      owed[0] += v[0]; owed[1] += v[1];
+      moves.push({ t: performance.now(), v });
+      if (moves.length > 40) moves.shift();
+      e.preventDefault();
+    }
+    function lifted(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      down = Math.max(0, down - 1);
+      if (e.pointerId === held) let_go(e.type === 'pointerup');
+    }
+    const heard = [['pointerdown', pressed], ['pointermove', moved], ['pointerup', lifted], ['pointercancel', lifted]];
+    for (const [name, fn] of heard) element.addEventListener(name, fn);
+    // the page must not scroll, zoom or select while a finger turns the object
+    const before = { touchAction: element.style.touchAction, userSelect: element.style.userSelect, webkitUserSelect: element.style.webkitUserSelect, webkitTouchCallout: element.style.webkitTouchCallout };
+    element.style.touchAction = 'none'; element.style.userSelect = 'none'; element.style.webkitUserSelect = 'none'; element.style.webkitTouchCallout = 'none';
+
+    function turn(v) {
+      pose = times(about([v[0], v[1], 0]), pose);
+      if (++steps % 200 === 0) pose = squared(pose);
+    }
+    return {
+      // Call once for each picture, with the time in thousandths of a second. Says whether the pose changed.
+      step(now) {
+        const passed = last ? Math.max(0, (now - last) / 1000) : 0; last = now;
+        let changed = false;
+        if (Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6) {
+          const share = passed > 0 ? 1 - Math.exp(-passed / FOLLOW_S) : 0, v = [owed[0] * share, owed[1] * share];
+          owed = [owed[0] - v[0], owed[1] - v[1]];
+          if (Math.abs(owed[0]) + Math.abs(owed[1]) < 2e-4) { v[0] += owed[0]; v[1] += owed[1]; owed = [0, 0]; }
+          if (v[0] || v[1]) { turn(v); changed = true; }
+        }
+        const fast = Math.hypot(spin[0], spin[1]);
+        if (held === null && fast > 0) {
+          // the drift over the time passed, worked out whole, so a slow device ends where a quick one does
+          const drag = BRAKE * DRIFT_S, rest = DRIFT_S * Math.log((fast + drag) / drag), t = Math.min(passed, rest);
+          const far = (fast + drag) * DRIFT_S * (1 - Math.exp(-t / DRIFT_S)) - drag * t;
+          const now_ = passed >= rest ? 0 : (fast + drag) * Math.exp(-t / DRIFT_S) - drag;
+          if (far > 0) { turn([spin[0] / fast * far, spin[1] / fast * far]); changed = true; }
+          spin = [spin[0] / fast * now_, spin[1] / fast * now_];
+        }
+        return changed;
+      },
+      matrix() { return pose; },
+      held() { return held !== null; },
+      // What it is doing now: 'drag' while a finger holds it, 'drift' while it still moves after one, 'idle' at rest
+      doing() { return held !== null ? 'drag' : Math.hypot(spin[0], spin[1]) > 0 || Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6 ? 'drift' : 'idle'; },
+      // Turns it at once: down by one angle, then right by another (in radians). For a piece that sets a pose.
+      turnBy(down_, right) { pose = times(about([0, right, 0]), times(about([down_, 0, 0]), pose)); },
+      // Sets the pose outright, from nine numbers as matrix() gives them
+      set(m) { pose = squared(m); owed = [0, 0]; spin = [0, 0]; },
+      stop() {
+        for (const [name, fn] of heard) element.removeEventListener(name, fn);
+        Object.assign(element.style, before);
+      }
+    };
+  }
+
+  return { start: start, about: about, times: times, asFour: asFour, fromFour: fromFour };
+})();
+
 (function () {
   // ---------- Settings ----------
-  const BACKGROUND   = '#FFFFFF';
-  const LINE         = '0, 0, 0';       // line colour (r, g, b)
-  const NEAR_ALPHA   = 1.0;             // lines on the side facing the viewer
-  const FAR_ALPHA    = 0.16;            // lines on the far side, seen through the egg
-  const NEAR_WIDTH   = 1.3;             // line width in screen points
-  const FAR_WIDTH    = 1.0;
-  const LONG_LINES   = 32;              // lines from tip to tip (the model has 64)
-  const RING_EVERY   = 8;               // every 8th of the model's 63 rings
-  const TURN_SECONDS = 20;              // one full turn
-  const TILT         = 10;              // degrees: seen slightly from above
-  const VIEW_MM      = 300;             // viewing distance for perspective, in mm
-  const MM_TOUCH     = 6.04;            // screen points per mm on a phone (iPhone 16 Pro)
-  const MM_DESK      = 3.78;            // screen points per mm on a desktop (96 per inch)
-  // ripple: a wave that runs over the egg from the touch and fades
-  const WAVE_SPEED   = 40;              // mm per second
-  const WAVE_LENGTH  = 8;               // mm
-  const WAVE_HEIGHT  = 2.2;             // mm, outward
-  const WAVE_FADE    = 1.3;             // seconds
-  const WAVE_LIFE    = 4.0;             // seconds
-  const MAX_WAVES    = 8;
+  const PAGE       = [1, 1, 1];          // the page behind the egg
+  const SHELL      = [0.80, 0.80, 0.805]; // the silver of the shell
+  const LAMP       = [-0.38, 0.80, 0.46]; // where the soft light comes from (right, up, toward the viewer)
+  const SHADE      = [0.40, 0.50];       // the shell in full shade, and what the light adds
+  const SHEEN      = [0.30, 5.5];        // the silver's satin sheen: strength, and how tightly it gathers
+  const RIM        = 0.03;               // the powder catching light at the edge
+  const WARM       = [1.0, 0.985, 0.965], COOL = [0.985, 0.995, 1.0];   // a breath warmer in the shade, cooler in the light
+  const UNEVEN     = [13.0, 0.55, 6.0, 0.22];   // broad, shallow unevenness: two sizes (mm) and their depths (mm)
+  const GRAIN      = [0.30, 0.10];       // the shell's fine grain: its size (mm) and how far it tips the surface
+  const GRAIN_READ = 0.68;               // the square of chance values is read this much finer, so its grain comes out at that size
+  const MOTTLE     = [9.0, 0.045, 2.2, 0.03];   // faint clouding of the tone: two sizes (mm) and strengths
+  const PIT_SHADE  = 0.10;               // how much darker a pit sits
+  const START      = [22, 30, -14];      // the pose it is first seen in (degrees)
+  const VIEW_MM    = 300;                // viewing distance for perspective, in mm
+  const MM_TOUCH   = 6.04;               // screen points per mm on a phone (iPhone 16 Pro)
+  const MM_DESK    = 3.78;               // screen points per mm on a desktop (96 per inch)
+  const SHARPEST   = 2;                  // picture points per screen point, at most
+  const RINGS = 128, AROUND = 160;       // the shape's triangles
+  const MAP = [1024, 512];               // the picture of the pits laid over the shape
 
   // ---------- The egg ----------
-  // From 0019.glb ("Egg_v14_Web"): the model is round about its tall axis,
-  // 65 rings (height, radius in mm) of 64 points each, tips at both ends.
+  // Its outline from tip to tip (height, radius in mm): the rings of the model, which is round about its tall axis.
   const PROFILE = [-27.650,0.000, -27.617,1.171, -27.517,2.338, -27.351,3.497, -27.119,4.645, -26.821,5.778, -26.459,6.891, -26.034,7.982, -25.545,9.048, -24.995,10.084, -24.385,11.088, -23.716,12.057, -22.990,12.988, -22.209,13.879, -21.374,14.728, -20.487,15.532, -19.552,16.289, -18.569,16.998, -17.541,17.658, -16.471,18.267, -15.361,18.823, -14.215,19.328, -13.034,19.779, -11.822,20.176, -10.581,20.519, -9.315,20.808, -8.026,21.043, -6.718,21.225, -5.394,21.353, -4.057,21.427, -2.710,21.450, -1.357,21.421, 0.000,21.341, 1.357,21.211, 2.710,21.032, 4.057,20.806, 5.394,20.533, 6.718,20.215, 8.026,19.852, 9.315,19.447, 10.581,19.001, 11.822,18.515, 13.034,17.990, 14.215,17.429, 15.361,16.832, 16.471,16.201, 17.541,15.538, 18.569,14.845, 19.552,14.122, 20.487,13.373, 21.374,12.598, 22.209,11.798, 22.990,10.977, 23.716,10.135, 24.385,9.274, 24.995,8.395, 25.545,7.502, 26.034,6.594, 26.459,5.674, 26.821,4.745, 27.119,3.806, 27.351,2.861, 27.517,1.910, 27.617,0.956, 27.650,0.000];
-  const RINGS = PROFILE.length / 2, AROUND = 64;
+  // Small dents and pits: where (x, y, z in mm), how deep, how wide. Gathered in three places, with a few strays.
+  const PITS = [10.458,13.439,14.408,0.074,0.374, 14.807,5.890,14.060,0.087,0.774, 10.802,0.611,18.345,0.136,0.631, 17.625,7.454,9.488,0.172,0.635, -14.654,-9.810,14.624,0.141,0.790, -15.312,-15.058,11.187,0.133,0.477, -12.884,-12.256,15.350,0.174,0.734, -18.436,-8.853,9.842,0.106,0.342, -5.649,18.869,-13.496,0.158,0.401, -8.709,15.172,-14.523,0.074,0.400, -8.374,20.395,-10.525,0.188,0.649, -5.341,9.064,-18.785,0.091,0.798, -1.022,21.543,-12.400,0.077,0.317, -8.805,19.823,-10.770,0.110,0.459, -4.180,8.929,-19.122,0.073,0.720, 14.945,-1.483,15.353,0.134,0.352, -13.462,-19.276,-9.536,0.150,0.290, 6.548,13.426,16.562,0.069,0.287, -3.036,-9.109,-20.627,0.109,0.596, -7.938,-12.443,18.336,0.086,0.642, -7.666,19.404,11.994,0.104,0.396];
 
-  // Every point of the model with its outward direction, in the egg's own frame.
-  const N = RINGS * AROUND;
-  const px = new Float32Array(N), py = new Float32Array(N), pz = new Float32Array(N);
-  const calm = new Float32Array(N);   // the ripple fades out toward the two tips, where the lines meet
-  const nx = new Float32Array(N), ny = new Float32Array(N), nz = new Float32Array(N);
-  for (let i = 0; i < RINGS; i++) {
-    const y = PROFILE[2 * i], r = PROFILE[2 * i + 1];
-    const a = Math.max(0, i - 1), b = Math.min(RINGS - 1, i + 1);
-    let dy = PROFILE[2 * b] - PROFILE[2 * a], dr = PROFILE[2 * b + 1] - PROFILE[2 * a + 1];
-    let nr = dy, nh = -dr, l = Math.hypot(nr, nh) || 1; nr /= l; nh /= l;
-    if (i === 0) { nr = 0; nh = -1; } else if (i === RINGS - 1) { nr = 0; nh = 1; }
-    for (let k = 0; k < AROUND; k++) {
-      const f = k / AROUND * Math.PI * 2, c = Math.cos(f), s = Math.sin(f), j = i * AROUND + k;
-      px[j] = r * c; py[j] = y; pz[j] = r * s; calm[j] = Math.min(1, r / 10);
-      nx[j] = nr * c; ny[j] = nh; nz[j] = nr * s;
-    }
-  }
-
-  // The lines: lists of model points.
-  const lines = [];
-  for (let m = 0; m < LONG_LINES; m++) {
-    const k = m * (AROUND / LONG_LINES), line = [];
-    for (let i = 0; i < RINGS; i++) line.push(i * AROUND + k);
-    lines.push(line);
-  }
-  for (let i = RING_EVERY; i < RINGS - 1; i += RING_EVERY) {
-    const line = [];
-    for (let k = 0; k <= AROUND; k++) line.push(i * AROUND + (k % AROUND));
-    lines.push(line);
-  }
-
-  // ---------- Page ----------
-  const canvas = document.getElementById('egg');
-  const ctx = canvas.getContext('2d');
-  let W = 0, H = 0, ratio = 1, scale = MM_DESK;
-
-  function fit() {
-    ratio = Math.min(window.devicePixelRatio || 1, 3);
-    W = window.innerWidth; H = window.innerHeight;
-    canvas.width = Math.round(W * ratio); canvas.height = Math.round(H * ratio);
-    scale = matchMedia('(pointer: coarse)').matches ? MM_TOUCH : MM_DESK;
-    // never larger than the screen allows
-    scale = Math.min(scale, 0.8 * H / 55.3, 0.8 * W / 42.9);
-  }
-  window.addEventListener('resize', fit);
-  fit();
-
-  // ---------- Placing and moving ----------
-  const sx = new Float32Array(N), sy = new Float32Array(N), face = new Float32Array(N);
-  const waves = [];   // { x, y, z: where it started on the egg, born: time }
-  const tiltC = Math.cos(TILT * Math.PI / 180), tiltS = Math.sin(TILT * Math.PI / 180);
-  let turn = 0;
-
-  function place(now) {
-    const c = Math.cos(turn), s = Math.sin(turn);
-    while (waves.length && now - waves[0].born > WAVE_LIFE) waves.shift();
-    for (let j = 0; j < N; j++) {
-      // ripple: pushed outward by every wave passing this point
-      let push = 0;
-      for (const w of waves) {
-        const age = now - w.born;
-        const d = Math.hypot(px[j] - w.x, py[j] - w.y, pz[j] - w.z);
-        const u = d - WAVE_SPEED * age;
-        if (u > 2 * WAVE_LENGTH || u < -3 * WAVE_LENGTH) continue;
-        push += WAVE_HEIGHT * Math.exp(-age / WAVE_FADE) *
-                Math.exp(-(u * u) / (2.2 * WAVE_LENGTH * WAVE_LENGTH)) *
-                Math.cos(2 * Math.PI * u / WAVE_LENGTH);
+  // A smooth curve through the rings, walked at an even pace from the lower tip (0) to the upper (1)
+  const curve = (function () {
+    const n = PROFILE.length / 2, at = i => i < 0 ? [2 * PROFILE[0] - PROFILE[2], 2 * PROFILE[1] - PROFILE[3]]
+      : i >= n ? [2 * PROFILE[2 * n - 2] - PROFILE[2 * n - 4], 2 * PROFILE[2 * n - 1] - PROFILE[2 * n - 3]] : [PROFILE[2 * i], PROFILE[2 * i + 1]];
+    const ys = [], rs = [], far = [0];
+    for (let i = 0; i < n - 1; i++) {
+      const a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
+      for (let k = 0; k < 40; k++) {
+        const t = k / 40, t2 = t * t, t3 = t2 * t;
+        ys.push(0.5 * (2 * b[0] + (c[0] - a[0]) * t + (2 * a[0] - 5 * b[0] + 4 * c[0] - d[0]) * t2 + (3 * b[0] - a[0] - 3 * c[0] + d[0]) * t3));
+        rs.push(Math.max(0, 0.5 * (2 * b[1] + (c[1] - a[1]) * t + (2 * a[1] - 5 * b[1] + 4 * c[1] - d[1]) * t2 + (3 * b[1] - a[1] - 3 * c[1] + d[1]) * t3)));
       }
-      push = WAVE_HEIGHT * Math.tanh(push / WAVE_HEIGHT) * calm[j];   // waves that meet never pile up past one wave
-      const x0 = px[j] + nx[j] * push, y0 = py[j] + ny[j] * push, z0 = pz[j] + nz[j] * push;
-      // turn about the tall axis, then tilt toward the viewer
-      const x1 = x0 * c + z0 * s, z1 = -x0 * s + z0 * c;
-      const y2 = y0 * tiltC - z1 * tiltS, z2 = y0 * tiltS + z1 * tiltC;
-      const nx1 = nx[j] * c + nz[j] * s, nz1 = -nx[j] * s + nz[j] * c;
-      const ny2 = ny[j] * tiltC - nz1 * tiltS, nz2 = ny[j] * tiltS + nz1 * tiltC;
-      const p = VIEW_MM / (VIEW_MM - z2);
-      sx[j] = W / 2 + x1 * scale * p;
-      sy[j] = H / 2 - y2 * scale * p;
-      // facing the viewer: +1 straight on, -1 the far side
-      const vx = -x1, vy = -y2, vz = VIEW_MM - z2, vl = Math.hypot(vx, vy, vz);
-      face[j] = (nx1 * vx + ny2 * vy + nz2 * vz) / vl;
     }
+    ys.push(PROFILE[2 * n - 2]); rs.push(0); rs[0] = 0;
+    for (let i = 1; i < ys.length; i++) far.push(far[i - 1] + Math.hypot(ys[i] - ys[i - 1], rs[i] - rs[i - 1]));
+    const whole = far[far.length - 1];
+    let j = 0;
+    // s must not go backward between calls by much: the search starts where the last one ended
+    return function (s) {
+      const want = Math.min(1, Math.max(0, s)) * whole;
+      while (j > 0 && far[j] > want) j--;
+      while (j < far.length - 2 && far[j + 1] < want) j++;
+      const t = (want - far[j]) / (far[j + 1] - far[j] || 1), dy = ys[j + 1] - ys[j], dr = rs[j + 1] - rs[j], l = Math.hypot(dy, dr) || 1;
+      return { y: ys[j] + dy * t, r: rs[j] + dr * t, out: dy / l, up: -dr / l };   // out, up: the smooth shell's facing, away from the axis and along it
+    };
+  })();
+
+  // A cloudy pattern in space: the same value at the same place, every time
+  function hash(x, y, z, seed) {
+    let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483647) + Math.imul(seed, 1274126177)) >>> 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0; n = (n ^ (n >>> 16)) >>> 0;
+    return (n & 0xFFFFFF) / 0x1000000;
+  }
+  function cloudy(x, y, z, size, seed) {
+    x /= size; y /= size; z /= size;
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    let fx = x - ix, fy = y - iy, fz = z - iz;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    const c = (a, b, d) => hash(ix + a, iy + b, iz + d, seed);
+    const x00 = c(0, 0, 0) * (1 - fx) + c(1, 0, 0) * fx, x10 = c(0, 1, 0) * (1 - fx) + c(1, 1, 0) * fx;
+    const x01 = c(0, 0, 1) * (1 - fx) + c(1, 0, 1) * fx, x11 = c(0, 1, 1) * (1 - fx) + c(1, 1, 1) * fx;
+    return (x00 * (1 - fy) + x10 * fy) * (1 - fz) + (x01 * (1 - fy) + x11 * fy) * fz;
+  }
+  // The broad unevenness at a place on the smooth shell, in mm outward. It dies away at the two tips, where the shell closes.
+  function uneven(x, y, z) {
+    const calm = Math.min(1, Math.hypot(x, z) / 2), k = calm * calm * (3 - 2 * calm);
+    return k * ((cloudy(x, y, z, UNEVEN[0], 1) - 0.5) * UNEVEN[1] + (cloudy(x, y, z, UNEVEN[2], 2) - 0.5) * UNEVEN[3]);
+  }
+
+  // The shape: every corner pushed out or in by the unevenness, with the facing that goes with it
+  function shape() {
+    const count = (RINGS + 1) * (AROUND + 1), corners = new Float32Array(count * 8), order = new Uint16Array(RINGS * AROUND * 6);
+    const place = (s, f) => {
+      const c = curve(s), cf = Math.cos(f), sf = Math.sin(f), x = c.r * cf, z = c.r * sf, h = uneven(x, c.y, z);
+      return [x + cf * h, c.y, z + sf * h];
+    };
+    let o = 0;
+    for (let i = 0; i <= RINGS; i++) {
+      const s = i / RINGS, base = curve(s), smooth = [base.out, base.up];
+      for (let k = 0; k <= AROUND; k++) {
+        const f = k / AROUND * Math.PI * 2, p = place(s, f);
+        let n;
+        if (i === 0 || i === RINGS) n = [0, i === 0 ? -1 : 1, 0];
+        else {
+          const ds = 0.25 / RINGS, df = 0.25 / AROUND * Math.PI * 2;
+          const a = place(s - ds, f), b = place(s + ds, f), c = place(s, f - df), d = place(s, f + df);
+          const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - c[0], d[1] - c[1], d[2] - c[2]];
+          n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+          const l = Math.hypot(n[0], n[1], n[2]) || 1; n = [n[0] / l, n[1] / l, n[2] / l];
+          if (n[0] * Math.cos(f) * smooth[0] + n[1] * smooth[1] + n[2] * Math.sin(f) * smooth[0] < 0) n = [-n[0], -n[1], -n[2]];
+        }
+        corners.set([p[0], p[1], p[2], n[0], n[1], n[2], k / AROUND, s], o); o += 8;
+      }
+    }
+    o = 0;
+    for (let i = 0; i < RINGS; i++) for (let k = 0; k < AROUND; k++) {
+      const a = i * (AROUND + 1) + k, b = a + 1, c = a + AROUND + 1, d = c + 1;
+      order.set([a, c, b, b, c, d], o); o += 6;
+    }
+    return { corners, order };
+  }
+
+  // The picture of the pits: for every place on the shell, how the pits tip its facing (red, green, blue)
+  // and how much darker the place sits (the fourth), with the faint clouding of the tone.
+  function pitsPicture() {
+    const [W, H] = MAP, depth = new Float32Array(W * H), out = new Uint8Array(W * H * 4);
+    const X = new Float32Array(W * H), Y = new Float32Array(W * H), Z = new Float32Array(W * H), R = new Float32Array(H), calm = new Float32Array(H);
+    const rowY = new Float32Array(H), rowOut = new Float32Array(H), rowUp = new Float32Array(H);
+    for (let j = 0; j < H; j++) {
+      const c = curve(j / (H - 1)); rowY[j] = c.y; R[j] = c.r; rowOut[j] = c.out; rowUp[j] = c.up;
+      const q = Math.min(1, c.r / 2); calm[j] = q * q * (3 - 2 * q);
+    }
+    // the broad unevenness, on a coarser grid (it is smooth), so each pit can sit in the shell as it really lies
+    const CW = 257, CH = 129, coarse = new Float32Array(CW * CH);
+    for (let j = 0; j < CH; j++) {
+      const c = curve(j / (CH - 1));
+      for (let i = 0; i < CW; i++) { const f = i / (CW - 1) * Math.PI * 2; coarse[j * CW + i] = uneven(c.r * Math.cos(f), c.y, c.r * Math.sin(f)); }
+    }
+    const broad = (i, j) => {
+      const u = i / W * (CW - 1), v = j / (H - 1) * (CH - 1), iu = Math.min(CW - 2, Math.floor(u)), iv = Math.min(CH - 2, Math.floor(v)), fu = u - iu, fv = v - iv, q = iv * CW + iu;
+      return (coarse[q] * (1 - fu) + coarse[q + 1] * fu) * (1 - fv) + (coarse[q + CW] * (1 - fu) + coarse[q + CW + 1] * fu) * fv;
+    };
+    // each pit, only where it reaches. Twice over: the second time each place is measured where the dented shell really lies.
+    for (let pass = 0; pass < 2; pass++) {
+      const next = new Float32Array(W * H);
+      for (let p = 0; p < PITS.length; p += 5) {
+        const cx = PITS[p], cy = PITS[p + 1], cz = PITS[p + 2], deep = PITS[p + 3], wide = PITS[p + 4], reach = 3.4 * wide + 0.6;
+        const cr = Math.hypot(cx, cz), cf = Math.atan2(cz, cx);
+        for (let j = 0; j < H; j++) {
+          if (Math.abs(rowY[j] - cy) > reach) continue;
+          const span = R[j] > 0.05 ? Math.min(Math.PI, reach / R[j]) : Math.PI, i0 = Math.floor((cf - span) / (2 * Math.PI) * W), i1 = Math.ceil((cf + span) / (2 * Math.PI) * W);
+          for (let ii = i0; ii <= i1; ii++) {
+            const i = ((ii % W) + W) % W, f = i / W * Math.PI * 2, q = j * W + i;
+            const shift = pass ? (broad(i, j) - depth[q]) * calm[j] : 0, r = R[j] + shift;
+            const dx = r * Math.cos(f) - cx, dy = rowY[j] - cy, dz = r * Math.sin(f) - cz;
+            next[q] += deep * Math.exp(-(dx * dx + dy * dy + dz * dz) / (2 * wide * wide));
+          }
+        }
+      }
+      depth.set(next);
+    }
+    // where the shell lies with its pits, and where it would lie without: the difference in facing is what the picture keeps
+    const facing = withPits => {
+      const N = new Float32Array(W * H * 3);
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+        const f = i / W * Math.PI * 2, q = j * W + i, r = R[j] + (broad(i, j) - (withPits ? depth[q] : 0)) * calm[j];
+        X[q] = r * Math.cos(f); Y[q] = rowY[j]; Z[q] = r * Math.sin(f);
+      }
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+        const f = i / W * Math.PI * 2, q = j * W + i;
+        if (j === 0 || j === H - 1 || R[j] < 0.3) { N[q * 3] = rowOut[j] * Math.cos(f); N[q * 3 + 1] = rowUp[j]; N[q * 3 + 2] = rowOut[j] * Math.sin(f); continue; }
+        const a = (j - 1) * W + i, b = (j + 1) * W + i, c = j * W + (i + W - 1) % W, d = j * W + (i + 1) % W;
+        const ux = X[b] - X[a], uy = Y[b] - Y[a], uz = Z[b] - Z[a], vx = X[d] - X[c], vy = Y[d] - Y[c], vz = Z[d] - Z[c];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1;
+        const side = (nx * Math.cos(f) * rowOut[j] + ny * rowUp[j] + nz * Math.sin(f) * rowOut[j]) < 0 ? -1 : 1;
+        N[q * 3] = side * nx / l; N[q * 3 + 1] = side * ny / l; N[q * 3 + 2] = side * nz / l;
+      }
+      return N;
+    };
+    const dented = facing(true), plain = facing(false);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const q = j * W + i, f = i / W * Math.PI * 2, x = R[j] * Math.cos(f), y = rowY[j], z = R[j] * Math.sin(f);
+      for (let k = 0; k < 3; k++) out[q * 4 + k] = Math.max(0, Math.min(255, Math.round(((dented[q * 3 + k] - plain[q * 3 + k]) * 1.2 + 0.5) * 255)));
+      const tone = (1 + MOTTLE[1] * (cloudy(x, y, z, MOTTLE[0], 8) - 0.5) + MOTTLE[3] * (cloudy(x, y, z, MOTTLE[2], 9) - 0.5)) * (1 - Math.min(1, depth[q] / 0.2) * PIT_SHADE);
+      out[q * 4 + 3] = Math.max(0, Math.min(255, Math.round(tone / 1.25 * 255)));
+    }
+    return out;
+  }
+
+  // The grain: a small square of chance values that repeats, read at the size of the shell's grain
+  function grainPicture() {
+    const out = new Uint8Array(128 * 128 * 4);
+    let n = 20190019;
+    for (let i = 0; i < out.length; i++) { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; out[i] = n >>> 24; }
+    return out;
   }
 
   // ---------- Drawing ----------
-  const LEVELS = 12;
-  function draw() {
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.fillStyle = BACKGROUND; ctx.fillRect(0, 0, W, H);
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const paths = [];
-    for (let l = 0; l < LEVELS; l++) paths.push(new Path2D());
-    for (const line of lines) {
-      for (let q = 1; q < line.length; q++) {
-        const a = line[q - 1], b = line[q];
-        const f = (face[a] + face[b]) / 2;
-        const t = Math.min(1, Math.max(0, (f + 0.15) / 0.3));
-        const level = Math.min(LEVELS - 1, Math.floor(t * t * (3 - 2 * t) * LEVELS));
-        paths[level].moveTo(sx[a], sy[a]); paths[level].lineTo(sx[b], sy[b]);
-      }
-    }
-    for (let l = 0; l < LEVELS; l++) {
-      const t = (l + 0.5) / LEVELS;
-      ctx.strokeStyle = 'rgba(' + LINE + ',' + (FAR_ALPHA + (NEAR_ALPHA - FAR_ALPHA) * t).toFixed(3) + ')';
-      ctx.lineWidth = FAR_WIDTH + (NEAR_WIDTH - FAR_WIDTH) * t;
-      ctx.stroke(paths[l]);
-    }
+  const CORNER = `#version 300 es
+    in vec3 place; in vec3 facing; in vec2 lies;
+    uniform mat3 turned; uniform vec2 half_; uniform float perMm;
+    out vec3 own; out vec3 faces; out vec2 where; out vec3 seen;
+    void main() {
+      vec3 w = turned * place; float away = ${VIEW_MM.toFixed(1)} - w.z;
+      gl_Position = vec4(w.x * perMm * ${VIEW_MM.toFixed(1)} / half_.x, w.y * perMm * ${VIEW_MM.toFixed(1)} / half_.y, -w.z / 60.0 * away, away);
+      own = place; faces = facing; where = lies; seen = w;
+    }`;
+  const three = v => 'vec3(' + v.map(x => x.toFixed(4)).join(', ') + ')';
+  const POINT = `#version 300 es
+    precision highp float;
+    in vec3 own; in vec3 faces; in vec2 where; in vec3 seen;
+    uniform mat3 turned; uniform sampler2D pits; uniform sampler2D grain;
+    out vec4 colour;
+    void main() {
+      vec3 smooth_ = normalize(faces);
+      vec4 pit = texture(pits, where);
+      vec3 n = smooth_ + (pit.rgb - 0.5) / 1.2;
+      // the fine grain, read on the three flat sides and blended by which way the shell faces
+      vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0), share = pow(abs(smooth_), vec3(8.0)); share /= share.x + share.y + share.z;
+      vec4 g = texture(grain, q.yz) * share.x + texture(grain, q.zx) * share.y + texture(grain, q.xy) * share.z;
+      n = normalize(n + ${GRAIN[1].toFixed(3)} * 0.92 * (g.rgb - 0.5));
+      vec3 nw = turned * n, lamp = normalize(${three(LAMP)}), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
+      float lit = pow(clamp(dot(nw, lamp) * 0.5 + 0.5, 0.0, 1.0), 1.25);            // soft, wrapped light: no hard shadow edge
+      float sheen = pow(clamp(dot(reflect(ray, nw), lamp) * 0.5 + 0.5, 0.0, 1.0), ${SHEEN[1].toFixed(2)});   // broad satin sheen: no lamp shape
+      float rim = pow(1.0 - clamp(-dot(ray, nw), 0.0, 1.0), 3.0);
+      float tone = (${SHADE[0].toFixed(3)} + ${SHADE[1].toFixed(3)} * lit) * pit.a * 1.25 * (1.0 + 0.02 * (g.g - 0.5));
+      vec3 tint = mix(${three(WARM)}, ${three(COOL)}, lit);
+      vec3 c = ${three(SHELL)} * tint * tone + ${SHEEN[0].toFixed(3)} * sheen * (0.85 + 0.7 * (g.a - 0.5)) + ${RIM.toFixed(3)} * rim;
+      colour = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`;
+
+  const canvas = document.getElementById('egg');
+  const made = { shape: shape(), pits: pitsPicture(), grain: grainPicture() };   // kept, so the drawing can be set up again if the device drops it
+  let gl = null, parts = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
+
+  function setUp() {
+    gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
+    if (!gl) return false;
+    const part = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const program = gl.createProgram();
+    gl.attachShader(program, part(gl.VERTEX_SHADER, CORNER)); gl.attachShader(program, part(gl.FRAGMENT_SHADER, POINT));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const list = gl.createVertexArray(); gl.bindVertexArray(list);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.shape.corners, gl.STATIC_DRAW);
+    [['place', 3, 0], ['facing', 3, 12], ['lies', 2, 24]].forEach(([name, size, from]) => {
+      const at = gl.getAttribLocation(program, name); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, 32, from); });
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, made.shape.order, gl.STATIC_DRAW);
+    const picture = (unit, w, h, data, wrapDown) => {
+      gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapDown);
+    };
+    picture(0, MAP[0], MAP[1], made.pits, gl.CLAMP_TO_EDGE); picture(1, 128, 128, made.grain, gl.REPEAT);
+    gl.uniform1i(gl.getUniformLocation(program, 'pits'), 0); gl.uniform1i(gl.getUniformLocation(program, 'grain'), 1);
+    parts = { turned: gl.getUniformLocation(program, 'turned'), half: gl.getUniformLocation(program, 'half_'), perMm: gl.getUniformLocation(program, 'perMm') };
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+    gl.clearColor(PAGE[0], PAGE[1], PAGE[2], 1);
+    fresh = true;
+    return true;
   }
 
-  // ---------- Touch ----------
-  // The wave starts at the point of the egg nearest the finger, on the near side.
-  let lastWave = 0, lastX = 0, lastY = 0, down = false;
-  function touch(x, y, now) {
-    let best = -1, bestD = 40 * 40;
-    for (let j = 0; j < N; j++) {
-      if (face[j] < 0) continue;
-      const d = (sx[j] - x) ** 2 + (sy[j] - y) ** 2;
-      if (d < bestD) { bestD = d; best = j; }
-    }
-    if (best < 0) return;
-    waves.push({ x: px[best], y: py[best], z: pz[best], born: now });
-    if (waves.length > MAX_WAVES) waves.shift();
-    lastWave = now; lastX = x; lastY = y;
+  function fit() {
+    const sharp = Math.min(window.devicePixelRatio || 1, SHARPEST);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * sharp); canvas.height = Math.round(H * sharp);
+    perMm = Math.min(matchMedia('(pointer: coarse)').matches ? MM_TOUCH : MM_DESK, 0.95 * H / 55.3, 0.95 * W / 55.3);   // life size, never larger than the screen allows
+    fresh = true;
   }
-  canvas.addEventListener('pointerdown', e => { down = true; touch(e.clientX, e.clientY, clock()); });
-  canvas.addEventListener('pointermove', e => {
-    if (!down) return;
-    const now = clock();
-    if (now - lastWave > 0.15 && Math.hypot(e.clientX - lastX, e.clientY - lastY) > 12) touch(e.clientX, e.clientY, now);
-  });
-  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) canvas.addEventListener(ev, () => { down = false; });
+
+  function draw() {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix3fv(parts.turned, true, turning.matrix());
+    gl.uniform2f(parts.half, W / 2, H / 2); gl.uniform1f(parts.perMm, perMm);
+    gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // ---------- Turning by hand ----------
+  // The viewer turns the egg any way round; it never moves by itself.
+  const turning = Turning.start(canvas, { radius: () => 28 * perMm });
+  (function () {
+    const d = Math.PI / 180, about = Turning.about, times = Turning.times;
+    turning.set(times(about([0, 0, START[2] * d]), times(about([START[0] * d, 0, 0]), about([0, START[1] * d, 0]))));
+  })();
 
   // ---------- The loop ----------
-  // requestAnimationFrame stops by itself while the page is hidden.
-  let last = null;
-  function clock() { return performance.now() / 1000; }
-  function frame() {
-    const now = clock();
-    if (last !== null) turn = (turn + Math.min(now - last, 0.1) * 2 * Math.PI / TURN_SECONDS) % (2 * Math.PI);
-    last = now;
-    place(now);
-    draw();
+  // A picture is drawn only when the egg has turned or the page has changed: at rest nothing is drawn.
+  let lost = false;
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
+  canvas.addEventListener('webglcontextrestored', () => { lost = false; setUp(); });
+  window.addEventListener('resize', fit);
+  function frame(now) {
+    const changed = turning.step(now);
+    if (!lost && gl && (changed || fresh)) { fresh = false; draw(); }
     requestAnimationFrame(frame);
   }
-  document.addEventListener('visibilitychange', () => { last = null; });
-  requestAnimationFrame(frame);
+  fit();
+  if (setUp()) requestAnimationFrame(frame);
 })();
 </script>
 </body>
