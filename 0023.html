@@ -424,6 +424,8 @@ const Finishes = (function () {
   const PAGE       = [1, 1, 1];          // the page while there is no room to show: plain white
   const FINISH     = 'binder-jet bronze'; // what the egg wears at first, before any camera: one of the finishes of finishes.js
   const TINT       = [0.95, 0.69, 0.43]; // the same metal polished to a mirror: what it gives back of each colour
+  const SILVER     = [0.972, 0.978, 0.99]; // and the mirror with no colour of its own: polished silver, the room seen clear through it
+  const TINT_MS    = 500;                // the one tint passes into the other over this long
   const POLISH     = 0.03;               // how much of the shell's fine grain is left under the polish: the least trace, so a sharp line in the mirror stays a line
   const BEND       = 0.70;               // how the picture lies over the egg: at 1 it would lie flat across it; lower, the middle swells and the edge is squeezed, as in a curved mirror
   const REACH      = 0.98;               // at its outline the egg shows the picture this far out toward the picture's nearer border (1 is the border itself)
@@ -624,7 +626,7 @@ const Finishes = (function () {
     precision highp float;
     in vec3 own; in vec3 faces; in vec2 where; in vec3 seen;
     uniform mat3 turned; uniform sampler2D pits; uniform sampler2D grain;
-    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec3 wasFit; uniform vec3 nowFit; uniform float passed;
+    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec3 wasFit; uniform vec3 nowFit; uniform float passed; uniform vec3 tint;
     out vec4 colour;
     ${Finishes.glsl}
     // Where in the mirror a place lies, by its facing: the very middle where it faces the eye, 1 from the middle at
@@ -655,7 +657,7 @@ const Finishes = (function () {
       vec2 at = bent(placed(normalize(turned * n), eye, across, up));                          // and with them
       float spread = 0.5 * log2(max(dot(dFdx(even), dFdx(even)), dot(dFdy(even), dFdy(even))) + 1e-12);   // how much of the picture one point of the screen takes in there
       // the mirror's own tone: the metal's tint, the egg's edge a little darker, the pits a little darker
-      vec3 polish = ${three(TINT)} * mix(1.0, ${RIM[1].toFixed(3)}, smoothstep(${RIM[0].toFixed(3)}, 1.0, length(plain))) * (0.9 + 0.1 * pit.a * 1.25);
+      vec3 polish = tint * mix(1.0, ${RIM[1].toFixed(3)}, smoothstep(${RIM[0].toFixed(3)}, 1.0, length(plain))) * (0.9 + 0.1 * pit.a * 1.25);
       vec3 c = mix(shown(wasPic, wasFit, at, spread, finish, polish), shown(nowPic, nowFit, at, spread, finish, polish), passed);
       colour = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`;
@@ -692,7 +694,7 @@ const Finishes = (function () {
       return parts;
     };
     room = whole(ROOM_CORNER, ROOM_POINT, ['wasPic', 'nowPic', 'wasLie', 'nowLie', 'middle', 'passed']);
-    egg = whole(CORNER, POINT, ['turned', 'half_', 'perMm', 'pits', 'grain', 'wasPic', 'nowPic', 'wasFit', 'nowFit', 'passed'].concat(Finishes.names));
+    egg = whole(CORNER, POINT, ['turned', 'half_', 'perMm', 'pits', 'grain', 'wasPic', 'nowPic', 'wasFit', 'nowFit', 'passed', 'tint'].concat(Finishes.names));
     gl.bindVertexArray(egg.list);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.shape.corners, gl.STATIC_DRAW);
     [['place', 3, 0], ['facing', 3, 12], ['lies', 2, 24]].forEach(([name, size, from]) => {
@@ -753,6 +755,7 @@ const Finishes = (function () {
     gl.uniform2f(egg.half_, W / 2, H / 2); gl.uniform1f(egg.perMm, perMm * close);
     gl.uniform1i(egg.wasPic, unit(wasPic)); gl.uniform1i(egg.nowPic, unit(nowPic));
     gl.uniform3fv(egg.wasFit, fits(wasPic)); gl.uniform3fv(egg.nowFit, fits(nowPic)); gl.uniform1f(egg.passed, passed);
+    gl.uniform3fv(egg.tint, tintNow(now));
     gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
     drawn.push(now);
   }
@@ -760,20 +763,27 @@ const Finishes = (function () {
   // ---------- The camera, the pinch and the tap ----------
   // The egg is first seen in its finish, on the white page, with no camera. A tap anywhere steps on:
   // the first asks for the camera facing the viewer, and the egg becomes the same metal polished, mirroring the viewer;
-  // the next asks for the camera facing away: its picture is the room behind the egg, and the egg shows the room as if seen through it;
+  // the next asks for the camera facing away: its picture is the room behind the egg, and the egg shows the room as if seen through it, in the metal's tint;
+  // the next leaves the camera as it is and takes the tint away: the egg is polished silver, the room seen clear through it;
   // the next lets the camera go, and the egg is as at first.
   // A no to the camera leaves the egg as it is. A device with no camera facing away goes from the mirror straight back to the start.
   // Two fingers bring the egg closer.
   // These listen before the turning does, so a finger that is not turning the egg can be kept from it.
   let close = 1, pinch = null;            // how many times life size it is seen at; the pinch under way
   let tap = null, fading = false, refused = false, noOther = false;
+  let clear = false, tintFrom = TINT, tintAt = -1e9;   // whether the mirror is silver, and from what tint and since when it has been passing
   const fingers = new Map();              // each finger down: where it is, where it began, whether the turning is kept from it
 
+  function tintNow(now) {
+    const to = clear ? SILVER : TINT, t = Math.min(1, Math.max(0, (now - tintAt) / TINT_MS)), e = t * t * (3 - 2 * t);
+    return tintFrom.map((v, i) => v + (to[i] - v) * e);
+  }
   function tapped() {
     if (camera.busy || fading) return;
-    const p = camera.picture;
-    if (!p) { if (!refused) camera.to('user').then(shown => { if (!shown) refused = true; }); }
+    const p = camera.picture, now = performance.now();
+    if (!p) { clear = false; tintFrom = TINT; tintAt = -1e9; if (!refused) camera.to('user').then(shown => { if (!shown) refused = true; }); }   // no picture is in the egg, so the tint can go back unseen
     else if (p.facing === 'user' && !noOther) camera.to('environment').then(() => { if (camera.picture && camera.picture.facing === 'user') noOther = true; });
+    else if (p.facing === 'environment' && !clear) { tintFrom = tintNow(now); tintAt = now; clear = true; fresh = true; }
     else camera.end();
   }
 
@@ -849,13 +859,14 @@ const Finishes = (function () {
       'picture  ' + (r.size ? r.size[0] + ' x ' + r.size[1] + ', ' + r.pace + ' a second' : 'none'),
       'lens     ' + (r.lens || 'none') + (r.given ? ' (' + r.given[0] + ' x ' + r.given[1] + ', ' + Math.round(r.given[2]) + ' a second)' : ''),
       'drawing  ' + drawn.length + ' a second, ' + canvas.width + ' x ' + canvas.height,
+      'mirror   ' + (clear ? 'silver' : 'bronze'),
       'note     ' + (r.why || 'none') + (refused ? ', not asking again' : '')
     ].join('\n');
   }
 
   // ---------- The loop ----------
   // A picture is drawn only when something has changed: the egg is being turned or brought closer, the camera
-  // has a new picture, or one picture is passing into another or into the finish. With no camera and no finger, nothing is drawn.
+  // has a new picture, one picture is passing into another or into the finish, or one tint into the other. With no camera and no finger, nothing is drawn.
   // The picture's sharpness is fixed; the page never changes it by itself.
   let lost = false;
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; if (camera) camera.lose(); });
@@ -868,6 +879,7 @@ const Finishes = (function () {
     if (fingers.size === 0 && close > 1) { close = close - 1 < 2e-3 ? 1 : 1 + (close - 1) * Math.exp(-passed / BACK_EASE); changed = true; }
     if (camera.step(now)) changed = true;
     if (passing(now) < 1) { fading = true; changed = true; } else if (fading) { fading = false; changed = true; }
+    if (now - tintAt < TINT_MS + 100) changed = true;
     if (!lost && gl && (changed || fresh)) { fresh = false; draw(now); }
     tell(now);
     requestAnimationFrame(frame);
