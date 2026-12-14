@@ -382,11 +382,13 @@ const Mirrors = (function () {
     { name: 'silver',            tint: [0.972, 0.978, 0.99], lights: [0.0, 0.6],  rim: 0.58, caught: [0, 0, 0], film: [0, 0, 0] },
     { name: 'yellow-gold',       tint: [1.00, 0.82, 0.40],   lights: [0.55, 0.6], rim: 0.58, caught: [0, 0, 0], film: [0, 0, 0] },
     { name: 'binder-jet bronze', tint: [0.95, 0.69, 0.43],   lights: [0.55, 0.6], rim: 0.58, caught: [0, 0, 0], film: [0, 0, 0] },
-    { name: 'sky blue',          tint: [0.62, 0.82, 1.00],   lights: [0.55, 0.6], rim: 0.58, caught: [0, 0, 0], film: [0, 0, 0] },
-    { name: 'black metal',       tint: [0.20, 0.20, 0.215], lights: [0.80, 0.70], rim: 1.0, caught: [0.14, 0.145, 0.16], film: [0, 0, 0] },
     { name: 'rose gold',         tint: [0.98, 0.70, 0.62],   lights: [0.55, 0.6], rim: 0.58, caught: [0, 0, 0], film: [0, 0, 0] },
+    { name: 'blood red',         tint: [0.62, 0.08, 0.09],   lights: [0.60, 0.62], rim: 0.75, caught: [0.05, 0.008, 0.01], film: [0, 0, 0] },
+    { name: 'dark purple',       tint: [0.36, 0.15, 0.54],   lights: [0.60, 0.62], rim: 0.75, caught: [0.03, 0.012, 0.045], film: [0, 0, 0] },
+    { name: 'deep blue',         tint: [0.15, 0.30, 0.80],   lights: [0.60, 0.62], rim: 0.75, caught: [0.012, 0.025, 0.06], film: [0, 0, 0] },
     { name: 'emerald',           tint: [0.20, 0.72, 0.45],   lights: [0.55, 0.6], rim: 0.58, caught: [0, 0, 0], film: [0, 0, 0] },
-    { name: 'iridescent',        tint: [0.95, 0.95, 0.97],   lights: [0.55, 0.6], rim: 0.58, caught: [0, 0, 0], film: [0.45, 1.0, 0.7] }
+    { name: 'iridescent',        tint: [0.95, 0.95, 0.97],   lights: [0.55, 0.6], rim: 0.58, caught: [0, 0, 0], film: [0.45, 1.0, 0.7] },
+    { name: 'black metal',       tint: [0.20, 0.20, 0.215], lights: [0.80, 0.70], rim: 1.0, caught: [0.14, 0.145, 0.16], film: [0, 0, 0] }
   ];
   const EDGE_FROM = 0.78;                // the object's own edge: where it begins (1 is the outline)
   // ------------------------------
@@ -416,12 +418,80 @@ const Mirrors = (function () {
   };
 })();
 
+// The finishes.
+// The colours an object can wear, and the light that shows them: a soft light from one side, a broad satin
+// sheen with no shape of a lamp in it, a little light caught at the edge. This file knows nothing of the
+// object's shape; a piece hands it each place's facing and gets that place's colour back.
+//
+//   Finishes.list                 the finishes in their order; each has a name
+//   Finishes.named('gold')        one of them
+//   Finishes.between(a, b, t)     the finish that lies part of the way (t, from 0 to 1) from one to another
+//   Finishes.glsl                 written into a piece's point shader, before its main(). It gives
+//                                   vec3 finished(vec3 facing, vec3 ray, float tone, vec4 chance)
+//                                 the colour of a place: its facing as the viewer sees it, the line of sight
+//                                 to it, how light the place sits by itself (1 is plain) and four chance
+//                                 values of the fine grain there. It also declares rough and peel, by which
+//                                 the piece tips the facing it hands over: rough for the fine grain, peel for
+//                                 a slow waviness a few grains wide.
+//   Finishes.names                what the program is asked for, for wear()
+//   Finishes.wear(gl, parts, f)   hands a finish to the program in use; parts holds the places of the names
+const Finishes = (function () {
+  // ---------- Settings ----------
+  // For each finish: the colour of the shell; the shell in full shade and what the light adds; the colour and
+  // strength of its satin sheen and how tightly it gathers; the light caught at the edge; how rough the fine
+  // grain is; how much the sheen glitters; how far a slow waviness, as paint baked on leaves it, tips the surface.
+  const LIST = [
+    { name: 'soft silver',       shell: [0.80, 0.80, 0.805], shade: [0.40, 0.50], sheen: [0.30, 0.30, 0.30],   tight: 5.5, rim: [0.03, 0.03, 0.03],    rough: 1.0, glitter: 0.7, peel: 0 },
+    { name: 'brighter silver',   shell: [0.90, 0.90, 0.905], shade: [0.45, 0.47], sheen: [0.36, 0.36, 0.37],   tight: 7.0, rim: [0.03, 0.03, 0.03],    rough: 0.9, glitter: 0.8, peel: 0 },
+    { name: 'matte black',       shell: [0.10, 0.10, 0.105], shade: [0.35, 0.75], sheen: [0.10, 0.10, 0.10],   tight: 3.0, rim: [0.05, 0.05, 0.05],    rough: 1.0, glitter: 0.3, peel: 0 },
+    { name: 'white metallic',    shell: [0.93, 0.93, 0.92],  shade: [0.62, 0.36], sheen: [0.22, 0.22, 0.22],   tight: 7.0, rim: [0.00, 0.00, 0.00],    rough: 0.9, glitter: 1.0, peel: 0 },
+    { name: 'binder-jet bronze', shell: [0.62, 0.44, 0.27],  shade: [0.38, 0.55], sheen: [0.21, 0.165, 0.11],  tight: 4.0, rim: [0.03, 0.025, 0.02],   rough: 1.6, glitter: 1.0, peel: 0 },
+    { name: 'gold',              shell: [0.86, 0.66, 0.30],  shade: [0.42, 0.52], sheen: [0.34, 0.30, 0.20],   tight: 6.5, rim: [0.03, 0.025, 0.015],  rough: 0.9, glitter: 0.7, peel: 0 },
+    { name: 'pearl',             shell: [0.93, 0.91, 0.88],  shade: [0.60, 0.36], sheen: [0.20, 0.194, 0.19],  tight: 4.0, rim: [0.085, 0.06, 0.075],  rough: 0.8, glitter: 0.5, peel: 0 },
+    { name: 'powder-coat red',   shell: [0.78, 0.09, 0.08],  shade: [0.56, 0.44], sheen: [0.20, 0.17, 0.17],   tight: 2.5, rim: [0.04, 0.02, 0.02],    rough: 0.25, glitter: 0.0, peel: 0.35 },
+    { name: 'yellow',            shell: [0.98, 0.79, 0.08],  shade: [0.62, 0.38], sheen: [0.12, 0.26, 0.22],   tight: 6.0, rim: [0.03, 0.03, 0.01],    rough: 0.9, glitter: 0.7, peel: 0 }
+  ];
+  const LAMP = [-0.38, 0.80, 0.46];      // where the soft light comes from (right, up, toward the viewer)
+  const WARM = [1.0, 0.985, 0.965], COOL = [0.985, 0.995, 1.0];   // a breath warmer in the shade, cooler in the light
+  // ------------------------------
+
+  const three = v => 'vec3(' + v.map(x => x.toFixed(4)).join(', ') + ')';
+  const glsl = `
+    uniform vec3 shell; uniform vec2 shade; uniform vec3 sheenOf; uniform float tight; uniform vec3 rimOf; uniform float rough; uniform float glitter; uniform float peel;
+    vec3 finished(vec3 facing, vec3 ray, float tone, vec4 chance) {
+      vec3 lamp = normalize(${three(LAMP)});
+      float lit = pow(clamp(dot(facing, lamp) * 0.5 + 0.5, 0.0, 1.0), 1.25);
+      float sheen = pow(clamp(dot(reflect(ray, facing), lamp) * 0.5 + 0.5, 0.0, 1.0), tight);
+      float caught = pow(1.0 - clamp(-dot(ray, facing), 0.0, 1.0), 3.0);
+      float light = (shade.x + shade.y * lit) * tone * (1.0 + 0.02 * (chance.g - 0.5));
+      return clamp(shell * mix(${three(WARM)}, ${three(COOL)}, lit) * light + sheenOf * sheen * (0.85 + glitter * (chance.a - 0.5)) + rimOf * caught, 0.0, 1.0);
+    }`;
+
+  const blend = (a, b, t) => Array.isArray(a) ? a.map((v, i) => v + (b[i] - v) * t) : a + (b - a) * t;
+  return {
+    list: LIST,
+    named(name) { return LIST.find(f => f.name === name); },
+    between(a, b, t) { const f = {}; for (const key in b) f[key] = key === 'name' ? b.name : blend(a[key], b[key], t); return f; },
+    glsl: glsl,
+    names: ['shell', 'shade', 'sheenOf', 'tight', 'rimOf', 'rough', 'glitter', 'peel'],
+    wear(gl, parts, f) {
+      gl.uniform3fv(parts.shell, f.shell); gl.uniform2fv(parts.shade, f.shade); gl.uniform3fv(parts.sheenOf, f.sheen); gl.uniform1f(parts.tight, f.tight);
+      gl.uniform3fv(parts.rimOf, f.rim); gl.uniform1f(parts.rough, f.rough); gl.uniform1f(parts.glitter, f.glitter); gl.uniform1f(parts.peel, f.peel);
+    }
+  };
+})();
+
 (function () {
   // ---------- Settings ----------
   const PAGE       = [1, 1, 1];          // the page: plain white
   // The egg is a mirror, polished. It mirrors in the colours of mirrors.js, in their order: with the camera's
-  // picture in the egg each tap steps to the next, and after the last comes the first.
-  const MIRROR_MS  = 500;                // one colour passes into the next over this long
+  // picture in the egg each tap steps to the next.
+  // After the last colour the egg stops being a mirror for one step: it is solid metal, the soft silver finish
+  // polished further. The next tap makes it the first mirror again. The camera stays on meanwhile, so the mirror
+  // is there at once.
+  const MIRROR_MS  = 500;                // one colour passes into the next over this long, and so do the mirror and the solid egg
+  const SOLID      = Object.assign({}, Finishes.named('soft silver'), {   // the solid egg: soft silver, polished shinier.
+    name: 'polished silver', shade: [0.36, 0.50], sheen: [0.50, 0.50, 0.505], tight: 13.0, rim: [0.045, 0.045, 0.05], rough: 0.45, glitter: 0.45 });
   const POLISH     = 0.03;               // how much of the shell's fine grain is left under the polish: the least trace, so a sharp line in the mirror stays a line
   const BEND       = 0.70;               // how the picture lies over the egg: at 1 it would lie flat across it; lower, the middle swells and the edge is squeezed, as in a curved mirror
   const REACH      = 0.98;               // at its outline the egg shows the picture this far out toward the picture's nearer border (1 is the border itself)
@@ -621,9 +691,10 @@ const Mirrors = (function () {
     precision highp float;
     in vec3 own; in vec3 faces; in vec2 where; in vec3 seen;
     uniform mat3 turned; uniform sampler2D pits; uniform sampler2D grain;
-    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec3 wasFit; uniform vec3 nowFit; uniform float passed;
+    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec3 wasFit; uniform vec3 nowFit; uniform float passed; uniform float solid;
     out vec4 colour;
     ${Mirrors.glsl}
+    ${Finishes.glsl}
     // Where in the mirror a place lies, by its facing: the very middle where it faces the eye, 1 from the middle at
     // the outline, where it faces sideways. Every facing has its place; none is left out.
     vec2 placed(vec3 facing, vec3 eye, vec3 across, vec3 up) { vec3 p = facing - dot(facing, eye) * eye; return vec2(dot(p, across), dot(p, up)); }
@@ -638,7 +709,7 @@ const Mirrors = (function () {
     void main() {
       vec3 smooth_ = normalize(faces);
       vec4 pit = texture(pits, where);
-      vec3 n = smooth_ + (pit.rgb - 128.0 / 255.0) / 1.2;
+      vec3 n0 = smooth_ + (pit.rgb - 128.0 / 255.0) / 1.2, n = n0;
       // the fine grain, read on the three flat sides and blended by which way the shell faces
       vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0), share = pow(abs(smooth_), vec3(8.0)); share /= share.x + share.y + share.z;
       vec4 g = texture(grain, q.yz) * share.x + texture(grain, q.zx) * share.y + texture(grain, q.xy) * share.z;
@@ -653,6 +724,8 @@ const Mirrors = (function () {
       // what the polished metal gives back of it, with the egg's own edge; the pits sit a little darker
       vec3 c = mirrored(mix(shown(wasPic, wasFit, at, spread, quiet), shown(nowPic, nowFit, at, spread, quiet), passed), length(plain), own.y / ${(PROFILE[PROFILE.length - 2]).toFixed(3)});
       c *= 0.9 + 0.1 * pit.a * 1.25;
+      // the solid egg, where the mirror has passed into it: the finish, with the grain as rough as the finish leaves it
+      if (solid > 0.0) c = mix(c, finished(turned * normalize(n0 + ${(GRAIN[1] * 0.92).toFixed(4)} * rough * (g.rgb - 0.5)), normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)})), pit.a * 1.25, g), solid);
       colour = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`;
 
@@ -674,7 +747,7 @@ const Mirrors = (function () {
       for (const name of names) parts[name] = gl.getUniformLocation(program, name);
       return parts;
     };
-    egg = whole(CORNER, POINT, ['turned', 'half_', 'perMm', 'pits', 'grain', 'wasPic', 'nowPic', 'wasFit', 'nowFit', 'passed'].concat(Mirrors.names));
+    egg = whole(CORNER, POINT, ['turned', 'half_', 'perMm', 'pits', 'grain', 'wasPic', 'nowPic', 'wasFit', 'nowFit', 'passed', 'solid'].concat(Mirrors.names).concat(Finishes.names));
     gl.bindVertexArray(egg.list);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.shape.corners, gl.STATIC_DRAW);
     [['place', 3, 0], ['facing', 3, 12], ['lies', 2, 24]].forEach(([name, size, from]) => {
@@ -688,6 +761,7 @@ const Mirrors = (function () {
     };
     picture(0, MAP[0], MAP[1], made.pits, gl.CLAMP_TO_EDGE); picture(1, 128, 128, made.grain, gl.REPEAT);
     gl.useProgram(egg.program); gl.uniform1i(egg.pits, 0); gl.uniform1i(egg.grain, 1);
+    Finishes.wear(gl, egg, SOLID);
     // the camera's two pictures sit beside the egg's own two
     if (camera) camera.restore(gl); else camera = Camera.start(gl, [2, 3]);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
@@ -723,20 +797,22 @@ const Mirrors = (function () {
     gl.uniform2f(egg.half_, W / 2, H / 2); gl.uniform1f(egg.perMm, perMm * close);
     gl.uniform1i(egg.wasPic, unit(wasPic)); gl.uniform1i(egg.nowPic, unit(nowPic));
     gl.uniform3fv(egg.wasFit, fits(wasPic)); gl.uniform3fv(egg.nowFit, fits(nowPic)); gl.uniform1f(egg.passed, passed);
-    Mirrors.wear(gl, egg, mirrorNow());
+    Mirrors.wear(gl, egg, mirrorNow()); gl.uniform1f(egg.solid, solidNow());
     gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
     drawn.push(now);
   }
 
   // ---------- The camera, the pinch and the tap ----------
   // The first finger to lift anywhere asks for the camera facing the viewer. A no leaves the egg as it is.
-  // With the camera's picture in the egg, a tap anywhere steps the mirror to its next colour. With no picture
-  // in the egg the mirror is silver, as at first.
+  // With the camera's picture in the egg, a tap anywhere steps the mirror to its next colour, after the last
+  // colour to the solid egg, and from there to the first mirror again. With no picture in the egg the mirror is
+  // silver, as at first.
   // Two fingers bring the egg closer.
   // These listen before the turning does, so a finger that is not turning the egg can be kept from it.
   let close = 1, pinch = null;            // how many times life size it is seen at; the pinch under way
   let tap = null, fading = false, refused = false;
   let mirror = 0, fadeFrom = null, fadeAt = 0;   // the colour the egg mirrors in, and the one it is passing from
+  let isSolid = false, solidFrom = 0, solidAt = -1e9;   // whether the egg is the solid one, and how solid it was when that last changed
   const fingers = new Map();              // each finger down: where it is, where it began, whether the turning is kept from it
 
   function ask() {
@@ -750,11 +826,25 @@ const Mirrors = (function () {
     if (t >= 1) { fadeFrom = null; return to; }
     return Mirrors.between(fadeFrom, to, t * t * (3 - 2 * t));
   }
-  function wear(next) {
-    if (next === mirror) return;
-    fadeFrom = mirrorNow(); fadeAt = performance.now(); mirror = next; fresh = true;
+  // How far the egg is the solid one: 0 a mirror, 1 solid
+  function solidNow() {
+    const t = Math.min(1, (performance.now() - solidAt) / MIRROR_MS), to = isSolid ? 1 : 0;
+    return solidFrom + (to - solidFrom) * t * t * (3 - 2 * t);
   }
-  function tapped() { if (camera.picture) wear((mirror + 1) % Mirrors.list.length); }
+  function settled() { return !fadeFrom && performance.now() - solidAt >= MIRROR_MS; }
+  function wear(next) {
+    if (next === mirror && !isSolid) return;
+    const was = solidNow();
+    // out of the wholly solid egg the mirror is the new one at once, behind it; otherwise one colour passes into the next
+    if (was >= 1) fadeFrom = null; else { fadeFrom = mirrorNow(); fadeAt = performance.now(); }
+    mirror = next; fresh = true;
+    if (isSolid) { solidFrom = was; solidAt = performance.now(); isSolid = false; }
+  }
+  function harden() { solidFrom = solidNow(); solidAt = performance.now(); isSolid = true; fresh = true; }
+  function tapped() {
+    if (!camera.picture) return;
+    if (isSolid) wear(0); else if (mirror === Mirrors.list.length - 1) harden(); else wear(mirror + 1);
+  }
 
   // Is this place on the screen on the egg? A straight look through the egg in its present pose.
   const heights = [], widths = [];
@@ -829,14 +919,14 @@ const Mirrors = (function () {
       'picture  ' + (r.size ? r.size[0] + ' x ' + r.size[1] + ', ' + r.pace + ' a second' : 'none'),
       'lens     ' + (r.lens || 'none') + (r.given ? ' (' + r.given[0] + ' x ' + r.given[1] + ', ' + Math.round(r.given[2]) + ' a second)' : ''),
       'drawing  ' + drawn.length + ' a second, ' + canvas.width + ' x ' + canvas.height,
-      'mirror   ' + Mirrors.list[mirror].name,
+      'mirror   ' + (isSolid ? 'none, the egg is solid ' + SOLID.name : Mirrors.list[mirror].name),
       'note     ' + (r.why || 'none') + (refused ? ', not asking again' : '')
     ].join('\n');
   }
 
   // ---------- The loop ----------
   // A picture is drawn only when something has changed: the egg is being turned or brought closer, the camera
-  // has a new picture, the picture is coming or going, or one colour of the mirror is passing into the next. With no camera and no finger, nothing is drawn.
+  // has a new picture, the picture is coming or going, or one colour of the mirror is passing into the next or into the solid egg. With no camera and no finger, nothing is drawn.
   // The picture's sharpness is fixed; the page never changes it by itself.
   let lost = false;
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; if (camera) camera.lose(); });
@@ -847,10 +937,10 @@ const Mirrors = (function () {
     const passed = before ? Math.min(0.1, (now - before) / 1000) : 0; before = now;
     let changed = turning.step(now);
     if (fingers.size === 0 && close > 1) { close = close - 1 < 2e-3 ? 1 : 1 + (close - 1) * Math.exp(-passed / BACK_EASE); changed = true; }
-    if (camera.step(now)) changed = true;
+    if (camera.step(now) && !(isSolid && settled())) changed = true;   // the wholly solid egg shows nothing of the picture, so a new one needs no drawing
     if (passing(now) < 1) { fading = true; changed = true; } else if (fading) { fading = false; changed = true; }
     if (!camera.picture && !camera.busy) wear(0);   // with no picture in the egg the mirror is silver, as at first
-    if (fadeFrom) changed = true;
+    if (fadeFrom || now - solidAt < MIRROR_MS + 50) changed = true;
     if (!lost && gl && (changed || fresh)) { fresh = false; draw(now); }
     tell(now);
     requestAnimationFrame(frame);
