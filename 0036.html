@@ -395,11 +395,19 @@ const Flames = (function () {
   const INSIDE     = [0.13, 0.10];       // the inner face of the shell, seen where the near wall is gone: in full shade, and what the light adds
   const PACE       = 2.2;                // the fire travels this many mm a second over the skin
   const RAGGED     = [9.0, 4.5, 3.0, 1.5, 0.3];   // the burning edge is uneven: two sizes (mm) and how far each moves it (mm); and a fine roughness (mm)
-  const EDGE       = [3.0, 0.35, 9.0];   // by the burning edge: how wide the scorched band is, how wide the hair of glow, how far the fire's light reaches (mm)
-  const STAND      = { apart: 10.5, off: 1.5, roam: 3.5, early: 0.35, outline: 0.65 };   // the places that carry a flame: how far apart on the skin (mm); how far
+  // How it catches. Where: the place on the near side that faces this many degrees up from straight down (0 would be the lowest place).
+  // It starts slowly (so many seconds lost, over the first so many mm), hesitates (so many seconds, while the hole is between two sizes, mm),
+  // and the first hole is off round: two sizes of unevenness (mm) and how much each changes the hole's reach, dying away between two distances (mm).
+  const CATCH      = { up: 42, slow: 1.6, over: 2.5, pause: 0.9, at: [1.5, 2.5], lobes: [6.0, 0.9, 2.5, 0.7], till: [2, 14] };
+  // The shell at the burning edge (mm): how thick the shell is; how wide the glowing cut is; how wide the scorched band ahead of it is
+  // (it is of uneven width); how far the fire's light reaches over the skin.
+  // Seen at a slant the glowing cut would thin to a hairline; it is kept at least "lip" wide as the viewer sees it, so the shell reads as thick.
+  const EDGE       = { thick: 1.2, ember: 1.0, scorch: 4.0, light: 9.0, lip: 0.75 };
+  const SOFT       = { reach: 2.2, after: 3.0 };  // the fire in the egg's place reaches this far past the egg's outline (mm), this many seconds after the skin has gone
+  const STAND      = { apart: 10.5, off: 1.5, roam: 3.5, early: 0.35, outline: 0.85 };   // the places that carry a flame: how far apart on the skin (mm); how far
                                          // off the skin a flame's foot stands; how far a new flame may stand from its place; how many seconds before the
                                          // edge arrives a flame is born; how strong the flames right on the egg's outline are
-  const FIRST      = { more: 3, away: 4.5 };      // where it catches: this many more places close round the first, this far from it (mm)
+  const FIRST      = [[3.0, 0.5], [5.2, 2.9], [6.4, 4.6]];   // where it catches: more places close round the first, each so far from it (mm), in such a direction (radians)
   const GROUP      = { apart: 17, reach: 11 };    // groups of flames: how far apart their middles lie, how far a group reaches (mm)
   const FORM       = 0.55;               // how strong the fire that fills the egg's own place is
   const UNDER      = 1.75;               // on the white page: how much larger than a flame the dark under it is
@@ -420,7 +428,7 @@ const Flames = (function () {
   const GRAIN_READ = 0.68;               // the square of chance values is read this much finer, so its grain comes out at that size
   const MOTTLE     = [9.0, 0.045, 2.2, 0.03];   // faint clouding of the tone: two sizes (mm) and strengths
   const PIT_SHADE  = 0.10;               // how much darker a pit sits
-  const START      = [22, 30, -14];      // the pose it is first seen in (degrees)
+  const START      = [-20, 30, -14];     // the pose it is first seen in (degrees): its lower end tipped toward the viewer
   const VIEW_MM    = 300;                // viewing distance for perspective, in mm
   const MM_TOUCH   = 6.04;               // screen points per mm on a phone (iPhone 16 Pro)
   const MM_DESK    = 3.78;               // screen points per mm on a desktop (96 per inch)
@@ -591,14 +599,18 @@ const Flames = (function () {
   // ---------- The order of burning ----------
   // Worked out once, at the tap: how far every corner of the shape lies from the place that catches, measured along
   // the skin (so the fire goes round the egg, never through it), made a little uneven; and from that the second at
-  // which the fire reaches the corner. The egg catches at the place that is lowest as it is held at that moment.
+  // which the fire reaches the corner. The egg catches low on the side toward the viewer, as it is held at that moment.
+  // The catch is uneven: a hole that is off round, slow to begin, hesitating, then taking.
   const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   function burnOrder(pose, corners) {
     const cols = AROUND + 1, N = (RINGS + 1) * AROUND, X = new Float32Array(N), Y = new Float32Array(N), Z = new Float32Array(N);
-    let first = 0, low = 1e9;
+    // where it catches: the place whose facing, for the viewer, is nearest to "down, and so much toward the eye"
+    const up = CATCH.up * Math.PI / 180, down = -Math.cos(up), toward = Math.sin(up);
+    let first = 0, best = -1e9;
     for (let i = 0; i <= RINGS; i++) for (let k = 0; k < AROUND; k++) {
       const o = (i * cols + k) * 8, n = i * AROUND + k; X[n] = corners[o]; Y[n] = corners[o + 1]; Z[n] = corners[o + 2];
-      const height = pose[3] * X[n] + pose[4] * Y[n] + pose[5] * Z[n]; if (height < low) { low = height; first = n; }
+      const fits = (pose[3] * corners[o + 3] + pose[4] * corners[o + 4] + pose[5] * corners[o + 5]) * down + (pose[6] * corners[o + 3] + pose[7] * corners[o + 4] + pose[8] * corners[o + 5]) * toward;
+      if (fits > best) { best = fits; first = n; }
     }
     // the nearest way over the skin to every corner: from corner to corner, to the sixteen nearest each time
     const STEPS = [1, 0, -1, 0, 0, 1, 0, -1, 1, 1, 1, -1, -1, 1, -1, -1, 1, 2, 1, -2, -1, 2, -1, -2, 2, 1, 2, -1, -2, 1, -2, -1];
@@ -623,10 +635,15 @@ const Flames = (function () {
     for (let i = 0; i <= RINGS; i++) for (let k = 0; k <= AROUND; k++) {
       const n = i * AROUND + k % AROUND, d = far[n];
       const ragged = smooth(0, 6, d) * ((cloudy(X[n], Y[n], Z[n], RAGGED[0], 21) - 0.5) * RAGGED[1] + (cloudy(X[n], Y[n], Z[n], RAGGED[2], 22) - 0.5) * RAGGED[3]);
-      const when = Math.max(0, d + ragged) / PACE; burns[i * cols + k] = when; if (when > last) last = when;
+      const lobed = (1 - smooth(CATCH.till[0], CATCH.till[1], d)) * (CATCH.lobes[1] * (cloudy(X[n], Y[n], Z[n], CATCH.lobes[0], 23) - 0.5) + CATCH.lobes[3] * (cloudy(X[n], Y[n], Z[n], CATCH.lobes[2], 24) - 0.5));
+      const reach = Math.max(0, d * (1 + lobed) + ragged);
+      const when = reach / PACE + CATCH.slow * (1 - Math.exp(-reach / CATCH.over)) + CATCH.pause * smooth(CATCH.at[0], CATCH.at[1], reach);
+      burns[i * cols + k] = when; if (when > last) last = when;
     }
     const o = (((first / AROUND) | 0) * cols + first % AROUND) * 8;
-    return { burns, last, at: [corners[o], corners[o + 1], corners[o + 2]], facing: [corners[o + 3], corners[o + 4], corners[o + 5]] };
+    // the second at which the fire reaches any place on the skin: that of the nearest corner
+    const reaches = p => { let near = 0, least = 1e9; for (let q = 0; q < corners.length; q += 8) { const l = (corners[q] - p[0]) ** 2 + (corners[q + 1] - p[1]) ** 2 + (corners[q + 2] - p[2]) ** 2; if (l < least) { least = l; near = q / 8; } } return burns[near]; };
+    return { burns, last, reaches, at: [corners[o], corners[o + 1], corners[o + 2]], facing: [corners[o + 3], corners[o + 4], corners[o + 5]] };
   }
 
   // ---------- The places that can carry a flame ----------
@@ -651,9 +668,9 @@ const Flames = (function () {
     let round = [side[1] * n[2] - side[2] * n[1], side[2] * n[0] - side[0] * n[2], side[0] * n[1] - side[1] * n[0]]; const l = Math.hypot(round[0], round[1], round[2]); round = round.map(v => v / l);
     const along = [n[1] * round[2] - n[2] * round[1], n[2] * round[0] - n[0] * round[2], n[0] * round[1] - n[1] * round[0]];
     const list = [{ egg: order.at, facing: n, round, along, from: 0.05, chance: 0.37 }];
-    for (let j = 0; j < FIRST.more; j++) { const a = j * Math.PI * 2 / FIRST.more + 0.5, ca = Math.cos(a) * FIRST.away, sa = Math.sin(a) * FIRST.away;
-      list.push({ egg: order.at.map((v, i) => v + ca * round[i] + sa * along[i]), facing: n, round, along, from: FIRST.away / PACE * (0.6 + 0.3 * j), chance: 0.11 + 0.27 * j }); }
-    for (const p of spots) if (far3(p.egg, order.at) > FIRST.away + 2.5)
+    FIRST.forEach(([away, a], j) => { const egg = order.at.map((v, i) => v + away * (Math.cos(a) * round[i] + Math.sin(a) * along[i]));
+      list.push({ egg, facing: n, round, along, from: Math.max(0.3, order.reaches(egg) - STAND.early), chance: 0.11 + 0.27 * j }); });
+    for (const p of spots) if (far3(p.egg, order.at) > 8.5)
       list.push({ egg: p.egg, facing: p.facing, round: p.round, along: p.along, from: Math.max(0.05, order.burns[p.corner] - STAND.early), chance: p.chance });
     // some neighbours are gathered in groups, whose flames can lean together into one body
     const middles = [];
@@ -669,7 +686,7 @@ const Flames = (function () {
     for (const p of places) {
       const e = p.egg, n = p.facing, r = p.round, a = p.along;
       const nx = m[0] * n[0] + m[1] * n[1] + m[2] * n[2], ny = m[3] * n[0] + m[4] * n[1] + m[5] * n[2], nz = m[6] * n[0] + m[7] * n[1] + m[8] * n[2];
-      const off = nz >= 0 ? STAND.off : -STAND.off;                         // a foot stands a little toward the viewer, off the wall
+      const off = nz >= 0 ? STAND.off : -(STAND.off + EDGE.thick);          // a foot stands a little toward the viewer, off the wall
       p.at[0] = m[0] * e[0] + m[1] * e[1] + m[2] * e[2] + nx * off; p.at[1] = m[3] * e[0] + m[4] * e[1] + m[5] * e[2] + ny * off; p.at[2] = m[6] * e[0] + m[7] * e[1] + m[8] * e[2] + nz * off;
       p.u[0] = m[0] * r[0] + m[1] * r[1] + m[2] * r[2]; p.u[1] = m[3] * r[0] + m[4] * r[1] + m[5] * r[2]; p.u[2] = m[6] * r[0] + m[7] * r[1] + m[8] * r[2];
       p.v[0] = m[0] * a[0] + m[1] * a[1] + m[2] * a[2]; p.v[1] = m[3] * a[0] + m[4] * a[1] + m[5] * a[2]; p.v[2] = m[6] * a[0] + m[7] * a[1] + m[8] * a[2];
@@ -683,23 +700,27 @@ const Flames = (function () {
   const three = v => 'vec3(' + v.map(x => x.toFixed(4)).join(', ') + ')';
   const CORNER = `#version 300 es
     layout(location = 0) in vec3 place; layout(location = 1) in vec3 facing; layout(location = 2) in vec2 lies; layout(location = 3) in float burns;
-    uniform mat3 turned; uniform vec2 half_; uniform float perMm;
+    uniform mat3 turned; uniform vec2 half_; uniform float perMm; uniform float clock;
+    uniform float push;                     // how far the whole shape is moved along its facing (mm): the inner wall of the shell lies inward
+    uniform float swell;                    // how far it swells outward once the fire has passed (mm): the fire in the egg's place
     out vec3 own; out vec3 faces; out vec2 where; out vec3 seen; out float burn;
     void main() {
-      vec3 w = turned * place; float away = ${VIEW_MM.toFixed(1)} - w.z;
+      vec3 w = turned * (place + facing * (push + swell * smoothstep(0.0, ${SOFT.after.toFixed(2)}, clock - burns))); float away = ${VIEW_MM.toFixed(1)} - w.z;
       gl_Position = vec4(w.x * perMm * ${VIEW_MM.toFixed(1)} / half_.x, w.y * perMm * ${VIEW_MM.toFixed(1)} / half_.y, -w.z / 80.0 * away, away);
       own = place; faces = facing; where = lies; seen = w; burn = burns;
     }`;
-  // The shell: its skin from outside, and its inner face where the near wall is gone. Behind the burning edge there is no shell.
+  // The shell: its skin from outside, and (inner above 0) its inner face, a wall of its own just inside, seen where the near wall
+  // is gone. Behind the burning edge there is no shell; at the edge the cut through the shell glows.
   const POINT = `#version 300 es
     precision highp float;
     in vec3 own; in vec3 faces; in vec2 where; in vec3 seen; in float burn;
     uniform mat3 turned; uniform sampler2D pits; uniform sampler2D grain;
-    uniform vec3 lampAt; uniform float clock; uniform float room; uniform float fireLight;
+    uniform vec3 lampAt; uniform float clock; uniform float room; uniform float fireLight; uniform float inner; uniform float dots;   // dots: picture points per mm
     out vec4 colour;
     const vec3 shell = ${three(FINISH.shell)}; const vec3 sheenOf = ${three(FINISH.sheen)}; const vec3 rimOf = ${three(FINISH.rim)};
     void main() {
       float ahead = (burn - clock) * ${PACE.toFixed(3)};                     // how many mm ahead of the burning edge this place lies
+      float glows = max(${EDGE.ember.toFixed(3)}, ${EDGE.lip.toFixed(3)} * dots * length(vec2(dFdx(ahead), dFdy(ahead))));   // how wide the glowing cut is here, along the skin
       if (ahead < -${RAGGED[4].toFixed(3)}) discard;
       vec3 smooth_ = normalize(faces);
       vec4 pit = texture(pits, where);
@@ -711,7 +732,7 @@ const Flames = (function () {
       vec3 lamp = normalize(lampAt), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
       vec3 glowing = vec3(1.0, 0.60, 0.26) * fireLight * (0.85 + 0.15 * sin(clock * 9.0 + seen.x));     // the fire's own light
       vec3 c;
-      if (gl_FrontFacing) {
+      if (inner == 0.0) {
         vec3 n = smooth_ + (pit.rgb - 128.0 / 255.0) / 1.2;
         n = normalize(n + ${GRAIN[1].toFixed(3)} * 0.92 * ${FINISH.rough.toFixed(3)} * (g.rgb - 0.5));
         vec3 nw = turned * n;
@@ -721,14 +742,20 @@ const Flames = (function () {
         float tone = (${FINISH.shade[0].toFixed(3)} + ${FINISH.shade[1].toFixed(3)} * lit) * pit.a * 1.25 * (1.0 + 0.02 * (g.g - 0.5));
         vec3 tint = mix(${three(WARM)}, ${three(COOL)}, lit);
         c = (shell * tint * tone + sheenOf * sheen * (0.85 + ${FINISH.glitter.toFixed(3)} * (g.a - 0.5)) + rimOf * rim) * room;
-        c += shell * glowing * exp(-ahead / ${EDGE[2].toFixed(2)}) * 0.75;
+        c += shell * glowing * exp(-ahead / ${EDGE.light.toFixed(2)}) * 0.75;
       } else {
         vec3 nw = -(turned * smooth_);
         float lit = clamp(dot(nw, lamp) * 0.5 + 0.5, 0.0, 1.0);
-        c = shell * (${INSIDE[0].toFixed(3)} + ${INSIDE[1].toFixed(3)} * lit) * room + shell * glowing * (0.16 + 0.60 * exp(-ahead / ${(EDGE[2] * 1.5).toFixed(2)}));
+        c = shell * (${INSIDE[0].toFixed(3)} + ${INSIDE[1].toFixed(3)} * lit) * room + shell * glowing * (0.16 + 0.60 * exp(-ahead / ${(EDGE.light * 1.5).toFixed(2)}));
       }
-      c = mix(c, vec3(0.055, 0.04, 0.03), pow(1.0 - smoothstep(0.0, ${EDGE[0].toFixed(2)}, ahead), 1.6) * 0.95);   // a thin scorched edge
-      c += vec3(1.0, 0.42, 0.09) * (1.0 - smoothstep(0.0, ${EDGE[1].toFixed(2)}, ahead)) * 0.9;                     // and a hair of glow where it burns
+      // ahead of the edge the shell is scorched, in a band of uneven width with a broken margin
+      float lump = smoothstep(-1.3, 1.3, sin(own.x * 0.9 + 1.3) + sin(own.y * 0.8) + sin(own.z * 1.1 + 0.7));
+      float band = ${EDGE.scorch.toFixed(2)} * (0.60 + 0.80 * lump);
+      c = mix(c, vec3(0.055, 0.04, 0.03), pow(1.0 - smoothstep(0.0, band, ahead + (g.g - 0.5) * 0.8), 1.6) * 0.95);
+      // the cut through the shell glows: an ember band with brighter and darker spots that crawl along it
+      float crawl = smoothstep(-1.2, 1.2, sin(own.x * 2.1 + clock * 1.3) + sin(own.y * 1.7 - clock * 0.9) + sin(own.z * 2.3 + clock * 1.1));
+      vec3 ember = mix(vec3(0.62, 0.07, 0.01), vec3(1.0, 0.60, 0.16), clamp(crawl * 1.1 + (g.r - 0.5) * 0.5, 0.0, 1.0)) * (0.25 + 0.75 * fireLight);
+      c = mix(c, ember, 1.0 - smoothstep(glows * 0.55, glows, ahead));
       colour = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`;
   // The place the shell filled: where the fire has passed, the form itself goes on flaming, as soft streams that rise.
@@ -743,14 +770,14 @@ const Flames = (function () {
       if (since <= (shade > 0.0 ? -0.2 : 0.0)) discard;                      // the dark reaches a hair under the edge of the shell, so no page shows between them
       vec3 nw = normalize(turned * faces), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
       vec2 a = texture(pattern, vec2(seen.x * 0.040, seen.y * 0.011 - clock * 0.34)).rg, b = texture(pattern, vec2(seen.x * 0.075 + 0.31, seen.y * 0.019 - clock * 0.56)).gb;
-      float within = clamp(-dot(ray, nw), 0.0, 1.0) + (a.y - 0.5) * 0.22;    // 0 at the form's outline, 1 where it faces the eye: the outline stays soft
+      float within = clamp(-dot(ray, nw), 0.0, 1.0) + (a.y - 0.5) * 0.30 + (b.x - 0.5) * 0.14;   // 0 at the form's outline, 1 where it faces the eye; uneven, so no clean line is left
       if (shade > 0.0) {
-        float d = clamp(shade * smoothstep(0.0, 0.36, within), 0.0, 1.0);
+        float d = clamp(shade * smoothstep(0.0, 0.50, within), 0.0, 1.0);
         vec3 T = vec3(pow(1.0 - d, 0.55), 1.0 - d, pow(1.0 - d, 1.7)); float m = min(T.r, min(T.g, T.b));
         colour = vec4(T - m, 1.0 - m); return;
       }
       float streams = a.x * b.x * 2.4 + 0.35 * (b.y - 0.5);
-      float much = strength * smoothstep(0.1, 1.5, since) * smoothstep(0.03, 0.50, within) * (0.38 + 0.85 * streams * streams) * (0.88 + 0.12 * sin(clock * 1.7 + seen.y * 0.2));
+      float much = strength * smoothstep(0.1, 1.5, since) * smoothstep(0.04, 0.62, within) * (0.38 + 0.85 * streams * streams) * (0.88 + 0.12 * sin(clock * 1.7 + seen.y * 0.2));
       vec3 warm = mix(vec3(1.0, 0.36, 0.05), vec3(1.0, 0.56, 0.24), smoothstep(0.15, 0.85, much));
       colour = vec4(warm * much, ${BODY.toFixed(3)} * clamp(much, 0.0, 1.0));
     }`;
@@ -789,8 +816,8 @@ const Flames = (function () {
     picture(0, MAP[0], MAP[1], made.pits, gl.CLAMP_TO_EDGE); picture(1, 128, 128, made.grain, gl.REPEAT);
     fire = Fire.start(gl, whole, 2);                       // the fire keeps its own small pattern, as the third picture
     parts = { skin, form, list, burns, of: {}, in: {} };
-    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'clock', 'room', 'fireLight', 'pits', 'grain']) parts.of[name] = gl.getUniformLocation(skin, name);
-    for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern']) parts.in[name] = gl.getUniformLocation(form, name);
+    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'clock', 'room', 'fireLight', 'pits', 'grain', 'push', 'swell', 'inner', 'dots']) parts.of[name] = gl.getUniformLocation(skin, name);
+    for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern', 'push', 'swell']) parts.in[name] = gl.getUniformLocation(form, name);
     gl.useProgram(skin); gl.uniform1i(parts.of.pits, 0); gl.uniform1i(parts.of.grain, 1);
     gl.useProgram(form); gl.uniform1i(parts.in.pattern, fire.pattern);
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
@@ -810,7 +837,7 @@ const Flames = (function () {
   function drawForm(pose, shade) {
     gl.useProgram(parts.form); gl.bindVertexArray(parts.list);
     gl.uniformMatrix3fv(parts.in.turned, true, pose); gl.uniform2f(parts.in.half_, W / 2, H / 2); gl.uniform1f(parts.in.perMm, perMm * close);
-    gl.uniform1f(parts.in.clock, clock); gl.uniform1f(parts.in.shade, shade); gl.uniform1f(parts.in.strength, FORM);
+    gl.uniform1f(parts.in.clock, clock); gl.uniform1f(parts.in.shade, shade); gl.uniform1f(parts.in.strength, FORM); gl.uniform1f(parts.in.push, 0); gl.uniform1f(parts.in.swell, SOFT.reach);
     gl.enable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     if (shade > 0) gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
     gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
@@ -835,12 +862,18 @@ const Flames = (function () {
     if (flames && white > 0.004) { drawForm(pose, white); fire.draw(sheets, Object.assign({ shade: white, grow: UNDER }, view)); }
     // the shell that is left
     if (!flames || clock < allGone + 1) {
-      gl.useProgram(parts.skin); gl.bindVertexArray(parts.list); gl.enable(gl.DEPTH_TEST);
-      if (flames) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);       // before the tap only the outside can be seen; once it burns, the inner face too
+      gl.useProgram(parts.skin); gl.bindVertexArray(parts.list); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
       gl.uniformMatrix3fv(parts.of.turned, true, pose); gl.uniform2f(parts.of.half_, W / 2, H / 2); gl.uniform1f(parts.of.perMm, perMm * close);
       gl.uniform3fv(parts.of.lampAt, LAMP); gl.uniform1f(parts.of.clock, clock);
       gl.uniform1f(parts.of.room, 1 - (DIMS.black + (DIMS.white - DIMS.black) * white) * glow); gl.uniform1f(parts.of.fireLight, smooth(0, 0.5, clock));
+      gl.uniform1f(parts.of.swell, 0); gl.uniform1f(parts.of.dots, perMm * close * canvas.width / W);
+      gl.uniform1f(parts.of.inner, 0); gl.uniform1f(parts.of.push, 0);                         // the skin, from outside
       gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
+      if (flames) {                                                                             // once it burns, the shell can be seen into: the inner face of the far wall
+        gl.cullFace(gl.FRONT); gl.uniform1f(parts.of.inner, 1); gl.uniform1f(parts.of.push, -EDGE.thick);
+        gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
+        gl.cullFace(gl.BACK);
+      }
       gl.disable(gl.CULL_FACE); gl.bindVertexArray(null);
     }
     if (!flames) return;
@@ -850,7 +883,7 @@ const Flames = (function () {
   }
 
   // ---------- The tap, the long hold and the pinch ----------
-  // A tap anywhere lights the egg at its lowest place. A finger resting anywhere flips the page between white and black.
+  // A tap anywhere lights the egg, low on the side toward the viewer. A finger resting anywhere flips the page between white and black.
   // Two fingers bring the egg closer. These listen before the turning does, so a finger beside the egg can be kept from turning it.
   let close = 1, pinch = null;            // how many times life size it is seen at; the pinch under way
   let tap = null, hold = null;            // the touch that may still prove a tap; the wait for a long hold
