@@ -182,6 +182,7 @@ const Fire = (function () {
   const BLUE = [0.07, 0.19, 0.70];             // the nearly unseen foot of a flame
   const MOST = 400;                            // the most sheets at once
   const EACH = 12;                             // numbers told of each sheet
+  const NONE = [0, 0, 0, 0];
 
   const CORNER = `#version 300 es
     in vec2 grid;                 // along (0 foot, 1 tip), across (-1 to 1)
@@ -220,10 +221,16 @@ const Fire = (function () {
   const POINT = `#version 300 es
     precision highp float;
     in vec4 v; in vec3 own; in vec2 lies;
-    uniform sampler2D pattern; uniform float clock; uniform float body; uniform float over; uniform vec3 foot; uniform float shade;
+    uniform sampler2D pattern; uniform float clock; uniform float body; uniform float over; uniform vec3 foot; uniform float shade; uniform vec4 smoke;
     out vec4 colour;
     void main() {
       float s = own.y > 0.5 ? v.x : -v.x, t = v.y, r = own.z;
+      if (smoke.a > 0.0) {                                                                               // drawn as smoke: a thin grey veil, soft to every side, broken by the air it rises in
+        vec2 air = texture(pattern, vec2(lies.x * 0.030 + own.x * 0.37, lies.y * 0.016 - clock * 0.30)).rg;
+        float veil = pow(max(1.0 - v.x * v.x, 0.0), 1.5) * smoothstep(0.0, 0.35, t) * pow(max(1.0 - t, 0.0), 0.9);
+        float much = clamp(smoke.a * v.w * veil * smoothstep(0.30, 0.75, air.r + 0.25 * air.g) * 1.6, 0.0, 1.0);
+        colour = vec4(smoke.rgb * much, much); return;
+      }
       if (shade > 0.0) {                                                                                 // the dark that lies under a flame, a little larger than the flame, fainter under a faint flame
         float d = clamp(shade * min(v.w / 1.1, 1.0) * pow(max(1.0 - v.x * v.x, 0.0), 1.6) * smoothstep(0.0, 0.38, t) * pow(max(1.0 - t, 0.0), 1.15) * 2.1, 0.0, 1.0);
         vec3 T = vec3(pow(1.0 - d, 0.55), 1.0 - d, pow(1.0 - d, 1.7)); float m = min(T.r, min(T.g, T.b));
@@ -270,7 +277,7 @@ const Fire = (function () {
 
   function start(gl, whole, unit) {
     const program = whole(CORNER, POINT), at = {};
-    for (const name of ['clock', 'half_', 'perMm', 'centre', 'body', 'over', 'foot', 'pattern', 'grow', 'shade']) at[name] = gl.getUniformLocation(program, name);
+    for (const name of ['clock', 'half_', 'perMm', 'centre', 'body', 'over', 'foot', 'pattern', 'grow', 'shade', 'smoke']) at[name] = gl.getUniformLocation(program, name);
     const picture = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, picture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, patternPicture());
     gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -288,6 +295,7 @@ const Fire = (function () {
       triangles: order.length / 3, pattern: unit,
       // sheets: a list of { at: [x, y, z], tall, wide, chance, strong, restless, lean: [x, z], round, swell }
       // view: { clock, half, perMm, centre, body, over, behind } (behind: these flames can be hidden by what stands before them)
+      //   and, if wished: shade, grow (the sheets drawn as the dark under them, so much larger); smoke: [red, green, blue, strength] (the sheets drawn as smoke)
       draw(sheets, view) {
         let n = 0;
         for (const f of sheets) { if (n >= MOST || f.tall <= 0.05) continue; const o = n * EACH;
@@ -297,7 +305,7 @@ const Fire = (function () {
         if (!n) return 0;
         gl.useProgram(program); gl.bindVertexArray(list); gl.bindBuffer(gl.ARRAY_BUFFER, told); gl.bufferSubData(gl.ARRAY_BUFFER, 0, numbers, 0, n * EACH);
         gl.uniform1f(at.clock, view.clock); gl.uniform2f(at.half_, view.half[0], view.half[1]); gl.uniform1f(at.perMm, view.perMm); gl.uniform2f(at.centre, view.centre[0], view.centre[1]);
-        gl.uniform1f(at.grow, view.shade ? view.grow : 1); gl.uniform1f(at.shade, view.shade || 0); gl.uniform1f(at.body, view.body); gl.uniform1f(at.over, view.over); gl.uniform3fv(at.foot, BLUE); gl.uniform1i(at.pattern, unit);
+        gl.uniform1f(at.grow, view.shade ? view.grow : 1); gl.uniform1f(at.shade, view.shade || 0); gl.uniform4fv(at.smoke, view.smoke || NONE); gl.uniform1f(at.body, view.body); gl.uniform1f(at.over, view.over); gl.uniform3fv(at.foot, BLUE); gl.uniform1i(at.pattern, unit);
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE);
         if (view.behind) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
         gl.drawElementsInstanced(gl.TRIANGLES, order.length, gl.UNSIGNED_SHORT, 0, n);
@@ -337,14 +345,18 @@ const Flames = (function () {
   //            roam (how far a new flame may stand from it), room (how far the form reaches to either side of it),
   //            and, if wished: u, v (the two directions a new flame may stand aside in; without them, right and up),
   //            back (how far its flames lean toward the eye, as a share of their height), dim (its flames' strength, 0 to 1),
-  //            fresh (how much of the boost of a fresh fire it takes, 0 to 1), small (true: it bears small licks only) }]
+  //            fresh (how much of the boost of a fresh fire it takes, 0 to 1), small (true: it bears small licks only),
+  //            size (its flames are this many times as large),
+  //            till, wait, sink (the fire goes out there: no flame is born after the second "till", and those that stand sink
+  //            away over "sink" seconds, beginning "wait" seconds later). These may be set at any time. }]
   function start(places) {
     const groups = {};
-    places.forEach((p, i) => {
+    const ready = (p, i) => {
       let n = (7919 * (i + 1) + Math.floor(p.chance * 65536)) >>> 0; p.rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
       p.lives = []; p.next = p.from; p.rate = 0.40 + 0.45 * p.rnd();
       if (p.group >= 0 && !groups[p.group]) groups[p.group] = { x: 0, n: 0 };
-    });
+    };
+    places.forEach(ready);
     let n = 40961; const rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
     Object.keys(groups).forEach((key, i) => { const g = groups[key]; g.melts = i % 5 !== 2 && i % 5 !== 4; g.rate = 0.45 + 0.45 * rnd(); g.phase = rnd() * 6.28; g.swell = 0.38 + 0.40 * rnd(); g.chance = rnd(); });
     function born(p) {                                           // the next flame at this place
@@ -359,24 +371,28 @@ const Flames = (function () {
     }
     return {
       groups,
+      add(p) { ready(p, places.length); places.push(p); },       // one more place, while the fire burns
       sheets(clock) {
         const out = [];
         for (const g of Object.values(groups)) { g.together = g.melts ? Math.pow(0.5 + 0.5 * Math.sin(clock * g.rate + g.phase), 2.2) : 0; g.u = fract(clock * g.swell + g.chance); g.x = 0; g.n = 0; }
         for (const p of places) if (p.group >= 0) { const g = groups[p.group]; g.x += p.at[0]; g.n++; }           // where each group's middle is now
         for (const p of places) {
           if (clock <= p.from) continue;
-          while (p.next < clock) born(p);
+          const out_ = p.till === undefined ? 0 : smooth(p.till + (p.wait || 0), p.till + (p.wait || 0) + p.sink, clock);   // how far the fire there has gone out
+          if (out_ >= 1) continue;
+          const stop = p.till === undefined ? clock : Math.min(clock, p.till);
+          while (p.next < stop) born(p);
           const g = p.group >= 0 ? groups[p.group] : null, young = (p.fresh === undefined ? 1 : p.fresh) * (1 - smooth(FRESH.lasts * 0.4, FRESH.lasts, clock - p.from)), fresh = 1 + (FRESH.taller - 1) * young;
           const far = Number(p.far) || 0, dim = p.dim === undefined ? 1 : p.dim;
           for (let i = p.lives.length - 1; i >= 0 && i >= p.lives.length - 3; i--) {
             const f = p.lives[i], age = (clock - f.from) / f.lasts; if (age <= 0 || age >= 1) continue;
             const k = f.kind, grown = smooth(0, 0.30, age) * (1 - smooth(0.68, 1.0, age));               // born, grows, fades
-            let tall = f.tall * grown * fresh * (0.90 + 0.10 * Math.sin(clock * (0.5 + f.chance) + f.chance * 40));
+            let tall = f.tall * grown * fresh * (p.size || 1) * (1 - 0.6 * out_) * (0.90 + 0.10 * Math.sin(clock * (0.5 + f.chance) + f.chance * 40));
             const at = p.u ? [p.at[0] + f.dx * p.u[0] + f.dy * p.v[0], p.at[1] + f.dx * p.u[1] + f.dy * p.v[1], p.at[2] + f.dx * p.u[2] + f.dy * p.v[2]] : [p.at[0] + f.dx, p.at[1] + f.dy, p.at[2]];
             let lean = f.aside + 0.10 * Math.sin(clock * 0.37 + f.chance * 30), swell = fract(clock * p.rate + f.chance);
             if (g) { tall *= 1 + TOGETHER.taller * g.together; lean += Math.max(-0.5, Math.min(0.5, (g.x / g.n - at[0]) / Math.max(tall, 6))) * TOGETHER.lean * g.together; swell = fract(g.u + 0.06 * (f.chance - 0.5)); }
             tall *= 1 + (FAR.tall - 1) * far;
-            out.push({ at, tall, wide: Math.min((tall * f.slim + k.plus * grown) * (1 + (FRESH.wider - 1) * young), 2 * p.room + 2.5), chance: f.chance, strong: k.strong * (1 + (FRESH.stronger - 1) * young) * (1 + (FAR.strong - 1) * far) * dim * Math.sqrt(grown), restless: k.restless,
+            out.push({ at, tall, wide: Math.min((tall * f.slim + k.plus * grown) * (1 + (FRESH.wider - 1) * young), 2 * p.room + 2.5), chance: f.chance, strong: k.strong * (1 + (FRESH.stronger - 1) * young) * (1 + (FAR.strong - 1) * far) * dim * Math.sqrt(grown) * (1 - out_), restless: k.restless,
               lean: [lean, p.back || 0], round: k.round, swell, far: far > 0.5 });
           }
         }
@@ -422,6 +438,21 @@ const Flames = (function () {
   const DIMS       = { white: 0.45, black: 0.50 };   // how much of the room's light on the egg goes as the fire grows
   const FULL       = 12;                 // with this many flames the fire counts as fully grown
   const BODY       = 0.72;               // how much a flame covers what is behind it (the fuller, the less a heap of flames burns out to white)
+  // A tap on the egg once it is all fire calls it back, as out of a forge. It can be called back so many seconds after the last of the
+  // shell has burned (ready), and the return lasts so many seconds (lasts). The shell comes back from the place that first caught, in the
+  // order it burned: the first of it "from" seconds after the tap, the last of it "spread" seconds later. Each place comes back white hot and
+  // glows for "cools" seconds (unevenly: up to this share more or less), and after the glow a faint tint of heated steel passes over it
+  // (its strength). Meanwhile the fire in the egg's place flares (so much stronger, and so far toward one even body), is hottest just where
+  // the shell is about to return (gathers: by so much), and draws in onto the egg in the last "draws" seconds before the shell arrives there; no flame is born any more, the last of them beginning to sink "linger" seconds after the tap, each over
+  // one of "sink" seconds; and small licks (so many places, where the shell faces the viewer at least so squarely (faces), each for one of "lick" seconds, so many times a lick's size at first and at
+  // last, standing at most "roam" mm from their place) stand on the shell where it is still hot, none later than "licksEnd" seconds after the tap.
+  const RETURN     = { ready: 2.0, lasts: 8.0, from: 1.0, spread: 4.5, cools: 1.5, uneven: 0.14, tint: 0.30, flare: 0.8, even: 0.6, gathers: 1.2, draws: 1.2,
+                       linger: 0.6, sink: [1.0, 1.8], licks: 18, lick: [0.8, 1.6], size: [0.9, 0.6], roam: 1.2, faces: 0.6, licksEnd: 6.6 };
+  // Smoke: as flames die, thin wisps lift from where they stood. One in so many of the flames' places gives one, and one in so many of the
+  // licks', where that place is at least so many mm above the egg's middle (above); a wisp lasts one of "lasts" seconds, rises so many mm a second, grows from the first to the second height and width (mm), and
+  // moves at this share of the fire's pace. Its colour and strength on the white page and on the black.
+  const SMOKE      = { ofFlames: 6, ofLicks: 2, above: -4, lasts: [2.6, 3.4], rise: 5.0, tall: [9, 30], wide: [4, 10], slow: 0.35,
+                       white: [0.45, 0.44, 0.43, 0.34], black: [0.60, 0.60, 0.62, 0.26] };
   const PICTURES   = 30;                 // pictures a second while it burns
   const TAP_MS     = 500;                // a touch that lifts within this long, without having moved, is a tap
   const HOLD_MS    = 800;                // a finger resting this long flips the page
@@ -728,9 +759,13 @@ const Flames = (function () {
     uniform mat3 turned; uniform vec2 half_; uniform float perMm; uniform float clock;
     uniform float push;                     // how far the whole shape is moved along its facing (mm): the inner wall of the shell lies inward
     uniform float swell;                    // how far it swells outward once the fire has passed (mm): the fire in the egg's place
-    out vec3 own; out vec3 faces; out vec2 where; out vec3 seen; out float burn;
+    uniform float back;                     // seconds since the tap that calls the egg back (below 0: there has been none)
+    uniform float lastly;                   // the second of the burn at which the last of the shell went
+    out vec3 own; out vec3 faces; out vec2 where; out vec3 seen; out float burn; out float until;
     void main() {
-      vec3 w = turned * (place + facing * (push + swell * smoothstep(0.0, ${SOFT.after.toFixed(2)}, clock - burns))); float away = ${VIEW_MM.toFixed(1)} - w.z;
+      // called back, the shell returns here so many seconds from now; before it does, the fire in the egg's place draws in onto the egg
+      until = back < 0.0 ? 1000.0 : ${RETURN.from.toFixed(2)} + burns / lastly * ${RETURN.spread.toFixed(2)} - back;
+      vec3 w = turned * (place + facing * (push + swell * smoothstep(0.0, ${SOFT.after.toFixed(2)}, clock - burns) * smoothstep(0.0, ${RETURN.draws.toFixed(2)}, until))); float away = ${VIEW_MM.toFixed(1)} - w.z;
       gl_Position = vec4(w.x * perMm * ${VIEW_MM.toFixed(1)} / half_.x, w.y * perMm * ${VIEW_MM.toFixed(1)} / half_.y, -w.z / 80.0 * away, away);
       own = place; faces = facing; where = lies; seen = w; burn = burns;
     }`;
@@ -738,13 +773,16 @@ const Flames = (function () {
   // is gone. Behind the burning edge there is no shell; at the edge the cut through the shell glows.
   const POINT = `#version 300 es
     precision highp float;
-    in vec3 own; in vec3 faces; in vec2 where; in vec3 seen; in float burn;
+    in vec3 own; in vec3 faces; in vec2 where; in vec3 seen; in float burn; in float until;
     uniform mat3 turned; uniform sampler2D pits; uniform sampler2D grain;
     uniform vec3 lampAt; uniform float clock; uniform float room; uniform float fireLight; uniform float inner; uniform float dots;   // dots: picture points per mm
+    uniform float back; uniform float lastly;                                // as at the corners
     out vec4 colour;
     const vec3 shell = ${three(FINISH.shell)}; const vec3 sheenOf = ${three(FINISH.sheen)}; const vec3 rimOf = ${three(FINISH.rim)};
     void main() {
-      float ahead = (burn - clock) * ${PACE.toFixed(3)};                     // how many mm ahead of the burning edge this place lies
+      // how many mm of shell lie between this place and the edge: ahead of the burning edge, or, called back, behind the returning one
+      float pace = back < 0.0 ? ${PACE.toFixed(3)} : ${PACE.toFixed(3)} * lastly / ${RETURN.spread.toFixed(2)};
+      float ahead = back < 0.0 ? (burn - clock) * pace : -until * pace;
       float glows = max(${EDGE.ember.toFixed(3)}, ${EDGE.lip.toFixed(3)} * dots * length(vec2(dFdx(ahead), dFdy(ahead))));   // how wide the glowing cut is here, along the skin
       if (ahead < -${RAGGED[4].toFixed(3)}) discard;
       vec3 smooth_ = normalize(faces);
@@ -778,26 +816,44 @@ const Flames = (function () {
         float lit = clamp(dot(nw, lamp) * 0.5 + 0.5, 0.0, 1.0);
         c = shell * (${INSIDE[0].toFixed(3)} + ${INSIDE[1].toFixed(3)} * lit) * room + shell * glowing * (0.16 + 0.60 * exp(-ahead / ${(EDGE.light * 1.5).toFixed(2)}));
       }
-      // ahead of the edge the shell is scorched, in a band of uneven width with a broken margin
       float lump = smoothstep(-1.3, 1.3, sin(own.x * 0.9 + 1.3) + sin(own.y * 0.8) + sin(own.z * 1.1 + 0.7));
-      float band = ${EDGE.scorch.toFixed(2)} * (0.60 + 0.80 * lump);
-      c = mix(c, vec3(0.055, 0.04, 0.03), pow(1.0 - smoothstep(0.0, band, ahead + (g.g - 0.5) * 0.8), 1.6) * 0.95);
-      // the cut through the shell glows: an ember band with brighter and darker spots that crawl along it
-      float crawl = smoothstep(-1.2, 1.2, sin(own.x * 2.1 + clock * 1.3) + sin(own.y * 1.7 - clock * 0.9) + sin(own.z * 2.3 + clock * 1.1));
-      vec3 ember = mix(vec3(0.62, 0.07, 0.01), vec3(1.0, 0.60, 0.16), clamp(crawl * 1.1 + (g.r - 0.5) * 0.5, 0.0, 1.0)) * (0.25 + 0.75 * fireLight);
-      c = mix(c, ember, 1.0 - smoothstep(glows * 0.55, glows, ahead));
+      if (back < 0.0) {
+        // ahead of the edge the shell is scorched, in a band of uneven width with a broken margin
+        float band = ${EDGE.scorch.toFixed(2)} * (0.60 + 0.80 * lump);
+        c = mix(c, vec3(0.055, 0.04, 0.03), pow(1.0 - smoothstep(0.0, band, ahead + (g.g - 0.5) * 0.8), 1.6) * 0.95);
+        // the cut through the shell glows: an ember band with brighter and darker spots that crawl along it
+        float crawl = smoothstep(-1.2, 1.2, sin(own.x * 2.1 + clock * 1.3) + sin(own.y * 1.7 - clock * 0.9) + sin(own.z * 2.3 + clock * 1.1));
+        vec3 ember = mix(vec3(0.62, 0.07, 0.01), vec3(1.0, 0.60, 0.16), clamp(crawl * 1.1 + (g.r - 0.5) * 0.5, 0.0, 1.0)) * (0.25 + 0.75 * fireLight);
+        c = mix(c, ember, 1.0 - smoothstep(glows * 0.55, glows, ahead));
+      } else {
+        // called back, the shell returns white hot and cools, some places sooner than others: through yellow, orange and dull red,
+        // then a passing tint of heated steel (blue, then straw), then the finish it had
+        float slow = 0.5 + (sin(own.x * 0.31 + 1.3) + sin(own.y * 0.27) + sin(own.z * 0.36 + 0.7)) / 6.0 + (g.g - 0.5) * 0.25;
+        float cooled = -until / (${RETURN.cools.toFixed(2)} * (${(1 - RETURN.uneven).toFixed(2)} + ${(2 * RETURN.uneven).toFixed(2)} * slow));   // 0 as it returns, 1 as its glow has gone
+        float heat = clamp(1.0 - cooled, 0.0, 1.0), passing = (cooled - 0.80) / 0.65;
+        vec3 steel = mix(vec3(0.66, 0.74, 1.0), vec3(1.0, 0.88, 0.62), smoothstep(0.20, 0.60, passing + (g.g - 0.5) * 0.2));
+        c *= mix(vec3(1.0), steel, ${RETURN.tint.toFixed(2)} * smoothstep(0.0, 0.30, passing) * (1.0 - smoothstep(0.55, 1.0, passing)));
+        vec3 hot = mix(vec3(0.34, 0.03, 0.01), vec3(0.86, 0.17, 0.03), smoothstep(0.0, 0.30, heat));
+        hot = mix(hot, vec3(1.0, 0.50, 0.10), smoothstep(0.28, 0.58, heat));
+        hot = mix(hot, vec3(1.0, 0.82, 0.42), smoothstep(0.55, 0.84, heat));
+        hot = mix(hot, vec3(1.0, 0.96, 0.85), smoothstep(0.80, 1.0, heat));
+        c = mix(c, hot * (0.82 + 0.18 * pit.a * 1.25) * (0.94 + 0.12 * g.r), smoothstep(0.0, 0.55, heat));
+        float lip = min(glows, 2.0);                                                                     // its leading edge, kept wide enough to be seen at a slant
+        c = mix(c, vec3(1.0, 0.97, 0.88), 1.0 - smoothstep(lip * 0.55, lip, ahead));
+      }
       colour = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`;
   // The place the shell filled: where the fire has passed, the form itself goes on flaming, as soft streams that rise.
   // The same shape, drawn dark, is what lies under that fire on the white page.
   const FORM_POINT = `#version 300 es
     precision highp float;
-    in vec3 faces; in vec3 seen; in float burn;
-    uniform mat3 turned; uniform sampler2D pattern; uniform float clock; uniform float shade; uniform float strength;
+    in vec3 faces; in vec3 seen; in float burn; in float until;
+    uniform mat3 turned; uniform sampler2D pattern; uniform float clock; uniform float shade; uniform float strength; uniform float flared;
     out vec4 colour;
     void main() {
       float since = clock - burn;                                            // seconds since the fire passed here
       if (since <= (shade > 0.0 ? -0.2 : 0.0)) discard;                      // the dark reaches a hair under the edge of the shell, so no page shows between them
+      if (until <= -0.05) discard;                                           // called back: where the shell has returned there is no fire in its place any more (it reaches a hair under the shell's edge)
       vec3 nw = normalize(turned * faces), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
       vec2 a = texture(pattern, vec2(seen.x * 0.040, seen.y * 0.011 - clock * 0.34)).rg, b = texture(pattern, vec2(seen.x * 0.075 + 0.31, seen.y * 0.019 - clock * 0.56)).gb;
       float faces_ = clamp(-dot(ray, nw), 0.0, 1.0);                         // 1 where the form faces the eye, 0 at its outline
@@ -806,12 +862,14 @@ const Flames = (function () {
       float inside = (1.0 - sqrt(1.0 - faces_ * faces_)) * 28.0 + (a.y - 0.5) * ${TORN.by[0].toFixed(2)} + (b.x - 0.5) * ${TORN.by[1].toFixed(2)} - ${TORN.low.toFixed(2)} * smoothstep(0.1, 0.9, -nw.y);
       float ends = smoothstep(0.0, 0.25, faces_);                             // and it is always gone before the shape it is drawn on ends
       if (shade > 0.0) {
-        float d = clamp(shade * ends * ${TORN.dark.toFixed(3)} * smoothstep(${(TORN.over[0] - 0.5).toFixed(2)}, ${(TORN.over[1] - 2.0).toFixed(2)}, inside), 0.0, 1.0);
+        float d = clamp(shade * ends * ${TORN.dark.toFixed(3)} * smoothstep(-0.05, 0.5, until) * smoothstep(${(TORN.over[0] - 0.5).toFixed(2)}, ${(TORN.over[1] - 2.0).toFixed(2)}, inside), 0.0, 1.0);
         vec3 T = vec3(pow(1.0 - d, 0.55), 1.0 - d, pow(1.0 - d, 1.7)); float m = min(T.r, min(T.g, T.b));
         colour = vec4(T - m, 1.0 - m); return;
       }
       float streams = a.x * b.x * 2.4 + 0.35 * (b.y - 0.5);                  // tongues that rise through the form
-      float much = strength * ends * smoothstep(0.1, 1.5, since) * smoothstep(${TORN.over[0].toFixed(2)}, ${TORN.over[1].toFixed(2)}, inside) * (0.45 + 0.75 * faces_) * (0.38 + 0.85 * streams * streams) * (0.88 + 0.12 * sin(clock * 1.7 + seen.y * 0.2));
+      // called back, it flares into one even body (flared: 0 to 1), and is hottest just where the shell is about to return
+      float gathers = 1.0 + ${RETURN.gathers.toFixed(2)} * (1.0 - smoothstep(0.0, 0.9, until));
+      float much = strength * ends * smoothstep(0.1, 1.5, since) * gathers * smoothstep(${TORN.over[0].toFixed(2)}, ${TORN.over[1].toFixed(2)}, inside) * (0.45 + 0.75 * faces_) * mix(0.38 + 0.85 * streams * streams, 0.95, ${RETURN.even.toFixed(2)} * flared) * (0.88 + 0.12 * sin(clock * 1.7 + seen.y * 0.2));
       vec3 warm = mix(vec3(1.0, 0.36, 0.05), vec3(1.0, 0.56, 0.24), smoothstep(0.15, 0.85, much));
       warm = mix(warm, vec3(1.0, 0.62, 0.38), smoothstep(0.75, 1.5, much));
       colour = vec4(warm * much, 0.85 * clamp(much, 0.0, 1.0));
@@ -822,7 +880,11 @@ const Flames = (function () {
   made.burns = new Float32Array(made.shape.corners.length / 8);
   let gl = null, parts = null, fire = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
   // the fire: nothing before the tap
-  let flames = null, places = null, clock = -1000, allGone = 0, glow = 0, count = 0;
+  let flames = null, places = null, clock = -1000, allGone = 1, glow = 0, count = 0;
+  // the return: the second of the fire's clock at which the egg was called back (below 0: it has not been)
+  let calledAt = -1;
+  // the smoke: a clock of its own, the wisps that stand, and those still to come (each from a place, at a second of the fire's clock)
+  let time = 0, wisps = [], coming = [];
   // the page: 1 white, 0 black, and between the two while one passes into the other
   let white = 1, whiteTo = 1, whiteFrom = 1, fadeAt = -1;
 
@@ -851,8 +913,8 @@ const Flames = (function () {
     picture(0, MAP[0], MAP[1], made.pits, gl.CLAMP_TO_EDGE); picture(1, 128, 128, made.grain, gl.REPEAT);
     fire = Fire.start(gl, whole, 2);                       // the fire keeps its own small pattern, as the third picture
     parts = { skin, form, list, burns, of: {}, in: {} };
-    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'clock', 'room', 'fireLight', 'pits', 'grain', 'push', 'swell', 'inner', 'dots']) parts.of[name] = gl.getUniformLocation(skin, name);
-    for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern', 'push', 'swell']) parts.in[name] = gl.getUniformLocation(form, name);
+    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'clock', 'room', 'fireLight', 'pits', 'grain', 'push', 'swell', 'inner', 'dots', 'back', 'lastly']) parts.of[name] = gl.getUniformLocation(skin, name);
+    for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern', 'push', 'swell', 'back', 'lastly', 'flared']) parts.in[name] = gl.getUniformLocation(form, name);
     gl.useProgram(skin); gl.uniform1i(parts.of.pits, 0); gl.uniform1i(parts.of.grain, 1);
     gl.useProgram(form); gl.uniform1i(parts.in.pattern, fire.pattern);
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
@@ -872,7 +934,10 @@ const Flames = (function () {
   function drawForm(pose, shade) {
     gl.useProgram(parts.form); gl.bindVertexArray(parts.list);
     gl.uniformMatrix3fv(parts.in.turned, true, pose); gl.uniform2f(parts.in.half_, W / 2, H / 2); gl.uniform1f(parts.in.perMm, perMm * close);
-    gl.uniform1f(parts.in.clock, clock); gl.uniform1f(parts.in.shade, shade); gl.uniform1f(parts.in.strength, FORM); gl.uniform1f(parts.in.push, 0); gl.uniform1f(parts.in.swell, SOFT.reach);
+    const back = calledAt < 0 ? -1 : clock - calledAt;
+    gl.uniform1f(parts.in.clock, clock); gl.uniform1f(parts.in.shade, shade); gl.uniform1f(parts.in.push, back < 0 ? 0 : 0.25); gl.uniform1f(parts.in.swell, SOFT.reach);   // called back, it lies a hair before the shell it draws in onto
+    const flared = smooth(0, 1.2, back);
+    gl.uniform1f(parts.in.strength, FORM * (1 + RETURN.flare * flared)); gl.uniform1f(parts.in.flared, flared); gl.uniform1f(parts.in.back, back); gl.uniform1f(parts.in.lastly, allGone);
     gl.enable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     if (shade > 0) gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
     gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
@@ -895,30 +960,46 @@ const Flames = (function () {
     count = sheets.length;
     // on the white page the dark comes first: under every flame, and in the place the shell filled. It lies behind the egg and behind the fire.
     if (flames && white > 0.004) { drawForm(pose, white); fire.draw(sheets, Object.assign({ shade: white, grow: UNDER }, view)); }
-    // the shell that is left
-    if (!flames || clock < allGone + 1) {
+    // the shell: whole before the tap; what is left of it while it burns; what has come back of it once it is called back
+    const back = calledAt < 0 ? -1 : clock - calledAt;
+    if (!flames || clock < allGone + 1 || back >= RETURN.from) {
       gl.useProgram(parts.skin); gl.bindVertexArray(parts.list); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
       gl.uniformMatrix3fv(parts.of.turned, true, pose); gl.uniform2f(parts.of.half_, W / 2, H / 2); gl.uniform1f(parts.of.perMm, perMm * close);
       gl.uniform3fv(parts.of.lampAt, LAMP); gl.uniform1f(parts.of.clock, clock);
-      gl.uniform1f(parts.of.room, 1 - (DIMS.black + (DIMS.white - DIMS.black) * white) * glow); gl.uniform1f(parts.of.fireLight, smooth(0, 0.5, clock));
-      gl.uniform1f(parts.of.swell, 0); gl.uniform1f(parts.of.dots, perMm * close * canvas.width / W);
+      gl.uniform1f(parts.of.room, 1 - (DIMS.black + (DIMS.white - DIMS.black) * white) * glow); gl.uniform1f(parts.of.fireLight, smooth(0, 0.5, clock) * (1 - smooth(RETURN.from + RETURN.spread - 1.5, RETURN.from + RETURN.spread, back)));
+      gl.uniform1f(parts.of.swell, 0); gl.uniform1f(parts.of.dots, perMm * close * canvas.width / W); gl.uniform1f(parts.of.back, back); gl.uniform1f(parts.of.lastly, allGone);
       gl.uniform1f(parts.of.inner, 0); gl.uniform1f(parts.of.push, 0);                         // the skin, from outside
       gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
-      if (flames) {                                                                             // once it burns, the shell can be seen into: the inner face of the far wall
+      if (flames && back < RETURN.from + RETURN.spread + 0.1) {                                // while there is a hole in it, the shell can be seen into: the inner face of the far wall
         gl.cullFace(gl.FRONT); gl.uniform1f(parts.of.inner, 1); gl.uniform1f(parts.of.push, -EDGE.thick);
         gl.drawElements(gl.TRIANGLES, made.shape.order.length, gl.UNSIGNED_SHORT, 0);
         gl.cullFace(gl.BACK);
       }
       gl.disable(gl.CULL_FACE); gl.bindVertexArray(null);
     }
+    // the smoke: it rises behind the egg and behind the fire, so it is seen beside and above them and never lies over them
+    if (wisps.length) fire.draw(smoke(), Object.assign({}, view, { behind: true, clock: time * SMOKE.slow, smoke: SMOKE.black.map((v, i) => v + (SMOKE.white[i] - v) * white) }));
     if (!flames) return;
     fire.draw(far, Object.assign({ behind: true }, view));    // flames on the far wall: what is left of the shell hides them
-    drawForm(pose, 0);                                         // the fire in the shell's own place
+    if (back < RETURN.from + RETURN.spread) drawForm(pose, 0);   // the fire in the shell's own place
     fire.draw(near, view);                                     // flames on the near wall
+  }
+  // the wisps that stand now, as sheets for the fire to draw as smoke: each rises from where it began, grows taller and broader, and thins away
+  function smoke() {
+    const out = [];
+    for (const w of wisps) {
+      const age = (time - w.from) / w.lasts; if (age <= 0 || age >= 1) continue;
+      const grown = smooth(0, 0.7, age), gone = age * w.lasts;
+      out.push({ at: [w.at[0] + w.drift * gone, w.at[1] + SMOKE.rise * gone, w.at[2]], tall: (SMOKE.tall[0] + (SMOKE.tall[1] - SMOKE.tall[0]) * grown) * w.size,
+        wide: (SMOKE.wide[0] + (SMOKE.wide[1] - SMOKE.wide[0]) * grown) * w.size, chance: w.chance, strong: smooth(0, 0.22, age) * (1 - smooth(0.40, 1, age)),
+        restless: 1.5, lean: [w.lean, 0], round: 1, swell: age });
+    }
+    return out;
   }
 
   // ---------- The tap, the long hold and the pinch ----------
-  // A tap anywhere lights the egg, low on the side toward the viewer. A finger resting anywhere flips the page between white and black.
+  // A tap anywhere lights the egg, low on the side toward the viewer; a tap once it is all fire calls the egg back; then a tap lights it
+  // again. A finger resting anywhere flips the page between white and black.
   // Two fingers bring the egg closer. These listen before the turning does, so a finger beside the egg can be kept from turning it.
   let close = 1, pinch = null;            // how many times life size it is seen at; the pinch under way
   let tap = null, hold = null;            // the touch that may still prove a tap; the wait for a long hold
@@ -930,6 +1011,39 @@ const Flames = (function () {
     made.burns = order.burns; allGone = order.last;
     if (gl && !lost) { gl.bindBuffer(gl.ARRAY_BUFFER, parts.burns); gl.bufferSubData(gl.ARRAY_BUFFER, 0, made.burns); }
     places = placesFor(order, turning.matrix()); flames = Flames.start(places); clock = 0; fresh = true;
+  }
+  // A tap once the egg is all fire calls it back. No flame is born from now on and those that stand sink; small licks will stand on the
+  // shell as it returns, while it is hot; and some of the dying flames and licks leave a wisp of smoke.
+  function callBack() {
+    if (!flames || calledAt >= 0 || clock < allGone + RETURN.ready) return;
+    calledAt = clock;
+    const between = (pair, x) => pair[0] + (pair[1] - pair[0]) * x;
+    places.forEach((p, i) => {
+      p.till = clock; p.wait = RETURN.linger * p.chance; p.sink = between(RETURN.sink, (p.chance * 7.3) % 1);
+      if (!p.small && i % SMOKE.ofFlames === 2) coming.push({ p, due: p.till + p.wait + 0.5 * p.sink });
+    });
+    // on the face the viewer sees, as it is held now, and not at its upper brim: a lick this small is lost against the page
+    const m = turning.matrix(), near = lickSpots.filter(s => m[6] * s.facing[0] + m[7] * s.facing[1] + m[8] * s.facing[2] > RETURN.faces && m[3] * s.facing[0] + m[4] * s.facing[1] + m[5] * s.facing[2] < 0.6);
+    for (let i = 0, step = Math.max(1, near.length / RETURN.licks), n = 0; i < near.length; i += step, n++) {
+      const s = near[Math.floor(i)], returns = RETURN.from + made.burns[s.corner] / allGone * RETURN.spread;
+      const from = clock + returns + 0.15, till = Math.min(from + between(RETURN.lick, s.chance), clock + RETURN.licksEnd);
+      if (till <= from + 0.3) continue;
+      const p = { egg: s.egg, facing: s.facing, round: s.round, along: s.along, from, till, sink: 0.5, chance: s.chance, group: -1, small: true, fresh: 0,
+        size: between(RETURN.size, returns / (RETURN.from + RETURN.spread)), at: [0, 0, 0], u: [0, 0, 0], v: [0, 0, 0], far: 0, roam: RETURN.roam, room: 10 };
+      flames.add(p);
+      if (n % SMOKE.ofLicks === 1) coming.push({ p, due: till + 0.2 });
+    }
+  }
+  // The return is over: the egg is the egg again, as before the first tap, and can be lit again. Smoke still in the air goes on rising.
+  function settle() {
+    flames = null; places = null; coming = []; clock = -1000; calledAt = -1; glow = 0; count = 0; fresh = true;
+  }
+  // A wisp of smoke begins where a flame stood, if that is high enough on the egg for the wisp to rise clear of it; it begins no nearer
+  // than the egg's middle, so the egg hides what of it rises behind the egg. It floats free from then on: it does not turn with the egg.
+  function wisp(p) {
+    if (p.at[1] < SMOKE.above) return;
+    const lasts = SMOKE.lasts[0] + (SMOKE.lasts[1] - SMOKE.lasts[0]) * p.chance, x = (p.chance * 13.7) % 1;
+    wisps.push({ at: [p.at[0], p.at[1], Math.min(p.at[2], 0)], from: time, lasts, chance: x, size: 0.8 + 0.4 * x, lean: (x - 0.5) * 0.5, drift: (p.chance - 0.5) * 1.6 });
   }
   const css = to => 'rgb(' + PAGES[to ? 'white' : 'black'].map(v => Math.round(v * 255)).join(', ') + ')';
   function flip() {
@@ -982,7 +1096,7 @@ const Flames = (function () {
     if (fingers.size < 2) pinch = null;
     const was = tap; tap = null;
     if (e.type !== 'pointerup') return;
-    if (was && was.id === e.pointerId && performance.now() - was.at <= TAP_MS) light();
+    if (was && was.id === e.pointerId && performance.now() - was.at <= TAP_MS) { if (flames) callBack(); else light(); }
   }
   canvas.addEventListener('pointerdown', fingerDown); canvas.addEventListener('pointermove', fingerMoved);
   canvas.addEventListener('pointerup', fingerUp); canvas.addEventListener('pointercancel', fingerUp);
@@ -1009,7 +1123,8 @@ const Flames = (function () {
     let longest = 0; for (let i = 1; i < drawn.length; i++) longest = Math.max(longest, drawn[i] - drawn[i - 1]);
     readout.textContent = [
       'page     ' + (whiteTo ? 'white' : 'black'),
-      'fire     ' + (!flames ? 'none yet, waiting for a tap' : clock < allGone ? 'burning, second ' + Math.floor(clock) + ' of ' + Math.ceil(allGone) : 'all fire, second ' + Math.floor(clock)),
+      'fire     ' + (!flames ? 'none yet, waiting for a tap' : calledAt >= 0 ? 'returning, second ' + Math.floor(clock - calledAt) + ' of ' + RETURN.lasts
+        : clock < allGone ? 'burning, second ' + Math.floor(clock) + ' of ' + Math.ceil(allGone) : 'all fire, second ' + Math.floor(clock)),
       'flames   ' + count,
       'drawing  ' + drawn.length + ' a second, longest wait ' + Math.round(longest) + ' ms',
       'picture  ' + canvas.width + ' x ' + canvas.height,
@@ -1018,8 +1133,9 @@ const Flames = (function () {
   }
 
   // ---------- The loop ----------
-  // Before the tap a picture is drawn only when something has changed (the egg turned or brought closer, the page
-  // flipped or resized): at rest nothing is drawn. While it burns, and after, a picture is drawn thirty times a second.
+  // Before the tap, and again once the egg has come back and its smoke has gone, a picture is drawn only when something
+  // has changed (the egg turned or brought closer, the page flipped or resized): at rest nothing is drawn. While it burns,
+  // while it is all fire, while it returns and while smoke is in the air, a picture is drawn thirty times a second.
   // The fire's clock runs only while the page is shown.
   let lost = false;
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; losses++; });
@@ -1031,8 +1147,15 @@ const Flames = (function () {
     if (turning.step(now)) fresh = true;
     if (fingers.size === 0 && close > 1) { close = close - 1 < 2e-3 ? 1 : 1 + (close - 1) * Math.exp(-passed / BACK_EASE); fresh = true; }
     if (fadeAt >= 0) { const t = Math.min(1, (performance.now() - fadeAt) / FADE_MS); white = whiteFrom + (whiteTo - whiteFrom) * t * t * (3 - 2 * t); if (t >= 1) fadeAt = -1; fresh = true; }
-    if (flames) { clock += passed; glow += (Math.min(1, count / FULL) - glow) * (1 - Math.exp(-passed / 0.5)); }
-    if (!lost && gl && (flames ? now - shown >= 1000 / PICTURES - 4 : fresh)) { fresh = false; shown = now; drawn.push(now); draw(); }
+    if (flames) {
+      clock += passed;
+      const back = calledAt < 0 ? -1 : clock - calledAt;       // called back, the room's light returns to the egg as the shell does
+      glow += (Math.min(1, count / FULL) * (1 - smooth(2, 5, back)) - glow) * (1 - Math.exp(-passed / 0.5));
+      for (let i = coming.length - 1; i >= 0; i--) if (clock >= coming[i].due) { wisp(coming[i].p); coming.splice(i, 1); }
+      if (back >= RETURN.lasts) settle();
+    }
+    if (flames || wisps.length) { time += passed; const had = wisps.length; wisps = wisps.filter(w => time < w.from + w.lasts); if (had && !wisps.length) fresh = true; }
+    if (!lost && gl && (flames || wisps.length ? now - shown >= 1000 / PICTURES - 4 : fresh)) { fresh = false; shown = now; drawn.push(now); draw(); }
     tell(now);
     requestAnimationFrame(frame);
   }
