@@ -326,17 +326,18 @@ const Flames = (function () {
     { name: 'tall slender', share: 0.28, tall: [20, 34],  slim: [0.24, 0.34], plus: 2.0, round: 0.85, strong: 1.55, restless: 1.0, lives: [3.0, 6.0] },
     { name: 'blade',        share: 0.10, tall: [18, 30],  slim: [0.13, 0.19], plus: 1.0, round: 0.0,  strong: 1.90, restless: 1.1, lives: [2.5, 5.0] }
   ];
-  const FRESH = { lasts: 3.2, taller: 1.35 };          // where the fire has just arrived it stands taller for a while
+  const FRESH = { lasts: 5.0, taller: 1.5, stronger: 1.3, wider: 1.3 };   // where the fire has just arrived it stands taller, stronger and broader for a while
   const REST = 0.9;                                    // the longest pause before another flame is born at a place
   const TOGETHER = { lean: 0.60, taller: 0.22 };       // a group that melts together: how far its flames lean to their middle, how much taller it stands
-  const FAR = { strong: 0.70, tall: 0.90 };            // flames on the far side: dimmer and a little smaller
+  const FAR = { strong: 0.92, tall: 1.0 };             // flames on the far side: a little dimmer
   const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const fract = x => x - Math.floor(x);
 
   // places: [{ at: [x, y, z], from, far (0 near to 1 far), group (a number, or -1 for none), chance,
   //            roam (how far a new flame may stand from it), room (how far the form reaches to either side of it),
   //            and, if wished: u, v (the two directions a new flame may stand aside in; without them, right and up),
-  //            back (how far its flames lean toward the eye, as a share of their height), dim (its flames' strength, 0 to 1) }]
+  //            back (how far its flames lean toward the eye, as a share of their height), dim (its flames' strength, 0 to 1),
+  //            fresh (how much of the boost of a fresh fire it takes, 0 to 1), small (true: it bears small licks only) }]
   function start(places) {
     const groups = {};
     places.forEach((p, i) => {
@@ -348,7 +349,8 @@ const Flames = (function () {
     Object.keys(groups).forEach((key, i) => { const g = groups[key]; g.melts = i % 5 !== 2 && i % 5 !== 4; g.rate = 0.45 + 0.45 * rnd(); g.phase = rnd() * 6.28; g.swell = 0.38 + 0.40 * rnd(); g.chance = rnd(); });
     function born(p) {                                           // the next flame at this place
       const first = p.lives.length === 0; let pick = p.rnd(), kind = KINDS[0];
-      if (first) kind = KINDS[pick < 0.45 ? 3 : pick < 0.60 ? 4 : pick < 0.90 ? 1 : 0];
+      if (p.small) kind = KINDS[0];
+      else if (first) kind = KINDS[pick < 0.45 ? 3 : pick < 0.60 ? 4 : pick < 0.90 ? 1 : 0];
       else for (const k of KINDS) { if (pick < k.share) { kind = k; break; } pick -= k.share; }
       const lasts = kind.lives[0] + (kind.lives[1] - kind.lives[0]) * p.rnd();
       const life = { from: p.next, lasts, kind, tall: kind.tall[0] + (kind.tall[1] - kind.tall[0]) * Math.pow(p.rnd(), 1.3), slim: kind.slim[0] + (kind.slim[1] - kind.slim[0]) * p.rnd(),
@@ -364,7 +366,7 @@ const Flames = (function () {
         for (const p of places) {
           if (clock <= p.from) continue;
           while (p.next < clock) born(p);
-          const g = p.group >= 0 ? groups[p.group] : null, fresh = 1 + (FRESH.taller - 1) * (1 - smooth(FRESH.lasts * 0.4, FRESH.lasts, clock - p.from));
+          const g = p.group >= 0 ? groups[p.group] : null, young = (p.fresh === undefined ? 1 : p.fresh) * (1 - smooth(FRESH.lasts * 0.4, FRESH.lasts, clock - p.from)), fresh = 1 + (FRESH.taller - 1) * young;
           const far = Number(p.far) || 0, dim = p.dim === undefined ? 1 : p.dim;
           for (let i = p.lives.length - 1; i >= 0 && i >= p.lives.length - 3; i--) {
             const f = p.lives[i], age = (clock - f.from) / f.lasts; if (age <= 0 || age >= 1) continue;
@@ -374,7 +376,7 @@ const Flames = (function () {
             let lean = f.aside + 0.10 * Math.sin(clock * 0.37 + f.chance * 30), swell = fract(clock * p.rate + f.chance);
             if (g) { tall *= 1 + TOGETHER.taller * g.together; lean += Math.max(-0.5, Math.min(0.5, (g.x / g.n - at[0]) / Math.max(tall, 6))) * TOGETHER.lean * g.together; swell = fract(g.u + 0.06 * (f.chance - 0.5)); }
             tall *= 1 + (FAR.tall - 1) * far;
-            out.push({ at, tall, wide: Math.min(tall * f.slim + k.plus * grown, 2 * p.room + 2.5), chance: f.chance, strong: k.strong * (1 + (FAR.strong - 1) * far) * dim * Math.sqrt(grown), restless: k.restless,
+            out.push({ at, tall, wide: Math.min((tall * f.slim + k.plus * grown) * (1 + (FRESH.wider - 1) * young), 2 * p.room + 2.5), chance: f.chance, strong: k.strong * (1 + (FRESH.stronger - 1) * young) * (1 + (FAR.strong - 1) * far) * dim * Math.sqrt(grown), restless: k.restless,
               lean: [lean, p.back || 0], round: k.round, swell, far: far > 0.5 });
           }
         }
@@ -403,17 +405,23 @@ const Flames = (function () {
   // (it is of uneven width); how far the fire's light reaches over the skin.
   // Seen at a slant the glowing cut would thin to a hairline; it is kept at least "lip" wide as the viewer sees it, so the shell reads as thick.
   const EDGE       = { thick: 1.2, ember: 1.0, scorch: 4.0, light: 9.0, lip: 0.75 };
-  const SOFT       = { reach: 2.2, after: 3.0 };  // the fire in the egg's place reaches this far past the egg's outline (mm), this many seconds after the skin has gone
-  const STAND      = { apart: 10.5, off: 1.5, roam: 3.5, early: 0.35, outline: 0.85 };   // the places that carry a flame: how far apart on the skin (mm); how far
+  const SOFT       = { reach: 6.0, after: 3.0 };  // the fire in the egg's place reaches this far past the egg's outline (mm), this many seconds after the skin has gone
+  const STAND      = { apart: 8.6, off: 1.5, roam: 3.5, early: 0.35, outline: 1.0 };   // the places that carry a flame: how far apart on the skin (mm); how far
                                          // off the skin a flame's foot stands; how far a new flame may stand from its place; how many seconds before the
                                          // edge arrives a flame is born; how strong the flames right on the egg's outline are
   const FIRST      = [[3.0, 0.5], [5.2, 2.9], [6.4, 4.6]];   // where it catches: more places close round the first, each so far from it (mm), in such a direction (radians)
   const GROUP      = { apart: 17, reach: 11 };    // groups of flames: how far apart their middles lie, how far a group reaches (mm)
-  const FORM       = 0.55;               // how strong the fire that fills the egg's own place is
-  const UNDER      = 1.75;               // on the white page: how much larger than a flame the dark under it is
+  const FORM       = 0.95;               // how strong the fire that fills the egg's own place is
+  // That fire has no clean edge. It thins away over a band (from so many mm inside its outline to so many), and rising tongues tear the band
+  // (two kinds, each moving the edge by up to so many mm). Where the form faces down it thins away earlier (by so many mm). On the white page
+  // the dark under it follows the same torn edge, at this strength.
+  const TORN       = { over: [1.0, 9.0], by: [9.0, 4.0], low: 4.0, dark: 0.75 };
+  const LICKS      = { apart: 6.0, below: 0.45, most: 14, after: 2.0 };   // small licks low on the egg once the shell there has gone: how far apart (mm);
+                                         // how far down the place must face; how many at most; how many seconds after the shell has gone
+  const UNDER      = 1.62;               // on the white page: how much larger than a flame the dark under it is
   const DIMS       = { white: 0.45, black: 0.50 };   // how much of the room's light on the egg goes as the fire grows
   const FULL       = 12;                 // with this many flames the fire counts as fully grown
-  const BODY       = 0.60;               // how much a flame covers what is behind it
+  const BODY       = 0.72;               // how much a flame covers what is behind it (the fuller, the less a heap of flames burns out to white)
   const PICTURES   = 30;                 // pictures a second while it burns
   const TAP_MS     = 500;                // a touch that lifts within this long, without having moved, is a tap
   const HOLD_MS    = 800;                // a finger resting this long flips the page
@@ -662,14 +670,27 @@ const Flames = (function () {
     }
     return out;
   })();
+  const lickSpots = (function () {
+    let n = 7741; const rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
+    const out = [];
+    for (let tries = 0; tries < 3000; tries++) {
+      const s = 0.02 + 0.96 * rnd(), f = rnd() * Math.PI * 2, keep = rnd(), c = curve(s), cf = Math.cos(f), sf = Math.sin(f);
+      if (keep * 21.45 > c.r) continue;
+      const egg = [c.r * cf, c.y, c.r * sf];
+      if (out.some(p => far3(p.egg, egg) < LICKS.apart)) continue;
+      out.push({ egg, facing: [c.out * cf, c.up, c.out * sf], round: [-sf, 0, cf], along: [-c.up * cf, c.out, -c.up * sf],
+        corner: Math.round(s * RINGS) * (AROUND + 1) + Math.round(f / (Math.PI * 2) * AROUND) % AROUND, chance: rnd() });
+    }
+    return out;
+  })();
   // At the tap: the place that catches first, a few close round it, and every scattered place, each with the second its fire begins
-  function placesFor(order) {
+  function placesFor(order, pose) {
     const n = order.facing, side = Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
     let round = [side[1] * n[2] - side[2] * n[1], side[2] * n[0] - side[0] * n[2], side[0] * n[1] - side[1] * n[0]]; const l = Math.hypot(round[0], round[1], round[2]); round = round.map(v => v / l);
     const along = [n[1] * round[2] - n[2] * round[1], n[2] * round[0] - n[0] * round[2], n[0] * round[1] - n[1] * round[0]];
-    const list = [{ egg: order.at, facing: n, round, along, from: 0.05, chance: 0.37 }];
+    const list = [{ egg: order.at, facing: n, round, along, from: 0.05, chance: 0.37, fresh: 0.3 }];
     FIRST.forEach(([away, a], j) => { const egg = order.at.map((v, i) => v + away * (Math.cos(a) * round[i] + Math.sin(a) * along[i]));
-      list.push({ egg, facing: n, round, along, from: Math.max(0.3, order.reaches(egg) - STAND.early), chance: 0.11 + 0.27 * j }); });
+      list.push({ egg, facing: n, round, along, from: Math.max(0.3, order.reaches(egg) - STAND.early), chance: 0.11 + 0.27 * j, fresh: 0.3 }); });
     for (const p of spots) if (far3(p.egg, order.at) > 8.5)
       list.push({ egg: p.egg, facing: p.facing, round: p.round, along: p.along, from: Math.max(0.05, order.burns[p.corner] - STAND.early), chance: p.chance });
     // some neighbours are gathered in groups, whose flames can lean together into one body
@@ -677,6 +698,10 @@ const Flames = (function () {
     for (const p of list) { p.group = -1; if (middles.every(m => far3(m.egg, p.egg) > GROUP.apart)) { p.group = middles.length; middles.push(p); } }
     for (const p of list) if (p.group < 0) for (const m of middles) if (far3(m.egg, p.egg) < GROUP.reach) { p.group = m.group; break; }
     for (const m of middles) if (list.filter(p => p.group === m.group).length < 2) m.group = -1;
+    // small licks low on the egg, as it is held now, once the shell there has gone
+    const low = lickSpots.filter(p => pose[3] * p.facing[0] + pose[4] * p.facing[1] + pose[5] * p.facing[2] < -LICKS.below);
+    for (let i = 0, step = Math.max(1, low.length / LICKS.most); i < low.length; i += step) { const p = low[Math.floor(i)];
+      list.push({ egg: p.egg, facing: p.facing, round: p.round, along: p.along, from: order.burns[p.corner] + LICKS.after, chance: p.chance, group: -1, small: true, fresh: 0 }); }
     for (const p of list) { p.at = [0, 0, 0]; p.u = [0, 0, 0]; p.v = [0, 0, 0]; p.far = 0; p.roam = STAND.roam; p.room = 10; }
     return list;
   }
@@ -723,10 +748,15 @@ const Flames = (function () {
       float glows = max(${EDGE.ember.toFixed(3)}, ${EDGE.lip.toFixed(3)} * dots * length(vec2(dFdx(ahead), dFdy(ahead))));   // how wide the glowing cut is here, along the skin
       if (ahead < -${RAGGED[4].toFixed(3)}) discard;
       vec3 smooth_ = normalize(faces);
-      vec4 pit = texture(pits, where);
-      // the fine grain, read on the three flat sides and blended by which way the shell faces
-      vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0), share = pow(abs(smooth_), vec3(8.0)); share /= share.x + share.y + share.z;
-      vec4 g = texture(grain, q.yz) * share.x + texture(grain, q.zx) * share.y + texture(grain, q.xy) * share.z;
+      // the fine grain, read on the three flat sides and blended by which way the shell faces. The inner face shows no grain:
+      // it needs the chance values only for its edge, so it reads them once, and no pits.
+      vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0);
+      vec4 pit = vec4(0.5), g;
+      if (inner == 0.0) {
+        pit = texture(pits, where);
+        vec3 share = pow(abs(smooth_), vec3(8.0)); share /= share.x + share.y + share.z;
+        g = texture(grain, q.yz) * share.x + texture(grain, q.zx) * share.y + texture(grain, q.xy) * share.z;
+      } else g = texture(grain, q.xy + q.z * 0.37);
       ahead += (g.b - 0.5) * ${(2 * RAGGED[4]).toFixed(3)};
       if (ahead < 0.0) discard;
       vec3 lamp = normalize(lampAt), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
@@ -770,16 +800,21 @@ const Flames = (function () {
       if (since <= (shade > 0.0 ? -0.2 : 0.0)) discard;                      // the dark reaches a hair under the edge of the shell, so no page shows between them
       vec3 nw = normalize(turned * faces), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
       vec2 a = texture(pattern, vec2(seen.x * 0.040, seen.y * 0.011 - clock * 0.34)).rg, b = texture(pattern, vec2(seen.x * 0.075 + 0.31, seen.y * 0.019 - clock * 0.56)).gb;
-      float within = clamp(-dot(ray, nw), 0.0, 1.0) + (a.y - 0.5) * 0.30 + (b.x - 0.5) * 0.14;   // 0 at the form's outline, 1 where it faces the eye; uneven, so no clean line is left
+      float faces_ = clamp(-dot(ray, nw), 0.0, 1.0);                         // 1 where the form faces the eye, 0 at its outline
+      // how far inside the form's outline this place lies (mm, about), moved by rising tongues, and less where the form faces down:
+      // so the fire has no edge that can be traced, and thins away toward its underside
+      float inside = (1.0 - sqrt(1.0 - faces_ * faces_)) * 28.0 + (a.y - 0.5) * ${TORN.by[0].toFixed(2)} + (b.x - 0.5) * ${TORN.by[1].toFixed(2)} - ${TORN.low.toFixed(2)} * smoothstep(0.1, 0.9, -nw.y);
+      float ends = smoothstep(0.0, 0.25, faces_);                             // and it is always gone before the shape it is drawn on ends
       if (shade > 0.0) {
-        float d = clamp(shade * smoothstep(0.0, 0.50, within), 0.0, 1.0);
+        float d = clamp(shade * ends * ${TORN.dark.toFixed(3)} * smoothstep(${(TORN.over[0] - 0.5).toFixed(2)}, ${(TORN.over[1] - 2.0).toFixed(2)}, inside), 0.0, 1.0);
         vec3 T = vec3(pow(1.0 - d, 0.55), 1.0 - d, pow(1.0 - d, 1.7)); float m = min(T.r, min(T.g, T.b));
         colour = vec4(T - m, 1.0 - m); return;
       }
-      float streams = a.x * b.x * 2.4 + 0.35 * (b.y - 0.5);
-      float much = strength * smoothstep(0.1, 1.5, since) * smoothstep(0.04, 0.62, within) * (0.38 + 0.85 * streams * streams) * (0.88 + 0.12 * sin(clock * 1.7 + seen.y * 0.2));
+      float streams = a.x * b.x * 2.4 + 0.35 * (b.y - 0.5);                  // tongues that rise through the form
+      float much = strength * ends * smoothstep(0.1, 1.5, since) * smoothstep(${TORN.over[0].toFixed(2)}, ${TORN.over[1].toFixed(2)}, inside) * (0.45 + 0.75 * faces_) * (0.38 + 0.85 * streams * streams) * (0.88 + 0.12 * sin(clock * 1.7 + seen.y * 0.2));
       vec3 warm = mix(vec3(1.0, 0.36, 0.05), vec3(1.0, 0.56, 0.24), smoothstep(0.15, 0.85, much));
-      colour = vec4(warm * much, ${BODY.toFixed(3)} * clamp(much, 0.0, 1.0));
+      warm = mix(warm, vec3(1.0, 0.62, 0.38), smoothstep(0.75, 1.5, much));
+      colour = vec4(warm * much, 0.85 * clamp(much, 0.0, 1.0));
     }`;
 
   const canvas = document.getElementById('egg');
@@ -894,7 +929,7 @@ const Flames = (function () {
     const order = burnOrder(turning.matrix(), made.shape.corners);
     made.burns = order.burns; allGone = order.last;
     if (gl && !lost) { gl.bindBuffer(gl.ARRAY_BUFFER, parts.burns); gl.bufferSubData(gl.ARRAY_BUFFER, 0, made.burns); }
-    places = placesFor(order); flames = Flames.start(places); clock = 0; fresh = true;
+    places = placesFor(order, turning.matrix()); flames = Flames.start(places); clock = 0; fresh = true;
   }
   const css = to => 'rgb(' + PAGES[to ? 'white' : 'black'].map(v => Math.round(v * 255)).join(', ') + ')';
   function flip() {
