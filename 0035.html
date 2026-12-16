@@ -650,7 +650,8 @@ const Flames = (function () {
   const TAP_MS     = 500;                // a touch that lifts within this long, without having moved, is a tap
   const STILL      = 8;                  // a finger has not moved while it stays within this many screen points
   const LAMP       = [-0.38, 0.80, 0.46]; // where the soft light comes from (right, up, toward the viewer)
-  const CLOSEST    = 2.0;                // pinching brings the egg up to this many times life size
+  const CLOSEST    = 2.0;                // two fingers moving apart bring the egg up to this many times life size
+  const SMALLEST   = 1 / 6;              // two fingers moving together shrink it down to this share of life size
   const BACK_EASE  = 0.25;               // let go, and it closes two thirds of the way back to life size in this many seconds
   const WARM       = [1.0, 0.985, 0.965], COOL = [0.985, 0.995, 1.0];   // a breath warmer in the shade, cooler in the light
   const UNEVEN     = [13.0, 0.55, 6.0, 0.22];   // broad, shallow unevenness: two sizes (mm) and their depths (mm)
@@ -1235,7 +1236,8 @@ const Flames = (function () {
   // on the side toward the viewer; a tap once it is all fire calls the egg back; then a tap lights it again. Where the camera is not
   // given, or there is none, the egg stays on the white page and burns and returns there all the same, and the camera is not asked for
   // again. A camera that was given and has stopped since is asked for again by a tap on the whole egg.
-  // Two fingers bring the egg closer. These listen before the turning does, so a finger beside the egg can be kept from turning it.
+  // Two fingers moving apart bring the egg closer; moving together they shrink it; let go, and it eases back to life size.
+  // These listen before the turning does, so a finger beside the egg can be kept from turning it.
   let close = 1, pinch = null;            // how many times life size it is seen at; the pinch under way
   let tap = null, fading = false, refused = false;   // the touch that may still prove a tap; the room coming or going; the camera not to be asked for again
 
@@ -1319,7 +1321,7 @@ const Flames = (function () {
     f.x = e.clientX; f.y = e.clientY;
     if (f.kept) { e.stopImmediatePropagation(); e.preventDefault(); }
     if (tap && Math.hypot(f.x - f.x0, f.y - f.y0) > STILL) tap = null;
-    if (fingers.size === 2 && pinch) { close = Math.min(CLOSEST, Math.max(1, pinch.close * spread() / pinch.spread)); fresh = true; }
+    if (fingers.size === 2 && pinch) { close = Math.min(CLOSEST, Math.max(SMALLEST, pinch.close * spread() / pinch.spread)); fresh = true; }
   }
   function fingerUp(e) {
     const f = fingers.get(e.pointerId); if (!f) return;
@@ -1370,7 +1372,7 @@ const Flames = (function () {
 
   // ---------- The loop ----------
   // Before the egg is lit, and again once it has come back and its smoke has gone, a picture is drawn only when something
-  // has changed (the egg turned or brought closer, the page resized, a new picture from the camera, the room coming or going):
+  // has changed (the egg turned, brought closer or shrunk, the page resized, a new picture from the camera, the room coming or going):
   // with no camera and no finger, nothing is drawn. While it burns, while it is all fire, while it returns and while smoke is
   // in the air, there is one tick thirty times a second: the camera's new picture is taken in and the page is drawn, together.
   // The picture's sharpness is fixed; the page never changes it by itself. The fire's clock runs only while the page is shown.
@@ -1382,7 +1384,7 @@ const Flames = (function () {
   function frame(now) {
     const passed = before ? Math.min(0.1, (now - before) / 1000) : 0; before = now;
     if (turning.step(now)) fresh = true;
-    if (fingers.size === 0 && close > 1) { close = close - 1 < 2e-3 ? 1 : 1 + (close - 1) * Math.exp(-passed / BACK_EASE); fresh = true; }
+    if (fingers.size === 0 && close !== 1) { close = Math.abs(close - 1) < 2e-3 ? 1 : 1 + (close - 1) * Math.exp(-passed / BACK_EASE); fresh = true; }
     if (flames) {
       clock += passed;
       const back = calledAt < 0 ? -1 : clock - calledAt;       // called back, the room's light returns to the egg as the shell does
