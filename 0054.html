@@ -170,17 +170,301 @@ const Turning = (function () {
   return { start: start, about: about, times: times, asFour: asFour, fromFour: fromFour };
 })();
 
+// ---------- The fire: a part of its own ----------
+// It knows nothing of what burns, nor of how flames live. It is told, every picture, of a list of flames (where each
+// stands, how tall, how wide, how strong, how restless, how it leans, how rounded its tip is, and where its swell is)
+// and draws a thin sheet of light for each: a strip of triangles that rises, bends in the shared air and thins away.
+// All shaping is worked out at the corners of the triangles. A point of the picture costs one look into one small
+// pattern and a few lines. Sheets lie over one another as light does: where they overlap the fire is one pale body.
+const Fire = (function () {
+  // Settings (all first values)
+  const ROWS = 22, ACROSS = 6;                 // a sheet is cut into this many pieces along and across
+  const BLUE = [0.07, 0.19, 0.70];             // the nearly unseen foot of a flame
+  const MOST = 400;                            // the most sheets at once
+  const EACH = 12;                             // numbers told of each sheet
+  const NONE = [0, 0, 0, 0];
+
+  const CORNER = `#version 300 es
+    in vec2 grid;                 // along (0 foot, 1 tip), across (-1 to 1)
+    in vec4 a;                    // where its foot stands (mm), how tall
+    in vec4 b;                    // how wide, its own chance, how strong, how restless
+    in vec4 c;                    // how far its tip leans aside (right, toward the eye) as a share of its height; how rounded its tip is; where its swell is (0 to 1)
+    uniform float clock; uniform vec2 half_; uniform float perMm; uniform vec2 centre; uniform float grow;
+    out vec4 v; out vec3 own; out vec2 lies;
+    void main() {
+      float t = grid.x, s = grid.y, ph = b.y * 6.2832, r = c.z, u = c.w;
+      // the swell: it gathers slowly low down, then runs up quickly and thins away
+      float amp = smoothstep(0.0, 0.30, u) * (1.0 - smoothstep(0.80, 1.0, u)) * b.w;
+      float pos = pow(u, 2.3) * 1.1;
+      float bulge = exp(-pow((t - pos) / 0.30, 2.0)), neck = exp(-pow((t - pos + 0.42) / 0.26, 2.0));
+      float h = a.w * (1.0 + (grow - 1.0) * 0.45) * (1.0 + 0.05 * sin(clock * 5.3 + ph * 5.0) + 0.04 * sin(clock * 9.7 + ph * 3.0) + 0.16 * amp * smoothstep(0.35, 0.90, u));
+      float wy = a.y + h * t, k = pow(t, 1.4), rise = clock * (1.5 + 0.8 * b.y);
+      // the air all flames stand in: slow bends that travel upward, the same for neighbours
+      float air = sin(a.x * 0.10 + wy * 0.13 - clock * 3.5) + 0.6 * sin(a.x * 0.05 - wy * 0.08 - clock * 2.0 + 1.7) + 0.45 * sin(wy * 0.27 - clock * 5.8 + a.x * 0.21);
+      vec2 sway = vec2(air * 0.085, 0.0) * h * k;
+      // its own smaller bend, so no two are alike
+      sway += vec2(sin(t * 2.7 - rise * 1.6 + ph) + 0.30 * sin(t * 5.6 - rise * 2.6 + ph * 2.3), sin(t * 2.3 - rise * 1.4 + ph * 1.7)) * b.w * h * k * 0.06;
+      sway.x += (sin(clock * 0.62 + a.x * 0.02) + 0.5 * sin(1.3 - clock * 1.07)) * h * 0.10 * t * t;     // a draught that leans them all
+      sway += c.xy * h * k;
+      float th = (b.y - 0.5) * 0.9 * (1.0 + t * b.w) + 0.3 * sin(clock * 0.8 + ph * 1.9);               // it faces the eye, turned a little
+      vec3 D = vec3(cos(th), 0.0, sin(th)), E = vec3(-sin(th), 0.0, cos(th));
+      float blade = (0.72 + 0.28 * sin(min(t / 0.26, 1.0) * 1.5708)) * pow(max(1.0 - t, 0.0), 0.95);                  // full low down, a long taper to a point
+      float candle = (0.80 + 0.20 * smoothstep(0.0, 0.36, t)) * pow(max(1.0 - t, 0.0), 0.70);                     // a tongue: broad where it leaves the fire below it, closing softly above
+      float wide = b.x * grow * mix(blade, candle, r) * (1.0 + amp * (0.34 * bulge - 0.24 * neck));
+      vec3 p = a.xyz + vec3(sway.x, h * t - (grow - 1.0) * 0.22 * a.w, sway.y) + D * (s * wide * 0.5) + E * (wide * 0.22 * (s * s - 0.4));
+      float nz = abs(E.z - D.z * 0.9 * s) / sqrt(1.0 + 0.81 * s * s);                                   // how squarely it faces the eye
+      float edgeOn = min(1.0 / max(nz, 0.60), 1.6) * 0.80;                                             // a sheet seen edge on is brighter
+      float away = 300.0 - p.z;
+      gl_Position = a.w > 0.05 ? vec4((p.x - centre.x) * perMm * 300.0 / half_.x, (p.y - centre.y) * perMm * 300.0 / half_.y, -p.z / 80.0 * away, away) : vec4(2.0, 2.0, 2.0, 1.0);
+      v = vec4(s, t, edgeOn, b.z); own = vec3(b.y, fract(b.y * 7.31), r); lies = p.xy;
+    }`;
+  const POINT = `#version 300 es
+    precision highp float;
+    in vec4 v; in vec3 own; in vec2 lies;
+    uniform sampler2D pattern; uniform float clock; uniform float body; uniform float over; uniform vec3 foot; uniform float shade; uniform vec4 smoke;
+    out vec4 colour;
+    void main() {
+      float s = own.y > 0.5 ? v.x : -v.x, t = v.y, r = own.z;
+      if (smoke.a > 0.0) {                                                                               // drawn as smoke: a thin grey veil, soft to every side, broken by the air it rises in
+        vec2 air = texture(pattern, vec2(lies.x * 0.030 + own.x * 0.37, lies.y * 0.016 - clock * 0.30)).rg;
+        float veil = pow(max(1.0 - v.x * v.x, 0.0), 1.5) * smoothstep(0.0, 0.35, t) * pow(max(1.0 - t, 0.0), 0.9);
+        float much = clamp(smoke.a * v.w * veil * smoothstep(0.30, 0.75, air.r + 0.25 * air.g) * 1.6, 0.0, 1.0);
+        colour = vec4(smoke.rgb * much, much); return;
+      }
+      if (shade > 0.0) {                                                                                 // the dark that lies under a flame, a little larger than the flame, fainter under a faint flame
+        float d = clamp(shade * min(v.w / 1.1, 1.0) * pow(max(1.0 - v.x * v.x, 0.0), 1.6) * smoothstep(0.0, 0.38, t) * pow(max(1.0 - t, 0.0), 1.15) * 2.1, 0.0, 1.0);
+        vec3 T = vec3(pow(1.0 - d, 0.55), 1.0 - d, pow(1.0 - d, 1.7)); float m = min(T.r, min(T.g, T.b));
+        colour = vec4(T - m, 1.0 - m); return;
+      }
+      // across: a blade keeps one crisp side and a long fade to the other; a rounded flame is a soft body, brightest within
+      float veil = smoothstep(-1.0, -0.30, s) * pow(max((1.0 - s) * 0.5, 0.0), 1.5) * 1.75;
+      float soft = mix(veil, pow(max(1.0 - s * s, 0.0), 2.3) * 1.15, 0.20 + 0.72 * r);
+      // the pattern lies in the air, not on the sheet, and rises: flames that overlap share its hollows and read as one body
+      vec2 flow = texture(pattern, vec2(lies.x * 0.045 + own.x * 0.13, lies.y * 0.022 - clock * 0.70)).rg;
+      float bright = smoothstep(0.0, mix(0.26, 0.44, r), t) * pow(max(1.0 - t, 0.0), mix(1.05, 0.72, r)) * 1.5;         // dark just above what burns, then bright, then fading
+      bright *= 1.0 - r * smoothstep(0.52, 1.0, t + (flow.r - 0.5) * 0.60);                               // a rounded tip dissolves softly and unevenly
+      float much = v.w * soft * bright * (0.70 + 0.60 * flow.g) * v.z;
+      float low = (1.0 - smoothstep(0.02, 0.20, t)) * smoothstep(0.0, 0.02, t) * soft * 0.03 * v.w;
+      float cover = mix(clamp(much * 1.2 + low, 0.0, 1.0), 1.0 - exp(-much * 1.5), over);
+      // a sheet alone is amber; where it is strong it is gold, and at its heart a warm cream. Sheets lie over one another and never burn out to lemon.
+      vec3 warm = mix(vec3(1.0, 0.36, 0.05), vec3(1.0, 0.56, 0.24), smoothstep(0.15, 0.85, much));
+      warm = mix(warm, vec3(1.0, 0.62, 0.38), smoothstep(0.75, 1.5, much));
+      vec3 asLight = warm * much + low * foot;                                                             // over dark
+      vec3 asBody = mix(mix(vec3(1.0, 0.40, 0.07), vec3(1.0, 0.64, 0.18), smoothstep(0.10, 0.90, much)), vec3(1.0, 0.90, 0.60), smoothstep(0.90, 2.0, much)) * cover;   // over light grounds: its own colour and body
+      colour = vec4(mix(asLight, asBody, over), body * mix(clamp(much, 0.0, 1.0), cover, over));
+    }`;
+
+  // the small pattern: three unlike cloudy layers that repeat
+  function patternPicture() {
+    const S = 256, out = new Uint8Array(S * S * 4);
+    let n = 90211; const rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
+    for (let k = 0; k < 3; k++) {
+      const layers = [4, 8, 16, 32].map(cells => { const g = new Float32Array(cells * cells); for (let i = 0; i < g.length; i++) g[i] = rnd(); return { cells, g }; });
+      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+        let sum = 0, part = 0.5;
+        for (const { cells, g } of layers) {
+          const x = i / S * cells, y = j / S * cells, ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy;
+          fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+          const at = (p, q) => g[((iy + q) % cells) * cells + (ix + p) % cells];
+          sum += part * ((at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy); part *= 0.5;
+        }
+        out[(j * S + i) * 4 + k] = Math.max(0, Math.min(255, Math.round(255 * ((sum / 0.9375 - 0.5) * 1.7 + 0.5))));
+      }
+    }
+    for (let i = 3; i < out.length; i += 4) out[i] = 255;
+    return out;
+  }
+
+  function start(gl, whole, unit) {
+    const program = whole(CORNER, POINT), at = {};
+    for (const name of ['clock', 'half_', 'perMm', 'centre', 'body', 'over', 'foot', 'pattern', 'grow', 'shade', 'smoke']) at[name] = gl.getUniformLocation(program, name);
+    const picture = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, picture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, patternPicture());
+    gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    const corners = [], order = [];
+    for (let r = 0; r <= ROWS; r++) for (let k = 0; k <= ACROSS; k++) corners.push(r / ROWS, k / ACROSS * 2 - 1);
+    for (let r = 0; r < ROWS; r++) for (let k = 0; k < ACROSS; k++) { const i = r * (ACROSS + 1) + k; order.push(i, i + 1, i + ACROSS + 1, i + 1, i + ACROSS + 2, i + ACROSS + 1); }
+    const list = gl.createVertexArray(); gl.bindVertexArray(list);
+    const shape = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, shape); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(corners), gl.STATIC_DRAW);
+    const g = gl.getAttribLocation(program, 'grid'); gl.enableVertexAttribArray(g); gl.vertexAttribPointer(g, 2, gl.FLOAT, false, 0, 0);
+    const told = gl.createBuffer(), numbers = new Float32Array(MOST * EACH); gl.bindBuffer(gl.ARRAY_BUFFER, told); gl.bufferData(gl.ARRAY_BUFFER, numbers.byteLength, gl.DYNAMIC_DRAW);
+    [['a', 4, 0], ['b', 4, 16], ['c', 4, 32]].forEach(([name, size, from]) => { const w = gl.getAttribLocation(program, name); gl.enableVertexAttribArray(w); gl.vertexAttribPointer(w, size, gl.FLOAT, false, EACH * 4, from); gl.vertexAttribDivisor(w, 1); });
+    const index = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(order), gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    return {
+      triangles: order.length / 3, pattern: unit,
+      // sheets: a list of { at: [x, y, z], tall, wide, chance, strong, restless, lean: [x, z], round, swell }
+      // view: { clock, half, perMm, centre, body, over, behind } (behind: these flames can be hidden by what stands before them)
+      //   and, if wished: shade, grow (the sheets drawn as the dark under them, so much larger); smoke: [red, green, blue, strength] (the sheets drawn as smoke)
+      draw(sheets, view) {
+        let n = 0;
+        for (const f of sheets) { if (n >= MOST || f.tall <= 0.05) continue; const o = n * EACH;
+          numbers[o] = f.at[0]; numbers[o + 1] = f.at[1]; numbers[o + 2] = f.at[2]; numbers[o + 3] = f.tall;
+          numbers[o + 4] = f.wide; numbers[o + 5] = f.chance; numbers[o + 6] = f.strong; numbers[o + 7] = f.restless;
+          numbers[o + 8] = f.lean[0]; numbers[o + 9] = f.lean[1]; numbers[o + 10] = f.round; numbers[o + 11] = f.swell; n++; }
+        if (!n) return 0;
+        gl.useProgram(program); gl.bindVertexArray(list); gl.bindBuffer(gl.ARRAY_BUFFER, told); gl.bufferSubData(gl.ARRAY_BUFFER, 0, numbers, 0, n * EACH);
+        gl.uniform1f(at.clock, view.clock); gl.uniform2f(at.half_, view.half[0], view.half[1]); gl.uniform1f(at.perMm, view.perMm); gl.uniform2f(at.centre, view.centre[0], view.centre[1]);
+        gl.uniform1f(at.grow, view.shade ? view.grow : 1); gl.uniform1f(at.shade, view.shade || 0); gl.uniform4fv(at.smoke, view.smoke || NONE); gl.uniform1f(at.body, view.body); gl.uniform1f(at.over, view.over); gl.uniform3fv(at.foot, BLUE); gl.uniform1i(at.pattern, unit);
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE);
+        if (view.behind) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
+        gl.drawElementsInstanced(gl.TRIANGLES, order.length, gl.UNSIGNED_SHORT, 0, n);
+        gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+        return n;
+      }
+    };
+  }
+  return { start };
+})();
+
+// ---------- The life of flames: a part of its own ----------
+// It knows nothing of the shape that burns and nothing of drawing. It is given the places that burn (where, from
+// when, near or far, which group) and says, for a moment, which flames stand: their kind, size, lean and swell.
+// Variety: small licks, short fat flames, broad low bodies, tall slender flames and a few blade points; each is
+// born, grows, fades, and another is born beside it, at its own pace. Flames of one group can lean together into
+// one body and part again; not every group does.
+// A place may move between pictures (the thing that burns can be turned by hand): where it stands, how far it is
+// on the far side, and its directions are read afresh every time.
+const Flames = (function () {
+  // Settings (all first values; lengths in mm, times in seconds)
+  const KINDS = [
+    { name: 'lick',         share: 0.14, tall: [6, 11],   slim: [0.40, 0.58], plus: 1.0, round: 1.0,  strong: 1.25, restless: 1.5, lives: [1.4, 2.8] },
+    { name: 'short fat',    share: 0.30, tall: [12, 20],  slim: [0.44, 0.60], plus: 1.5, round: 1.0,  strong: 1.30, restless: 1.0, lives: [3.0, 6.0] },
+    { name: 'broad',        share: 0.18, tall: [11, 16],  slim: [0.56, 0.70], plus: 2.0, round: 1.0,  strong: 1.10, restless: 0.8, lives: [4.0, 7.0] },
+    { name: 'tall slender', share: 0.28, tall: [20, 34],  slim: [0.24, 0.34], plus: 2.0, round: 0.85, strong: 1.55, restless: 1.0, lives: [3.0, 6.0] },
+    { name: 'blade',        share: 0.10, tall: [18, 30],  slim: [0.13, 0.19], plus: 1.0, round: 0.0,  strong: 1.90, restless: 1.1, lives: [2.5, 5.0] }
+  ];
+  const FRESH = { lasts: 5.0, taller: 1.5, stronger: 1.3, wider: 1.3 };   // where the fire has just arrived it stands taller, stronger and broader for a while
+  const REST = 0.9;                                    // the longest pause before another flame is born at a place
+  const TOGETHER = { lean: 0.60, taller: 0.22 };       // a group that melts together: how far its flames lean to their middle, how much taller it stands
+  const FAR = { strong: 0.92, tall: 1.0 };             // flames on the far side: a little dimmer
+  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const fract = x => x - Math.floor(x);
+
+  // places: [{ at: [x, y, z], from, far (0 near to 1 far), group (a number, or -1 for none), chance,
+  //            roam (how far a new flame may stand from it), room (how far the form reaches to either side of it),
+  //            and, if wished: u, v (the two directions a new flame may stand aside in; without them, right and up),
+  //            back (how far its flames lean toward the eye, as a share of their height), dim (its flames' strength, 0 to 1),
+  //            fresh (how much of the boost of a fresh fire it takes, 0 to 1), small (true: it bears small licks only),
+  //            size (its flames are this many times as large),
+  //            till, wait, sink (the fire goes out there: no flame is born after the second "till", and those that stand sink
+  //            away over "sink" seconds, beginning "wait" seconds later). These may be set at any time. }]
+  function start(places) {
+    const groups = {};
+    const ready = (p, i) => {
+      let n = (7919 * (i + 1) + Math.floor(p.chance * 65536)) >>> 0; p.rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
+      p.lives = []; p.next = p.from; p.rate = 0.40 + 0.45 * p.rnd();
+      if (p.group >= 0 && !groups[p.group]) groups[p.group] = { x: 0, n: 0 };
+    };
+    places.forEach(ready);
+    let n = 40961; const rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
+    Object.keys(groups).forEach((key, i) => { const g = groups[key]; g.melts = i % 5 !== 2 && i % 5 !== 4; g.rate = 0.45 + 0.45 * rnd(); g.phase = rnd() * 6.28; g.swell = 0.38 + 0.40 * rnd(); g.chance = rnd(); });
+    function born(p) {                                           // the next flame at this place
+      const first = p.lives.length === 0; let pick = p.rnd(), kind = KINDS[0];
+      if (p.small) kind = KINDS[0];
+      else if (first) kind = KINDS[pick < 0.45 ? 3 : pick < 0.60 ? 4 : pick < 0.90 ? 1 : 0];
+      else for (const k of KINDS) { if (pick < k.share) { kind = k; break; } pick -= k.share; }
+      const lasts = kind.lives[0] + (kind.lives[1] - kind.lives[0]) * p.rnd();
+      const life = { from: p.next, lasts, kind, tall: kind.tall[0] + (kind.tall[1] - kind.tall[0]) * Math.pow(p.rnd(), 1.3), slim: kind.slim[0] + (kind.slim[1] - kind.slim[0]) * p.rnd(),
+        dx: first ? 0 : (p.rnd() - 0.5) * 2 * p.roam, dy: first ? 0 : (p.rnd() - 0.5) * 2 * p.roam, chance: p.rnd(), aside: (p.rnd() - 0.5) * 0.24 };
+      p.next += lasts * 0.78 + (first ? 0 : p.rnd() * p.rnd() * REST * 2); p.lives.push(life); return life;
+    }
+    return {
+      groups,
+      add(p) { ready(p, places.length); places.push(p); },       // one more place, while the fire burns
+      sheets(clock) {
+        const out = [];
+        for (const g of Object.values(groups)) { g.together = g.melts ? Math.pow(0.5 + 0.5 * Math.sin(clock * g.rate + g.phase), 2.2) : 0; g.u = fract(clock * g.swell + g.chance); g.x = 0; g.n = 0; }
+        for (const p of places) if (p.group >= 0) { const g = groups[p.group]; g.x += p.at[0]; g.n++; }           // where each group's middle is now
+        for (const p of places) {
+          if (clock <= p.from) continue;
+          const out_ = p.till === undefined ? 0 : smooth(p.till + (p.wait || 0), p.till + (p.wait || 0) + p.sink, clock);   // how far the fire there has gone out
+          if (out_ >= 1) continue;
+          const stop = p.till === undefined ? clock : Math.min(clock, p.till);
+          while (p.next < stop) born(p);
+          const g = p.group >= 0 ? groups[p.group] : null, young = (p.fresh === undefined ? 1 : p.fresh) * (1 - smooth(FRESH.lasts * 0.4, FRESH.lasts, clock - p.from)), fresh = 1 + (FRESH.taller - 1) * young;
+          const far = Number(p.far) || 0, dim = p.dim === undefined ? 1 : p.dim;
+          for (let i = p.lives.length - 1; i >= 0 && i >= p.lives.length - 3; i--) {
+            const f = p.lives[i], age = (clock - f.from) / f.lasts; if (age <= 0 || age >= 1) continue;
+            const k = f.kind, grown = smooth(0, 0.30, age) * (1 - smooth(0.68, 1.0, age));               // born, grows, fades
+            let tall = f.tall * grown * fresh * (p.size || 1) * (1 - 0.6 * out_) * (0.90 + 0.10 * Math.sin(clock * (0.5 + f.chance) + f.chance * 40));
+            const at = p.u ? [p.at[0] + f.dx * p.u[0] + f.dy * p.v[0], p.at[1] + f.dx * p.u[1] + f.dy * p.v[1], p.at[2] + f.dx * p.u[2] + f.dy * p.v[2]] : [p.at[0] + f.dx, p.at[1] + f.dy, p.at[2]];
+            let lean = f.aside + 0.10 * Math.sin(clock * 0.37 + f.chance * 30), swell = fract(clock * p.rate + f.chance);
+            if (g) { tall *= 1 + TOGETHER.taller * g.together; lean += Math.max(-0.5, Math.min(0.5, (g.x / g.n - at[0]) / Math.max(tall, 6))) * TOGETHER.lean * g.together; swell = fract(g.u + 0.06 * (f.chance - 0.5)); }
+            tall *= 1 + (FAR.tall - 1) * far;
+            out.push({ at, tall, wide: Math.min((tall * f.slim + k.plus * grown) * (1 + (FRESH.wider - 1) * young), 2 * p.room + 2.5), chance: f.chance, strong: k.strong * (1 + (FRESH.stronger - 1) * young) * (1 + (FAR.strong - 1) * far) * dim * Math.sqrt(grown) * (1 - out_), restless: k.restless,
+              lean: [lean, p.back || 0], round: k.round, swell, far: far > 0.5 });
+          }
+        }
+        return out;
+      }
+    };
+  }
+  return { start, KINDS };
+})();
+
 (function () {
   // ---------- Settings ----------
   const PAGE       = [1, 1, 1];          // the page: white
   // The two finishes, the frame's and the panels': the colour of the surface; the surface in full shade and what the light adds; the colour
-  // and strength of its satin sheen and how tightly it gathers; the light caught at the edge; how rough the fine grain is; how much the sheen glitters.
+  // and strength of its satin sheen and how tightly it gathers; the light caught at the edge; how rough the fine grain is; how much the sheen
+  // glitters; and how strong the passing tint of heated steel is as it cools on its return from the fire.
   const FINISHES   = [
-    { shell: [0.80, 0.80, 0.805], shade: [0.40, 0.50], sheen: [0.30, 0.30, 0.30], tight: 5.5, rim: [0.03, 0.03, 0.03], rough: 1.0, glitter: 0.7 },   // the frame: soft silver
-    { shell: [0.98, 0.79, 0.08],  shade: [0.62, 0.38], sheen: [0.12, 0.26, 0.22], tight: 6.0, rim: [0.03, 0.03, 0.01], rough: 0.9, glitter: 0.7 }    // the panels: yellow
+    { shell: [0.80, 0.80, 0.805], shade: [0.40, 0.50], sheen: [0.30, 0.30, 0.30], tight: 5.5, rim: [0.03, 0.03, 0.03], rough: 1.0, glitter: 0.7, tint: 0.30 },   // the frame: soft silver
+    { shell: [0.98, 0.79, 0.08],  shade: [0.62, 0.38], sheen: [0.12, 0.26, 0.22], tight: 6.0, rim: [0.03, 0.03, 0.01], rough: 0.9, glitter: 0.7, tint: 0.0 }     // the panels: yellow
   ];
   const SMALLER    = 12;                 // the chair is seen at one part in this many of its real size; every length below is in mm as seen
   const START      = [-35, 18];          // the pose it is first seen in (degrees): turned aside, and tipped so it is seen from a little above
+  const SLIVER     = 0.002;              // a triangle of the shape narrower than this (mm, as drawn) is not drawn: under a fortieth of a picture point
+  const FINE       = 3.2;                // its flat faces are cut into triangles with no side longer than this (mm), so the burning edge can run anywhere
+  const REACH      = 3.5;                // the fire passes between places of the chair no farther apart than this (mm): along a face, round an edge,
+                                         // through a bar or a panel, and from the frame into a panel that lies against it. It never crosses open air.
+  const CLIMB      = [1.6, 0.6];         // straight up the fire travels this many times as fast as sideways; straight down, this many
+  const BURNS      = 38;                 // seconds from the tap until the last of the chair has caught
+  const RAGGED     = [9.0, 4.5, 3.0, 1.5, 0.3];   // the burning edge is uneven: two sizes (mm) and how far each moves it (mm); and a fine roughness (mm)
+  // How it catches. Where: the lowest place toward the viewer, "down" weighed against "toward the eye" as if looking this many degrees up from below.
+  // It starts slowly (so many seconds lost, over the first so many mm), hesitates (so many seconds, while the burnt place is between two sizes, mm),
+  // and the first burnt place is off round: two sizes of unevenness (mm) and how much each changes its reach, dying away between two distances (mm).
+  const CATCH      = { up: 42, slow: 1.6, over: 2.5, pause: 0.9, at: [1.5, 2.5], lobes: [6.0, 0.9, 2.5, 0.7], till: [2, 14] };
+  // The chair at the burning edge (mm): how wide the glowing cut is; how wide the scorched band ahead of it is (it is of uneven width); how far the
+  // fire's light reaches over the surface; and how far into a cut end the ember glows before it darkens to char.
+  // Seen at a slant the glowing cut would thin to a hairline; it is kept at least "lip" wide as the viewer sees it.
+  const EDGE       = { ember: 1.0, scorch: 4.0, light: 9.0, lip: 0.75, deep: 5.0 };
+  const SOFT       = { reach: 3.0, after: 3.0 };  // the fire in the chair's place reaches this far past where the surface was (mm), this many seconds after the surface has gone
+  const STAND      = { apart: 16, off: 1.5, roam: 3.5, early: 0.35, outline: 1.0 };   // the places that carry a flame: how far apart on the chair (mm); how far
+                                         // off the surface a flame's foot stands; how far a new flame may stand from its place; how many seconds before the
+                                         // edge arrives a flame is born; how strong the flames on faces seen edge on are
+  const FIRST      = [[3.0, 0.5], [5.2, 2.9], [6.4, 4.6]];   // where it catches: more places close round the first, each so far from it (mm), in such a direction (radians)
+  const GROUP      = { apart: 30, reach: 20 };    // groups of flames: how far apart their middles lie, how far a group reaches (mm)
+  const FORM       = 0.95;               // how strong the fire that fills the chair's own place is
+  // That fire has no clean edge. Each bar and board is a soft body, fullest along its middle: "round" says how thick that body is taken to be (mm);
+  // it thins away over a band (from so many mm inside its outline to so many), and rising tongues tear the band (two kinds, each moving the edge by
+  // up to so many mm). Where the body faces down it thins away earlier (by so many mm). On the white page the dark under it follows the same torn
+  // edge, at this strength (it is light, since several such bodies lie behind one another and each dims what is behind it).
+  const TORN       = { round: 2.6, over: [0.3, 2.6], by: [2.4, 1.1], low: 1.0, dark: 0.22 };
+  const LICKS      = { apart: 9.0, below: 0.45, most: 14, after: 2.0 };   // small licks under the chair's faces that look down, once the surface there has gone: how far
+                                         // apart (mm); how far down the place must face; how many at most; how many seconds after the surface has gone
+  const UNDER      = 1.62;               // on the white page: how much larger than a flame the dark under it is
+  const DIMS       = 0.45;               // how much of the room's light on the chair goes as the fire grows
+  const FULL       = 12;                 // with this many flames the fire counts as fully grown
+  const BODY       = 0.72;               // how much a flame covers what is behind it (the fuller, the less a heap of flames burns out to white)
+  // A tap once the chair is all fire calls it back, as out of a forge. It can be called back so many seconds after the last of it has caught (ready),
+  // and the return lasts so many seconds (lasts). The chair comes back from the place that first caught, in the order it burned: the first of it
+  // "from" seconds after the tap, the last of it "spread" seconds later. Each place comes back white hot and glows for "cools" seconds (unevenly: up
+  // to this share more or less). Meanwhile the fire in the chair's place flares (so much stronger, and so far toward one even body), is hottest just
+  // where the chair is about to return (gathers: by so much), and draws in onto the chair in the last "draws" seconds before the surface arrives there;
+  // no flame is born any more, the last of them beginning to sink "linger" seconds after the tap, each over one of "sink" seconds; and small licks (so
+  // many places, where the surface faces the viewer at least so squarely (faces), each for one of "lick" seconds, so many times a lick's size at first
+  // and at last, standing at most "roam" mm from their place) stand on the chair where it is still hot, none later than "licksEnd" seconds after the tap.
+  const RETURN     = { ready: 2.0, lasts: 8.0, from: 1.0, spread: 4.5, cools: 1.5, uneven: 0.14, flare: 0.8, even: 0.6, gathers: 1.2, draws: 1.2,
+                       linger: 0.6, sink: [1.0, 1.8], licks: 18, lick: [0.8, 1.6], size: [0.9, 0.6], roam: 1.2, faces: 0.6, licksEnd: 6.6 };
+  // Smoke: as flames die, thin wisps lift from where they stood. One in so many of the flames' places gives one, and one in so many of the licks',
+  // where that place is at least so many mm above the chair's middle (above); a wisp lasts one of "lasts" seconds, rises so many mm a second, grows
+  // from the first to the second height and width (mm), and moves at this share of the fire's pace. Its colour and strength.
+  const SMOKE      = { ofFlames: 6, ofLicks: 2, above: -4, lasts: [2.6, 3.4], rise: 5.0, tall: [9, 30], wide: [4, 10], slow: 0.35, grey: [0.45, 0.44, 0.43, 0.34] };
+  const PICTURES   = 30;                 // pictures a second while it burns
+  const TAP_MS     = 500;                // a touch that lifts within this long, without having moved, is a tap
+  const STILL      = 8;                  // a finger has not moved while it stays within this many screen points
   const BESIDE     = 5;                  // a finger this many screen points outside the chair's outline still counts as on the chair
   const LAMP       = [-0.38, 0.80, 0.46]; // where the soft light comes from (right, up, toward the viewer)
   const CLOSEST    = 2.0;                // pinching brings the chair up to this many times its size
@@ -200,26 +484,96 @@ const Turning = (function () {
   const FRAME = [5,17,13,5,13,11,23,28,24,23,24,19,31,38,34,31,34,29,413,416,419,447,431,428,453,455,444,444,447,428,453,444,428,435,437,438,438,453,428,438,428,413,427,435,438,403,404,406,427,438,413,363,403,406,406,427,413,406,413,419,368,363,406,395,398,368,368,406,419,388,395,368,383,388,368,368,419,421,368,421,366,375,383,368,368,366,370,370,375,368,166,173,125,166,125,119,166,119,15,15,20,21,21,8,0,21,0,6,15,21,6,118,163,157,15,6,118,301,299,372,363,425,374,374,301,372,363,374,372,408,403,363,365,408,363,363,372,367,365,363,367,289,283,287,287,365,367,287,367,293,240,289,287,118,157,161,240,287,293,15,118,161,161,240,293,242,166,15,161,293,242,15,161,242,48,50,11,48,11,30,5,11,50,5,50,52,32,54,48,32,48,30,23,19,58,23,58,60,17,62,56,17,56,13,31,29,66,31,66,67,28,69,63,28,63,24,203,202,330,330,326,286,286,290,249,237,203,330,286,249,237,330,286,237,38,72,71,38,71,34,74,84,81,74,81,79,52,50,56,52,56,62,58,86,90,58,90,63,268,353,389,397,396,337,397,337,467,470,463,466,397,467,470,389,397,470,470,466,390,348,346,352,389,470,390,268,389,390,348,352,269,268,390,348,228,268,348,228,348,269,276,278,230,228,269,223,233,276,230,228,223,221,216,233,230,230,228,221,221,227,145,94,91,98,230,221,145,94,98,100,216,230,145,150,172,216,130,135,108,150,216,145,104,130,108,145,94,100,145,100,101,104,108,150,102,104,150,145,101,144,152,102,150,150,145,144,144,152,150,88,92,90,88,90,86,60,58,63,60,63,69,96,99,97,96,97,93,67,66,71,67,71,72,77,103,105,77,105,79,87,65,68,87,68,85,78,87,85,107,75,74,107,74,106,106,128,130,104,100,98,106,130,104,85,107,106,78,85,106,106,104,98,98,95,80,55,57,53,106,98,80,55,53,37,78,106,80,59,78,80,59,80,55,36,59,55,36,55,37,14,36,37,10,12,8,14,37,10,25,22,14,14,10,8,21,1,3,14,8,21,25,14,21,3,43,46,3,46,38,25,21,3,32,25,3,3,38,31,5,32,3,60,62,17,17,5,3,117,147,139,139,111,120,117,139,120,96,117,120,96,120,92,67,96,92,67,92,69,23,60,17,67,69,28,28,23,17,31,67,28,28,17,3,3,31,28,74,79,105,74,105,106,75,107,103,75,103,77,90,114,116,90,116,93,63,90,93,63,93,66,24,63,66,24,66,29,34,40,41,41,9,11,41,11,13,29,34,41,24,29,41,56,50,79,81,109,110,56,79,81,19,24,41,19,41,13,56,81,110,19,13,56,58,19,56,56,110,86,86,58,56,88,86,110,88,110,111,84,112,109,84,109,81,96,93,116,96,116,117,92,120,114,92,114,90,99,126,121,99,121,97,105,132,136,105,136,109,452,459,470,452,470,467,456,454,452,468,469,456,452,467,468,468,456,452,106,105,109,106,109,112,110,141,143,110,143,114,111,110,114,111,114,120,116,149,151,116,151,121,117,116,121,117,121,126,30,11,158,30,158,184,182,7,30,182,30,184,77,79,162,77,162,164,48,167,168,48,168,50,48,77,164,48,164,167,103,174,176,103,176,105,105,176,170,105,170,132,103,135,172,103,172,174,110,185,179,110,179,141,109,136,181,109,181,183,116,193,186,116,186,149,114,143,188,114,188,190,361,407,405,156,154,46,46,43,41,46,41,40,361,405,473,281,361,473,281,473,275,236,281,275,46,40,124,124,236,275,156,46,124,124,275,156,121,151,196,121,196,198,206,207,203,206,203,178,184,158,168,184,168,167,267,277,275,275,473,472,472,471,469,469,468,336,469,336,345,316,267,275,320,316,275,472,469,345,343,354,351,472,345,343,359,320,275,343,351,359,359,275,472,472,343,359,184,167,206,184,206,178,209,210,213,209,213,208,164,162,176,164,176,174,164,174,210,164,210,209,213,214,218,213,218,220,176,183,181,176,181,170,179,188,226,226,222,218,218,214,170,218,170,181,179,226,218,141,179,218,218,181,136,136,132,128,139,147,154,136,128,139,141,218,136,149,143,141,156,151,149,139,154,156,141,136,139,139,156,149,139,149,141,225,222,226,225,226,229,185,190,188,185,188,179,232,231,234,232,234,235,193,198,196,193,196,186,235,236,124,124,121,198,193,116,114,235,124,198,193,114,190,235,198,193,232,235,193,232,193,190,273,232,190,185,110,109,361,281,279,322,360,361,356,358,317,322,361,279,313,356,317,317,322,279,317,279,273,265,309,313,313,317,273,185,109,183,183,176,213,183,213,220,185,183,220,185,220,225,271,265,313,185,225,229,271,313,273,190,185,229,229,271,273,190,229,273,178,203,237,178,237,310,241,180,178,241,178,310,209,208,244,209,244,245,206,247,249,206,249,207,206,209,245,206,245,247,210,256,257,210,257,213,213,257,251,213,251,214,210,216,253,210,253,256,225,265,260,225,260,222,220,218,261,220,261,264,232,273,267,232,267,231,229,226,270,229,270,271,235,279,281,235,281,236,235,234,277,235,277,279,288,290,286,288,286,304,310,237,249,310,249,247,310,247,288,310,288,304,294,296,298,294,298,292,245,244,257,245,257,256,245,256,296,245,296,294,298,300,305,298,305,306,257,264,261,257,261,251,309,308,311,309,311,313,265,271,270,265,270,260,317,316,320,317,320,322,273,279,277,273,277,267,304,286,326,304,326,426,425,307,304,425,304,426,294,292,331,294,331,332,288,333,334,288,334,290,288,294,332,288,332,333,336,468,467,336,467,337,300,336,337,300,337,302,251,300,302,251,302,253,214,251,253,214,253,216,170,214,216,170,216,172,130,128,132,132,170,172,135,130,132,172,135,132,296,339,341,296,341,298,298,341,336,298,336,300,296,302,337,296,337,339,265,225,220,264,257,298,265,220,264,347,350,309,309,265,264,264,298,306,306,347,309,309,264,306,309,350,343,309,343,308,306,305,345,306,345,347,317,358,351,317,351,316,313,311,354,313,354,356,322,320,359,322,359,360,326,373,370,326,370,366,380,386,383,380,383,375,326,330,378,380,415,417,326,378,380,380,417,373,380,373,326,391,400,402,391,402,393,393,402,395,393,395,388,426,326,334,426,334,333,326,366,411,326,411,334,426,333,409,426,409,421,9,41,43,9,43,3,380,375,414,380,414,415,373,417,412,373,412,370,393,388,420,393,420,422,386,423,418,386,418,383,180,182,127,26,7,1,175,180,127,26,1,21,127,26,21,127,21,20,175,127,20,175,20,125,307,241,250,250,175,125,250,125,173,301,307,250,242,293,299,299,301,250,250,173,248,248,242,299,248,299,250,402,429,424,402,424,395,276,253,302,357,396,397,276,302,357,353,268,278,278,276,357,357,397,355,355,353,278,278,357,355,331,436,434,331,434,432,334,411,412,334,412,417,441,445,442,441,442,439,415,414,418,415,418,423,449,451,450,449,450,446,422,420,424,422,424,429,38,46,154,154,147,117,154,117,126,72,38,154,96,67,72,154,126,99,99,96,72,154,99,72,332,331,341,332,341,339,331,432,454,331,454,341,332,339,452,332,452,430,402,400,407,407,361,360,407,360,451,429,402,407,429,407,451,449,358,356,429,451,449,422,429,449,449,356,445,441,350,347,422,449,445,441,347,436,422,445,441,378,391,393,422,441,436,436,331,334,417,415,423,436,334,417,386,380,378,436,417,423,386,378,393,422,436,423,423,386,393,422,423,393,441,439,458,441,458,350,436,347,456,436,456,434,449,446,462,449,462,358,445,356,460,445,460,442,451,360,464,451,464,450,341,347,345,341,345,336,341,454,456,341,456,347,455,453,461,461,463,470,455,461,470,457,455,470,457,470,459,447,457,459,447,459,448,419,416,431,431,447,448,430,452,454,431,448,430,433,419,431,366,421,409,433,431,430,411,366,409,409,433,430,430,454,432,409,430,432,412,411,409,375,370,412,414,375,412,412,409,432,412,432,434,418,414,412,388,383,418,420,388,418,418,412,434,456,469,471,420,418,434,424,420,434,434,456,471,434,471,458,434,458,439,442,460,462,434,439,442,424,434,442,442,462,446,424,442,446,405,398,395,424,446,450,405,395,424,472,473,405,464,472,405,405,424,450,450,464,405,350,356,354,350,354,343,350,458,460,350,460,356,330,368,398,398,405,407,398,407,400,378,330,398,398,400,391,398,391,378,358,360,359,358,359,351,305,300,251,261,218,222,305,251,261,343,345,305,308,343,305,305,261,222,305,222,260,308,305,260,308,260,270,351,354,311,311,308,270,351,311,270,316,351,270,316,270,226,267,316,226,188,143,149,267,226,188,231,267,188,188,149,186,196,151,156,231,188,186,196,156,275,231,186,196,275,277,234,234,231,196,196,275,234,358,462,464,358,464,360,0,2,4,0,4,6,12,10,4,12,4,2,8,12,2,8,2,0,458,471,472,472,464,462,460,458,472,472,462,460,15,16,18,15,18,20,14,22,18,14,18,16,30,7,26,30,26,27,25,32,30,25,30,27,111,139,128,128,106,112,111,128,112,69,92,88,88,111,112,88,112,84,60,69,88,62,60,88,62,88,84,32,5,52,52,62,84,52,84,74,54,32,52,22,25,44,44,54,52,52,74,75,75,68,65,65,59,36,45,22,44,65,36,45,52,75,65,45,44,52,65,45,52,4,33,35,4,35,16,14,16,35,14,35,36,10,37,33,10,33,4,18,39,42,18,42,27,25,27,42,25,42,44,22,45,39,22,39,18,47,49,51,47,51,33,57,55,51,57,51,49,53,47,33,53,33,37,53,57,49,53,49,47,35,61,64,35,64,39,59,65,64,59,64,61,36,35,39,36,39,45,42,70,77,42,77,48,68,75,77,68,77,70,44,42,48,44,48,54,51,73,76,51,76,61,59,61,76,59,76,78,55,80,73,55,73,51,64,82,83,64,83,70,68,70,83,68,83,85,65,87,82,65,82,64,89,91,94,89,94,73,11,9,202,158,11,202,79,50,168,168,158,202,168,202,203,162,79,168,213,176,162,208,213,162,162,168,203,162,203,207,208,162,207,208,207,249,298,257,244,244,208,249,290,334,331,244,249,290,292,298,244,290,331,292,290,292,244,95,89,73,95,73,80,95,98,91,95,91,89,76,101,102,76,102,82,100,104,102,100,102,101,78,76,82,78,82,87,83,108,135,83,135,103,97,121,124,124,40,34,71,66,93,124,34,71,71,93,97,97,124,71,85,83,103,85,103,107,4,16,113,4,113,115,15,119,113,15,113,16,6,4,115,6,115,118,18,27,122,18,122,123,26,127,122,26,122,27,20,18,123,20,123,125,51,61,129,51,129,131,33,133,134,33,134,35,35,134,129,35,129,61,33,51,131,33,131,133,64,70,137,64,137,138,39,140,142,39,142,42,42,142,137,42,137,70,39,64,138,39,138,140,73,146,148,73,148,76,76,148,144,76,144,101,73,94,145,73,145,146,82,153,155,82,155,83,83,155,150,83,150,108,82,102,152,82,152,153,157,159,160,157,160,161,163,118,115,163,115,165,165,115,160,165,160,159,163,165,159,163,159,157,166,169,171,166,171,173,119,125,123,119,123,113,113,123,171,113,171,169,178,180,175,178,175,177,127,182,184,127,184,122,122,184,178,122,178,177,160,187,189,160,189,169,115,113,134,115,134,133,113,169,189,113,189,134,115,133,187,115,187,160,171,191,192,171,192,177,123,122,142,123,142,140,122,177,192,122,192,142,123,140,191,123,191,171,194,195,197,194,197,187,199,133,131,199,131,200,200,131,197,200,197,195,199,194,187,199,187,133,199,200,195,199,195,194,189,201,204,189,204,191,134,140,138,134,138,129,129,138,204,129,204,201,134,189,191,134,191,140,192,205,209,192,209,206,142,167,164,142,164,137,137,164,209,137,209,205,142,192,206,142,206,167,197,211,212,197,212,201,131,129,148,131,148,146,129,201,212,129,212,148,131,146,211,131,211,197,204,215,217,204,217,205,138,137,155,138,155,153,137,205,217,137,217,155,138,153,215,138,215,204,219,221,223,219,223,211,224,146,145,224,145,227,224,219,211,224,211,146,224,227,221,224,221,219,212,228,230,212,230,215,148,153,152,148,152,144,148,212,215,148,215,153,217,233,216,217,216,210,155,174,172,155,172,150,155,217,210,155,210,174,160,169,238,160,238,239,166,242,238,166,238,169,161,160,239,161,239,240,171,177,243,171,243,246,175,250,243,175,243,177,173,171,246,173,246,248,197,201,252,197,252,254,187,255,258,187,258,189,189,258,252,189,252,201,187,197,254,187,254,255,204,205,259,204,259,262,191,263,266,191,266,192,192,266,259,192,259,205,191,204,262,191,262,263,211,272,274,211,274,212,212,274,268,212,268,228,211,223,269,211,269,272,215,280,282,215,282,217,217,282,276,217,276,233,215,230,278,215,278,280,283,284,285,283,285,287,289,240,239,289,239,291,291,239,285,291,285,284,289,291,284,289,284,283,293,295,297,293,297,299,242,248,246,242,246,238,238,246,297,238,297,295,304,307,301,304,301,303,250,241,310,250,310,243,243,310,304,243,304,303,285,312,314,285,314,295,239,238,258,239,258,255,238,295,314,238,314,258,239,255,312,239,312,285,297,315,318,297,318,303,246,243,266,246,266,263,243,303,318,243,318,266,246,263,315,246,315,297,319,321,323,319,323,312,324,255,254,324,254,325,325,254,323,325,323,321,324,319,312,324,312,255,324,325,321,324,321,319,314,327,328,314,328,315,258,263,262,258,262,252,252,262,328,252,328,327,258,314,315,258,315,263,318,329,294,318,294,288,266,247,245,266,245,259,259,245,294,259,294,329,266,318,288,266,288,247,323,335,338,323,338,327,254,252,274,254,274,272,252,327,338,252,338,274,254,272,335,254,335,323,328,340,342,328,342,329,262,259,282,262,282,280,259,329,342,259,342,282,262,280,340,262,340,328,344,346,348,344,348,335,349,272,269,349,269,352,349,344,335,349,335,272,349,352,346,349,346,344,338,353,355,338,355,340,274,280,278,274,278,268,274,338,340,274,340,280,342,357,302,342,302,296,282,256,253,282,253,276,282,342,296,282,296,256,285,295,362,285,362,364,293,367,362,293,362,295,287,285,364,287,364,365,297,303,369,297,369,371,301,374,369,301,369,303,299,297,371,299,371,372,323,327,376,323,376,377,312,379,381,312,381,314,314,381,376,314,376,327,312,323,377,312,377,379,328,329,382,328,382,384,315,385,387,315,387,318,318,387,382,318,382,329,315,328,384,315,384,385,335,392,394,335,394,338,338,394,389,338,389,353,335,348,390,335,390,392,340,399,401,340,401,342,342,401,396,342,396,357,340,355,397,340,397,399,408,365,364,408,364,410,410,364,406,410,406,404,408,410,404,408,404,403,367,372,371,367,371,362,362,371,416,362,416,413,374,425,426,374,426,369,369,426,421,369,421,419,364,362,381,364,381,379,362,413,428,362,428,381,364,379,427,364,427,406,371,369,387,371,387,385,369,419,433,369,433,387,371,385,431,371,431,416,440,379,377,440,377,443,443,377,438,443,438,437,440,435,427,440,427,379,440,443,437,440,437,435,381,385,384,381,384,376,376,384,447,376,447,444,381,428,431,381,431,385,387,333,332,387,332,382,382,332,430,382,430,448,387,433,409,387,409,333,377,376,394,377,394,392,376,444,455,376,455,394,377,392,453,377,453,438,384,382,401,384,401,399,382,448,459,382,459,401,384,399,457,384,457,447,465,392,390,465,390,466,425,363,368,425,368,330,307,425,330,307,330,202,241,307,202,9,3,1,241,202,9,180,241,9,9,1,7,182,180,9,9,7,182,465,461,453,465,453,392,465,466,463,465,463,461,394,399,397,394,397,389,394,455,457,394,457,399,401,339,337,401,337,396,401,459,452,401,452,339];
   const PANELS = [616,481,499,616,499,745,474,486,497,474,497,494,475,492,488,475,488,477,746,502,480,746,480,747,500,497,486,486,481,616,747,480,477,500,486,616,747,477,488,500,616,747,747,488,485,485,500,747,475,477,480,475,480,502,481,486,474,475,502,499,499,481,474,474,475,499,492,475,474,492,474,494,557,558,485,485,488,492,494,497,500,500,476,478,500,478,479,557,485,492,556,557,492,494,500,479,494,479,482,555,556,492,554,555,492,494,482,483,494,483,484,553,554,492,552,553,492,494,484,487,494,487,489,551,552,492,550,551,492,494,489,490,494,490,491,549,550,492,548,549,492,494,491,493,494,493,495,547,548,492,546,547,492,494,495,496,494,496,498,545,546,492,544,545,492,494,498,501,494,501,503,543,544,492,542,543,492,494,503,504,494,504,505,541,542,492,540,541,492,494,505,506,494,506,507,539,540,492,538,539,492,492,494,507,492,507,508,537,538,492,536,537,492,492,508,509,492,509,510,535,536,492,534,535,492,492,510,511,492,511,512,533,534,492,532,533,492,492,512,513,492,513,514,531,532,492,530,531,492,492,514,515,492,515,516,529,530,492,528,529,492,492,516,517,492,517,518,527,528,492,526,527,492,492,518,519,492,519,520,525,526,492,524,525,492,492,520,521,492,521,522,523,524,492,522,523,492,615,476,500,485,558,559,485,559,560,614,615,500,613,614,500,485,560,561,485,561,562,612,613,500,611,612,500,485,562,563,485,563,564,610,611,500,609,610,500,485,564,565,485,565,566,608,609,500,607,608,500,485,566,567,485,567,568,606,607,500,605,606,500,485,568,569,485,569,570,604,605,500,603,604,500,500,485,570,500,570,571,602,603,500,601,602,500,500,571,572,500,572,573,600,601,500,599,600,500,500,573,574,500,574,575,598,599,500,597,598,500,500,575,576,500,576,577,596,597,500,595,596,500,500,577,578,500,578,579,594,595,500,593,594,500,500,579,580,500,580,581,592,593,500,591,592,500,500,581,582,500,582,583,590,591,500,589,590,500,500,583,584,500,584,585,588,589,500,587,588,500,500,585,586,500,586,587,697,696,747,747,616,715,747,715,714,698,697,747,699,698,747,747,714,713,747,713,712,700,699,747,701,700,747,747,712,711,747,711,710,702,701,747,703,702,747,747,710,709,747,709,708,704,703,747,705,704,747,747,708,707,706,705,747,707,706,747,716,715,616,746,747,696,746,696,695,717,716,616,718,717,616,746,695,694,746,694,693,719,718,616,720,719,616,746,693,692,746,692,691,721,720,616,722,721,616,746,691,690,746,690,689,723,722,616,724,723,616,746,689,688,746,688,687,725,724,616,726,725,616,746,687,686,746,686,685,727,726,616,728,727,616,746,685,684,746,684,683,729,728,616,730,729,616,746,683,682,746,682,681,730,616,745,731,730,745,746,681,680,746,680,679,732,731,745,733,732,745,746,679,678,746,678,677,734,733,745,735,734,745,746,677,676,746,676,675,736,735,745,737,736,745,746,675,674,746,674,673,738,737,745,739,738,745,746,673,672,746,672,671,740,739,745,741,740,745,746,671,670,746,670,669,742,741,745,743,742,745,746,669,668,746,668,667,744,743,745,617,744,745,746,667,666,746,666,665,618,617,745,619,618,745,746,665,664,746,664,663,620,619,745,621,620,745,746,663,662,746,662,661,622,621,745,623,622,745,745,746,661,745,661,660,624,623,745,625,624,745,745,660,659,745,659,658,626,625,745,627,626,745,745,658,657,745,657,656,628,627,745,629,628,745,745,656,655,745,655,654,630,629,745,631,630,745,745,654,653,745,653,652,632,631,745,633,632,745,745,652,651,745,651,650,634,633,745,635,634,745,745,650,649,745,649,648,636,635,745,637,636,745,745,648,647,745,647,646,638,637,745,639,638,745,745,646,645,745,645,644,640,639,745,641,640,745,745,644,643,642,641,745,745,643,642,476,617,618,476,618,478,478,618,619,478,619,479,479,619,620,479,620,482,482,620,621,482,621,483,483,621,622,483,622,484,484,622,623,484,623,487,487,623,624,487,624,489,489,624,625,489,625,490,490,625,626,490,626,491,491,626,627,491,627,493,493,627,628,493,628,495,495,628,629,495,629,496,496,629,630,496,630,498,498,630,631,498,631,501,501,631,632,501,632,503,503,632,633,503,633,504,504,633,634,504,634,505,505,634,635,505,635,506,506,635,636,506,636,507,507,636,637,507,637,508,508,637,638,508,638,509,509,638,639,509,639,510,510,639,640,510,640,511,511,640,641,511,641,512,512,641,642,512,642,513,513,642,643,513,643,514,514,643,644,514,644,515,515,644,645,515,645,516,516,645,646,516,646,517,517,646,647,517,647,518,518,647,648,518,648,519,519,648,649,519,649,520,520,649,650,520,650,521,521,650,651,521,651,522,522,651,652,522,652,523,523,652,653,523,653,524,524,653,654,524,654,525,525,654,655,525,655,526,526,655,656,526,656,527,527,656,657,527,657,528,528,657,658,528,658,529,529,658,659,529,659,530,530,659,660,530,660,531,531,660,661,531,661,532,532,661,662,532,662,533,533,662,663,533,663,534,534,663,664,534,664,535,535,664,665,535,665,536,536,665,666,536,666,537,537,666,667,537,667,538,538,667,668,538,668,539,539,668,669,539,669,540,540,669,670,540,670,541,541,670,671,541,671,542,542,671,672,542,672,543,543,672,673,543,673,544,544,673,674,544,674,545,545,674,675,545,675,546,546,675,676,546,676,547,547,676,677,547,677,548,548,677,678,548,678,549,549,678,679,549,679,550,550,679,680,550,680,551,551,680,681,551,681,552,552,681,682,552,682,553,553,682,683,553,683,554,554,683,684,554,684,555,555,684,685,555,685,556,556,685,686,556,686,557,557,686,687,557,687,558,558,687,688,558,688,559,559,688,689,559,689,560,560,689,690,560,690,561,561,690,691,561,691,562,562,691,692,562,692,563,563,692,693,563,693,564,564,693,694,564,694,565,565,694,695,565,695,566,566,695,696,566,696,567,567,696,697,567,697,568,568,697,698,568,698,569,569,698,699,569,699,570,570,699,700,570,700,571,571,700,701,571,701,572,572,701,702,572,702,573,573,702,703,573,703,574,574,703,704,574,704,575,575,704,705,575,705,576,576,705,706,576,706,577,577,706,707,577,707,578,578,707,708,578,708,579,579,708,709,579,709,580,580,709,710,580,710,581,581,710,711,581,711,582,582,711,712,582,712,583,583,712,713,583,713,584,584,713,714,584,714,585,585,714,715,585,715,586,586,715,716,586,716,587,587,716,717,587,717,588,588,717,718,588,718,589,589,718,719,589,719,590,590,719,720,590,720,591,591,720,721,591,721,592,592,721,722,592,722,593,593,722,723,593,723,594,594,723,724,594,724,595,595,724,725,595,725,596,596,725,726,596,726,597,597,726,727,597,727,598,598,727,728,598,728,599,599,728,729,599,729,600,600,729,730,600,730,601,601,730,731,601,731,602,602,731,732,602,732,603,603,732,733,603,733,604,604,733,734,604,734,605,605,734,735,605,735,606,606,735,736,606,736,607,607,736,737,607,737,608,608,737,738,608,738,609,609,738,739,609,739,610,610,739,740,610,740,611,611,740,741,611,741,612,612,741,742,612,742,613,613,742,743,613,743,614,614,743,744,614,744,615,615,744,617,615,617,476,745,499,502,745,502,746];
 
-  // The shape as it is drawn: three corners for every triangle, each with where it lies (in mm as seen, measured from the chair's
-  // middle), the way its face looks, and which part it belongs to. Slivers that cover no area are left out: there is nothing of them to draw.
+  const far3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+  // The shape as it is drawn and burned. The corners are brought to the size it is seen at, measured from the chair's middle. Its flat
+  // faces are cut finer: every side longer than FINE is halved, again and again, the same way for both triangles that share it, so
+  // the surface stays closed. Then, for the fire, every place of the chair (a "place" is a corner of the fine triangles) knows the
+  // places within REACH of it; and for drawing, places are given once for each face they lie on, with that face's facing, and with
+  // the place's own rounded facing (the middle of the faces that meet there), along which the fire in the chair's place swells.
   const made = (function () {
     const low = [1e9, 1e9, 1e9], high = [-1e9, -1e9, -1e9];
     for (let i = 0; i < CORNERS.length; i++) { low[i % 3] = Math.min(low[i % 3], CORNERS[i]); high[i % 3] = Math.max(high[i % 3], CORNERS[i]); }
     const middle = low.map((v, i) => (v + high[i]) / 2), size = low.map((v, i) => (high[i] - v) / SMALLER);
-    const at = i => [0, 1, 2].map(k => (CORNERS[i * 3 + k] - middle[k]) / SMALLER);
-    const points = []; for (let i = 0; i < CORNERS.length / 3; i++) points.push(at(i));
-    const corners = [];
+    const points = []; for (let i = 0; i < CORNERS.length / 3; i++) points.push([0, 1, 2].map(k => (CORNERS[i * 3 + k] - middle[k]) / SMALLER));
+    const outline = points.slice();                                          // the corners of the shape as it came: enough to know its outline
+    // each triangle: three places, its part, and the flat face it lies on (its facing, kept from the triangle it was cut from)
+    let tris = [];
     [FRAME, PANELS].forEach((part, which) => {
       for (let t = 0; t < part.length; t += 3) {
         const a = points[part[t]], b = points[part[t + 1]], c = points[part[t + 2]];
         const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(n[0], n[1], n[2]);
-        if (l < 1e-6) continue;
-        for (const p of [a, b, c]) corners.push(p[0], p[1], p[2], n[0] / l, n[1] / l, n[2] / l, which);
+        // a sliver too narrow to show (its facing cannot be told from its corners either) faces nowhere: it only keeps the surface closed
+        const narrow = l / Math.max(far3(a, b), far3(b, c), far3(c, a), 1e-9) < SLIVER;
+        tris.push([part[t], part[t + 1], part[t + 2], which, narrow ? null : [n[0] / l, n[1] / l, n[2] / l]]);
       }
     });
-    const order = new Uint16Array(corners.length / 7); for (let i = 0; i < order.length; i++) order[i] = i;
-    return { corners: new Float32Array(corners), order, points, size, grain: grainPicture() };   // kept, so the drawing can be set up again if the device drops it
+    for (;;) {
+      const halved = new Map(), mid = (a, b) => {
+        const key = a < b ? a * 1048576 + b : b * 1048576 + a; let m = halved.get(key);
+        if (m === undefined) { if (far3(points[a], points[b]) <= FINE) m = -1; else { m = points.length; points.push([0, 1, 2].map(k => (points[a][k] + points[b][k]) / 2)); } halved.set(key, m); }
+        return m;
+      };
+      const next = []; let cut = false;
+      for (const [a, b, c, which, n] of tris) {
+        const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a), put = (x, y, z) => next.push([x, y, z, which, n]);
+        const count = (ab >= 0) + (bc >= 0) + (ca >= 0);
+        if (count === 0) { put(a, b, c); continue; }
+        cut = true;
+        if (count === 3) { put(a, ab, ca); put(ab, b, bc); put(ca, bc, c); put(ab, bc, ca); }
+        else if (count === 1) { if (ab >= 0) { put(a, ab, c); put(ab, b, c); } else if (bc >= 0) { put(a, b, bc); put(a, bc, c); } else { put(a, b, ca); put(ca, b, c); } }
+        else {
+          // two sides halved: a corner triangle, and a four-sided rest cut along its shorter line
+          const [p, q, r, pq, qr] = ab < 0 ? [b, c, a, bc, ca] : bc < 0 ? [c, a, b, ca, ab] : [a, b, c, ab, bc];   // the sides p-q and q-r are halved
+          put(pq, q, qr);
+          if (far3(points[p], points[qr]) <= far3(points[pq], points[r])) { put(p, pq, qr); put(p, qr, r); } else { put(p, pq, r); put(pq, qr, r); }
+        }
+      }
+      tris = next;
+      if (!cut) break;
+    }
+    tris = tris.filter(t => t[4] && far3(points[t[0]], points[t[1]]) > 1e-6 && far3(points[t[1]], points[t[2]]) > 1e-6 && far3(points[t[2]], points[t[0]]) > 1e-6);
+    // the area of every triangle
+    const N = points.length, round = new Float32Array(N * 3), areas = new Float32Array(tris.length);
+    tris.forEach(([a, b, c], i) => {
+      const A = points[a], B = points[b], C = points[c], u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+      areas[i] = 0.5 * Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+    });
+    // the rounded facing of every place: each flat side met there counts once, however many triangles of that side meet there
+    const sides = new Map();
+    for (const [a, b, c, which, n] of tris) for (const p of [a, b, c]) {
+      const key = p + ':' + n.map(v => Math.round(v * 500)).join();
+      if (!sides.has(key)) sides.set(key, [p, n]);
+    }
+    for (const [p, n] of sides.values()) for (let k = 0; k < 3; k++) round[p * 3 + k] += n[k];
+    for (let p = 0; p < N; p++) { const l = Math.hypot(round[p * 3], round[p * 3 + 1], round[p * 3 + 2]) || 1; for (let k = 0; k < 3; k++) round[p * 3 + k] /= l; }
+    // for drawing: a place once for each flat side it lies on
+    const corners = [], of = [], seen = new Map(), order = new Uint16Array(tris.length * 3);
+    tris.forEach(([a, b, c, which, n], i) => {
+      [a, b, c].forEach((p, j) => {
+        const key = p + ':' + which + ':' + n.map(v => Math.round(v * 500)).join(); let at = seen.get(key);
+        if (at === undefined) { at = of.length; seen.set(key, at); of.push(p);
+          corners.push(points[p][0], points[p][1], points[p][2], n[0], n[1], n[2], round[p * 3], round[p * 3 + 1], round[p * 3 + 2], which); }
+        order[i * 3 + j] = at;
+      });
+    });
+    // for the fire: every place's neighbours within REACH, and how far each is
+    const at = new Float32Array(N * 3); points.forEach((p, i) => at.set(p, i * 3));
+    const cells = new Map(), cell = (x, y, z) => (Math.floor(x / REACH) + 512) * 1048576 + (Math.floor(y / REACH) + 512) * 1024 + Math.floor(z / REACH) + 512;
+    points.forEach((p, i) => { const k = cell(p[0], p[1], p[2]); let list = cells.get(k); if (!list) cells.set(k, list = []); list.push(i); });
+    const first = new Int32Array(N + 1), to = [], long = [];
+    for (let i = 0; i < N; i++) {
+      const p = points[i];
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const list = cells.get(cell(p[0] + dx * REACH, p[1] + dy * REACH, p[2] + dz * REACH)); if (!list) continue;
+        for (const j of list) { if (j === i) continue; const d = far3(p, points[j]); if (d <= REACH) { to.push(j); long.push(d); } }
+      }
+      first[i + 1] = to.length;
+    }
+    return { corners: new Float32Array(corners), of: Int32Array.from(of), order, tris, areas, at, round, first, to: Int32Array.from(to), long: Float32Array.from(long),
+      outline, size, grain: grainPicture(), burns: new Float32Array(of.length) };   // kept, so the drawing can be set up again if the device drops it
   })();
 
   // The grain: a small square of chance values that repeats, read at the size of the surface's grain
@@ -230,65 +584,287 @@ const Turning = (function () {
     return out;
   }
 
+  // A cloudy pattern in space: the same value at the same place, every time
+  function hash(x, y, z, seed) {
+    let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483647) + Math.imul(seed, 1274126177)) >>> 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0; n = (n ^ (n >>> 16)) >>> 0;
+    return (n & 0xFFFFFF) / 0x1000000;
+  }
+  function cloudy(x, y, z, size, seed) {
+    x /= size; y /= size; z /= size;
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    let fx = x - ix, fy = y - iy, fz = z - iz;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    const c = (a, b, d) => hash(ix + a, iy + b, iz + d, seed);
+    const x00 = c(0, 0, 0) * (1 - fx) + c(1, 0, 0) * fx, x10 = c(0, 1, 0) * (1 - fx) + c(1, 1, 0) * fx;
+    const x01 = c(0, 0, 1) * (1 - fx) + c(1, 0, 1) * fx, x11 = c(0, 1, 1) * (1 - fx) + c(1, 1, 1) * fx;
+    return (x00 * (1 - fy) + x10 * fy) * (1 - fz) + (x01 * (1 - fy) + x11 * fy) * fz;
+  }
+
+  // ---------- The order of burning ----------
+  // Worked out once, at the tap. The chair catches at its lowest place toward the viewer, as it is held at that moment. From there the
+  // fire travels along the chair, from place to neighbouring place, never across open air; upward (as the viewer sees up at that
+  // moment) faster than sideways, downward slower. The way to every place is made a little uneven, and the pace is set so that the
+  // last place catches BURNS seconds after the tap. The catch is uneven too: off round, slow to begin, hesitating, then taking.
+  function burnOrder(pose) {
+    const N = made.at.length / 3, at = made.at, link = made.first, to = made.to, long = made.long;
+    const lift = CATCH.up * Math.PI / 180, down = -Math.cos(lift), toward = Math.sin(lift);
+    let first = 0, best = -1e9;
+    for (let n = 0; n < N; n++) {
+      const fits = (pose[3] * at[n * 3] + pose[4] * at[n * 3 + 1] + pose[5] * at[n * 3 + 2]) * down + (pose[6] * at[n * 3] + pose[7] * at[n * 3 + 1] + pose[8] * at[n * 3 + 2]) * toward;
+      if (fits > best) { best = fits; first = n; }
+    }
+    const far = new Float32Array(N).fill(1e9), done = new Uint8Array(N), heap = new Int32Array(to.length + 1), key = new Float32Array(to.length + 1);
+    let size = 0;
+    const push = (n, d) => { let i = size++; while (i > 0) { const up = (i - 1) >> 1; if (key[up] <= d) break; heap[i] = heap[up]; key[i] = key[up]; i = up; } heap[i] = n; key[i] = d; };
+    const pop = () => { const top = heap[0], n = heap[--size], d = key[size]; let i = 0;
+      for (;;) { let c = 2 * i + 1; if (c >= size) break; if (c + 1 < size && key[c + 1] < key[c]) c++; if (key[c] >= d) break; heap[i] = heap[c]; key[i] = key[c]; i = c; }
+      heap[i] = n; key[i] = d; return top; };
+    far[first] = 0; push(first, 0);
+    while (size > 0) {
+      const n = pop(); if (done[n]) continue; done[n] = 1;
+      for (let e = link[n]; e < link[n + 1]; e++) {
+        const m = to[e]; if (done[m]) continue;
+        const rises = (pose[3] * (at[m * 3] - at[n * 3]) + pose[4] * (at[m * 3 + 1] - at[n * 3 + 1]) + pose[5] * (at[m * 3 + 2] - at[n * 3 + 2])) / long[e];   // 1 straight up, -1 straight down
+        const d = far[n] + long[e] / (rises >= 0 ? 1 + (CLIMB[0] - 1) * rises : 1 + (1 - CLIMB[1]) * rises);
+        if (d < far[m]) { far[m] = d; push(m, d); }
+      }
+    }
+    let most = 0; for (let n = 0; n < N; n++) if (far[n] < 1e8 && far[n] > most) most = far[n];
+    const reach = new Float32Array(N); let longest = 0;
+    for (let n = 0; n < N; n++) {
+      const d = Math.min(far[n], most), x = at[n * 3], y = at[n * 3 + 1], z = at[n * 3 + 2];
+      const ragged = smooth(0, 6, d) * ((cloudy(x, y, z, RAGGED[0], 21) - 0.5) * RAGGED[1] + (cloudy(x, y, z, RAGGED[2], 22) - 0.5) * RAGGED[3]);
+      const lobed = (1 - smooth(CATCH.till[0], CATCH.till[1], d)) * (CATCH.lobes[1] * (cloudy(x, y, z, CATCH.lobes[0], 23) - 0.5) + CATCH.lobes[3] * (cloudy(x, y, z, CATCH.lobes[2], 24) - 0.5));
+      reach[n] = Math.max(0, d * (1 + lobed) + ragged); if (reach[n] > longest) longest = reach[n];
+    }
+    const pace = longest / (BURNS - CATCH.slow - CATCH.pause), when = new Float32Array(N); let last = 0;
+    for (let n = 0; n < N; n++) { when[n] = reach[n] / pace + CATCH.slow * (1 - Math.exp(-reach[n] / CATCH.over)) + CATCH.pause * smooth(CATCH.at[0], CATCH.at[1], reach[n]); if (when[n] > last) last = when[n]; }
+    const burns = new Float32Array(made.of.length); for (let i = 0; i < burns.length; i++) burns[i] = when[made.of[i]];
+    // the second at which the fire reaches any place in space: that of the nearest place of the chair
+    const reaches = p => { let near = 0, least = 1e9; for (let n = 0; n < N; n++) { const l = (at[n * 3] - p[0]) ** 2 + (at[n * 3 + 1] - p[1]) ** 2 + (at[n * 3 + 2] - p[2]) ** 2; if (l < least) { least = l; near = n; } } return when[near]; };
+    return { burns, when, last, pace, reaches, at: [at[first * 3], at[first * 3 + 1], at[first * 3 + 2]], facing: [made.round[first * 3], made.round[first * 3 + 1], made.round[first * 3 + 2]],
+      unreached: far.reduce((s, v) => s + (v > 1e8 ? 1 : 0), 0) };
+  }
+
+  // ---------- The places that can carry a flame ----------
+  // Scattered evenly over the chair's surface, each with the facing of the face it lies on and two directions along that face.
+  function scattered(seed, apart, tries) {
+    let n = seed; const rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
+    const sum = new Float32Array(made.areas.length); let whole = 0; for (let i = 0; i < sum.length; i++) { whole += made.areas[i]; sum[i] = whole; }
+    const out = [], pts = k => [made.at[k * 3], made.at[k * 3 + 1], made.at[k * 3 + 2]];
+    for (let t = 0; t < tries; t++) {
+      const want = rnd() * whole; let lo = 0, hi = sum.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (sum[m] < want) lo = m + 1; else hi = m; }
+      const [a, b, c, which, face] = made.tris[lo]; let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      const A = pts(a), B = pts(b), C = pts(c), on = [0, 1, 2].map(k => A[k] + (B[k] - A[k]) * u + (C[k] - A[k]) * v), chance = rnd();
+      if (out.some(p => far3(p.on, on) < apart)) continue;
+      // along the face: level if the face is not level itself; and up the face
+      let round = Math.abs(face[1]) > 0.9 ? [1, 0, 0] : [face[2], 0, -face[0]]; const l = Math.hypot(round[0], round[1], round[2]); round = round.map(x => x / l);
+      const along = [face[1] * round[2] - face[2] * round[1], face[2] * round[0] - face[0] * round[2], face[0] * round[1] - face[1] * round[0]];
+      out.push({ on, facing: face, round, along, place: u + v < 0.5 ? a : u > v ? b : c, chance });
+    }
+    return out;
+  }
+  const spots = scattered(5519, STAND.apart, 6000), lickSpots = scattered(7741, LICKS.apart, 6000);
+  // At the tap: the place that catches first, a few close round it, and every scattered place, each with the second its fire begins
+  function placesFor(order, pose) {
+    const n = order.facing, side = Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    let round = [side[1] * n[2] - side[2] * n[1], side[2] * n[0] - side[0] * n[2], side[0] * n[1] - side[1] * n[0]]; const l = Math.hypot(round[0], round[1], round[2]); round = round.map(v => v / l);
+    const along = [n[1] * round[2] - n[2] * round[1], n[2] * round[0] - n[0] * round[2], n[0] * round[1] - n[1] * round[0]];
+    const list = [{ on: order.at, facing: n, round, along, from: 0.05, chance: 0.37, fresh: 0.3 }];
+    FIRST.forEach(([away, a], j) => { const on = order.at.map((v, i) => v + away * (Math.cos(a) * round[i] + Math.sin(a) * along[i]));
+      list.push({ on, facing: n, round, along, from: Math.max(0.3, order.reaches(on) - STAND.early), chance: 0.11 + 0.27 * j, fresh: 0.3 }); });
+    for (const p of spots) if (far3(p.on, order.at) > 8.5)
+      list.push({ on: p.on, facing: p.facing, round: p.round, along: p.along, from: Math.max(0.05, order.when[p.place] - STAND.early), chance: p.chance });
+    // some neighbours are gathered in groups, whose flames can lean together into one body
+    const middles = [];
+    for (const p of list) { p.group = -1; if (middles.every(m => far3(m.on, p.on) > GROUP.apart)) { p.group = middles.length; middles.push(p); } }
+    for (const p of list) if (p.group < 0) for (const m of middles) if (far3(m.on, p.on) < GROUP.reach) { p.group = m.group; break; }
+    for (const m of middles) if (list.filter(p => p.group === m.group).length < 2) m.group = -1;
+    // small licks under the faces that look down, as the chair is held now, once the surface there has gone
+    const low = lickSpots.filter(p => pose[3] * p.facing[0] + pose[4] * p.facing[1] + pose[5] * p.facing[2] < -LICKS.below);
+    for (let i = 0, step = Math.max(1, low.length / LICKS.most); i < low.length; i += step) { const p = low[Math.floor(i)];
+      list.push({ on: p.on, facing: p.facing, round: p.round, along: p.along, from: order.when[p.place] + LICKS.after, chance: p.chance, group: -1, small: true, fresh: 0 }); }
+    for (const p of list) { p.at = [0, 0, 0]; p.u = [0, 0, 0]; p.v = [0, 0, 0]; p.far = 0; p.roam = STAND.roam; p.room = 10; }
+    return list;
+  }
+  // Every picture: where each place stands for the viewer as the chair is held now, whether on a face toward the viewer or away,
+  // and how its flames lean to stay along the face they stand on.
+  function stand(places, m) {
+    for (const p of places) {
+      const e = p.on, n = p.facing, r = p.round, a = p.along;
+      const nx = m[0] * n[0] + m[1] * n[1] + m[2] * n[2], ny = m[3] * n[0] + m[4] * n[1] + m[5] * n[2], nz = m[6] * n[0] + m[7] * n[1] + m[8] * n[2];
+      p.at[0] = m[0] * e[0] + m[1] * e[1] + m[2] * e[2] + nx * STAND.off; p.at[1] = m[3] * e[0] + m[4] * e[1] + m[5] * e[2] + ny * STAND.off; p.at[2] = m[6] * e[0] + m[7] * e[1] + m[8] * e[2] + nz * STAND.off;   // a foot stands a little off its face
+      p.u[0] = m[0] * r[0] + m[1] * r[1] + m[2] * r[2]; p.u[1] = m[3] * r[0] + m[4] * r[1] + m[5] * r[2]; p.u[2] = m[6] * r[0] + m[7] * r[1] + m[8] * r[2];
+      p.v[0] = m[0] * a[0] + m[1] * a[1] + m[2] * a[2]; p.v[1] = m[3] * a[0] + m[4] * a[1] + m[5] * a[2]; p.v[2] = m[6] * a[0] + m[7] * a[1] + m[8] * a[2];
+      p.far = nz < 0 ? 1 : 0;
+      p.dim = STAND.outline + (1 - STAND.outline) * smooth(0, 0.3, Math.abs(nz));
+      const rise = 1 - ny * ny; p.back = rise > 0.05 ? Math.max(-0.8, Math.min(0.8, -ny * nz / rise)) : 0;
+    }
+  }
+
   // ---------- Drawing ----------
   const three = v => 'vec3(' + v.map(x => x.toFixed(4)).join(', ') + ')';
   const both = (name, kind, value) => 'const ' + kind + ' ' + name + '[2] = ' + kind + '[2](' + FINISHES.map(value).join(', ') + ');';
   const CORNER = `#version 300 es
-    layout(location = 0) in vec3 place; layout(location = 1) in vec3 facing; layout(location = 2) in float part;
-    uniform mat3 turned; uniform vec2 half_; uniform float perMm;
-    out vec3 own; flat out vec3 faces; out vec3 seen; flat out int which;
+    layout(location = 0) in vec3 place; layout(location = 1) in vec3 facing; layout(location = 2) in vec3 rounded; layout(location = 3) in float part; layout(location = 4) in float burns;
+    uniform mat3 turned; uniform vec2 half_; uniform float perMm; uniform float clock;
+    uniform float push;                     // how far the whole shape is moved along its rounded facing (mm)
+    uniform float swell;                    // how far it swells outward once the fire has passed (mm): the fire in the chair's place
+    uniform float back;                     // seconds since the tap that calls the chair back (below 0: there has been none)
+    uniform float lastly;                   // the second of the burn at which the last of the chair caught
+    out vec3 own; flat out vec3 faces; out vec3 soft; out vec3 seen; flat out int which; out float burn; out float until;
     void main() {
-      vec3 w = turned * place; float away = ${VIEW_MM.toFixed(1)} - w.z;
+      // called back, the surface returns here so many seconds from now; before it does, the fire in the chair's place draws in onto the chair
+      until = back < 0.0 ? 1000.0 : ${RETURN.from.toFixed(2)} + burns / lastly * ${RETURN.spread.toFixed(2)} - back;
+      vec3 w = turned * (place + rounded * (push + swell * smoothstep(0.0, ${SOFT.after.toFixed(2)}, clock - burns) * smoothstep(0.0, ${RETURN.draws.toFixed(2)}, until))); float away = ${VIEW_MM.toFixed(1)} - w.z;
       gl_Position = vec4(w.x * perMm * ${VIEW_MM.toFixed(1)} / half_.x, w.y * perMm * ${VIEW_MM.toFixed(1)} / half_.y, -w.z / 80.0 * away, away);
-      own = place; faces = facing; seen = w; which = int(part + 0.5);
+      own = place; faces = facing; soft = rounded; seen = w; which = int(part + 0.5); burn = burns;
     }`;
+  // The chair's surface, and (inner above 0) what shows where a bar or a board is cut through by the fire: it is solid, so the cut is a
+  // face of glowing ember, darkening to char farther in. Behind the burning edge there is no chair.
   const POINT = `#version 300 es
     precision highp float;
-    in vec3 own; flat in vec3 faces; in vec3 seen; flat in int which;
-    uniform mat3 turned; uniform sampler2D grain; uniform vec3 lampAt;
+    in vec3 own; flat in vec3 faces; in vec3 seen; flat in int which; in float burn; in float until;
+    uniform mat3 turned; uniform sampler2D grain;
+    uniform vec3 lampAt; uniform float clock; uniform float room; uniform float fireLight; uniform float inner; uniform float dots;   // dots: picture points per mm
+    uniform float back; uniform float lastly; uniform float pace;            // pace: the fire's pace over the chair, mm a second
     out vec4 colour;
     ${both('shell', 'vec3', f => three(f.shell))} ${both('sheenOf', 'vec3', f => three(f.sheen))} ${both('rimOf', 'vec3', f => three(f.rim))}
     ${both('shade', 'vec2', f => 'vec2(' + f.shade[0].toFixed(3) + ', ' + f.shade[1].toFixed(3) + ')')}
-    ${both('tight', 'float', f => f.tight.toFixed(3))} ${both('rough', 'float', f => f.rough.toFixed(3))} ${both('glitter', 'float', f => f.glitter.toFixed(3))}
+    ${both('tight', 'float', f => f.tight.toFixed(3))} ${both('rough', 'float', f => f.rough.toFixed(3))} ${both('glitter', 'float', f => f.glitter.toFixed(3))} ${both('steely', 'float', f => f.tint.toFixed(3))}
     void main() {
+      // how many mm of chair lie between this place and the edge: ahead of the burning edge, or, called back, behind the returning one
+      float pace_ = back < 0.0 ? pace : pace * lastly / ${RETURN.spread.toFixed(2)};
+      float ahead = back < 0.0 ? (burn - clock) * pace_ : -until * pace_;
+      float glows = max(${EDGE.ember.toFixed(3)}, ${EDGE.lip.toFixed(3)} * dots * length(vec2(dFdx(ahead), dFdy(ahead))));   // how wide the glowing cut is here, along the surface
+      if (ahead < -${RAGGED[4].toFixed(3)}) discard;
+      if (inner > 0.0) {
+        // the cut: ember with brighter and darker spots that crawl over it, char farther in; called back, white hot at the returning edge.
+        // It reaches a hair past the surface's own edge, so the cut shows as a glowing rim.
+        float crawl_ = smoothstep(-1.2, 1.2, sin(own.x * 2.1 + clock * 1.3) + sin(own.y * 1.7 - clock * 0.9) + sin(own.z * 2.3 + clock * 1.1));
+        vec3 ember = mix(vec3(0.62, 0.07, 0.01), vec3(1.0, 0.60, 0.16), clamp(crawl_ * 1.1, 0.0, 1.0)) * (0.25 + 0.75 * fireLight);
+        if (back >= 0.0) ember = mix(vec3(1.0, 0.97, 0.88), vec3(1.0, 0.50, 0.10), smoothstep(0.0, ${EDGE.deep.toFixed(2)}, ahead));
+        colour = vec4(mix(ember, vec3(0.16, 0.035, 0.012), smoothstep(${(EDGE.deep * 0.5).toFixed(2)}, ${(EDGE.deep * 2.0).toFixed(2)}, ahead)), 1.0); return;
+      }
       vec3 flat_ = normalize(faces);
-      // the fine grain, read on the three flat sides and blended by which way the face looks
-      vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0);
-      vec3 share = pow(abs(flat_), vec3(8.0)); share /= share.x + share.y + share.z;
-      vec4 g = texture(grain, q.yz) * share.x + texture(grain, q.zx) * share.y + texture(grain, q.xy) * share.z;
+      // the fine grain, read on the flat side the face looks along most (every face of the chair is flat, so one side serves a whole face)
+      vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0), qx = dFdx(q), qy = dFdy(q), most = abs(flat_);
+      vec4 g = most.x > most.y && most.x > most.z ? textureGrad(grain, q.yz, qx.yz, qy.yz) : most.y > most.z ? textureGrad(grain, q.zx, qx.zx, qy.zx) : textureGrad(grain, q.xy, qx.xy, qy.xy);
+      ahead += (g.b - 0.5) * ${(2 * RAGGED[4]).toFixed(3)};
+      if (ahead < 0.0) discard;
+      float crawl = smoothstep(-1.2, 1.2, sin(own.x * 2.1 + clock * 1.3) + sin(own.y * 1.7 - clock * 0.9) + sin(own.z * 2.3 + clock * 1.1));
       vec3 lamp = normalize(lampAt), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
+      vec3 glowing = vec3(1.0, 0.60, 0.26) * fireLight * (0.85 + 0.15 * sin(clock * 9.0 + seen.x));     // the fire's own light
       vec3 nw = turned * normalize(flat_ + ${GRAIN[1].toFixed(3)} * 0.92 * rough[which] * (g.rgb - 0.5));
       float lit = pow(clamp(dot(nw, lamp) * 0.5 + 0.5, 0.0, 1.0), 1.25);            // soft, wrapped light: no hard shadow edge
       float sheen = pow(clamp(dot(reflect(ray, nw), lamp) * 0.5 + 0.5, 0.0, 1.0), tight[which]);   // broad satin sheen: no lamp shape
       float rim = pow(1.0 - clamp(-dot(ray, nw), 0.0, 1.0), 3.0);
       float tone = (shade[which].x + shade[which].y * lit) * (1.0 + 0.02 * (g.g - 0.5));
       vec3 tint = mix(${three(WARM)}, ${three(COOL)}, lit);
-      colour = vec4(clamp(shell[which] * tint * tone + sheenOf[which] * sheen * (0.85 + glitter[which] * (g.a - 0.5)) + rimOf[which] * rim, 0.0, 1.0), 1.0);
+      vec3 c = clamp(shell[which] * tint * tone + sheenOf[which] * sheen * (0.85 + glitter[which] * (g.a - 0.5)) + rimOf[which] * rim, 0.0, 1.0) * room;
+      c += shell[which] * glowing * exp(-ahead / ${EDGE.light.toFixed(2)}) * 0.75;
+      float lump = smoothstep(-1.3, 1.3, sin(own.x * 0.9 + 1.3) + sin(own.y * 0.8) + sin(own.z * 1.1 + 0.7));
+      if (back < 0.0) {
+        // ahead of the edge the surface is scorched, in a band of uneven width with a broken margin
+        float band = ${EDGE.scorch.toFixed(2)} * (0.60 + 0.80 * lump);
+        c = mix(c, vec3(0.055, 0.04, 0.03), pow(1.0 - smoothstep(0.0, band, ahead + (g.g - 0.5) * 0.8), 1.6) * 0.95);
+        // the edge itself glows: an ember band with brighter and darker spots that crawl along it
+        vec3 ember = mix(vec3(0.62, 0.07, 0.01), vec3(1.0, 0.60, 0.16), clamp(crawl * 1.1 + (g.r - 0.5) * 0.5, 0.0, 1.0)) * (0.25 + 0.75 * fireLight);
+        c = mix(c, ember, 1.0 - smoothstep(glows * 0.55, glows, ahead));
+      } else {
+        // called back, the surface returns white hot and cools, some places sooner than others: through yellow, orange and dull red,
+        // then (on the frame) a passing tint of heated steel (blue, then straw), then the finish it had
+        float slow = 0.5 + (sin(own.x * 0.31 + 1.3) + sin(own.y * 0.27) + sin(own.z * 0.36 + 0.7)) / 6.0 + (g.g - 0.5) * 0.25;
+        float cooled = -until / (${RETURN.cools.toFixed(2)} * (${(1 - RETURN.uneven).toFixed(2)} + ${(2 * RETURN.uneven).toFixed(2)} * slow));   // 0 as it returns, 1 as its glow has gone
+        float heat = clamp(1.0 - cooled, 0.0, 1.0), passing = (cooled - 0.80) / 0.65;
+        vec3 steel = mix(vec3(0.66, 0.74, 1.0), vec3(1.0, 0.88, 0.62), smoothstep(0.20, 0.60, passing + (g.g - 0.5) * 0.2));
+        c *= mix(vec3(1.0), steel, steely[which] * smoothstep(0.0, 0.30, passing) * (1.0 - smoothstep(0.55, 1.0, passing)));
+        vec3 hot = mix(vec3(0.34, 0.03, 0.01), vec3(0.86, 0.17, 0.03), smoothstep(0.0, 0.30, heat));
+        hot = mix(hot, vec3(1.0, 0.50, 0.10), smoothstep(0.28, 0.58, heat));
+        hot = mix(hot, vec3(1.0, 0.82, 0.42), smoothstep(0.55, 0.84, heat));
+        hot = mix(hot, vec3(1.0, 0.96, 0.85), smoothstep(0.80, 1.0, heat));
+        c = mix(c, hot * (0.94 + 0.12 * g.r), smoothstep(0.0, 0.55, heat));
+        float lip = min(glows, 2.0);                                                                     // its leading edge, kept wide enough to be seen at a slant
+        c = mix(c, vec3(1.0, 0.97, 0.88), 1.0 - smoothstep(lip * 0.55, lip, ahead));
+      }
+      colour = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`;
+  // The place the chair filled: where the fire has passed, the form itself goes on flaming, as soft streams that rise.
+  // The dark that lies under that fire on the white page is laid in the same stroke.
+  const FORM_POINT = `#version 300 es
+    precision highp float;
+    in vec3 soft; flat in vec3 faces; in vec3 seen; in float burn; in float until;
+    uniform mat3 turned; uniform sampler2D pattern; uniform float clock; uniform float shade; uniform float strength; uniform float flared;
+    out vec4 colour;
+    void main() {
+      float since = clock - burn;                                            // seconds since the fire passed here
+      if (since <= 0.0) discard;
+      if (until <= -0.05) discard;                                           // called back: where the chair has returned there is no fire in its place any more
+      vec3 nw = normalize(turned * soft), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
+      float faces_ = clamp(-dot(ray, nw), 0.0, 1.0);                         // 1 where the body faces the eye, 0 at its outline
+      // A flat face is full in its middle and thins to nothing at the edges of the bar or board it belongs to. Where two faces meet in an
+      // edge that is turned toward the eye, the body is full across that edge; where the edge is the body's outline, it is gone.
+      // (At an edge the rounded facing is the same for both faces, so nothing changes by a step from one face to the next.)
+      // A face seen nearly edge on is gone as well: it would be a hard bright line.
+      float flatly = clamp(-dot(ray, normalize(turned * faces)), 0.0, 1.0);
+      float whole_ = max(smoothstep(0.72, 0.98, dot(normalize(soft), normalize(faces))) * smoothstep(0.05, 0.35, flatly), smoothstep(0.72, 0.97, faces_));
+      if (whole_ <= 0.0) discard;
+      float ends = smoothstep(0.0, 0.25, whole_);                             // it is always gone before the shape it is drawn on ends
+      float full = whole_ * ${TORN.round.toFixed(2)};
+      vec2 a = texture(pattern, vec2(seen.x * 0.040, seen.y * 0.011 - clock * 0.34)).rg, b = texture(pattern, vec2(seen.x * 0.075 + 0.31, seen.y * 0.019 - clock * 0.56)).gb;
+      // how far inside the body's outline this place lies (mm, about), moved by rising tongues, and less where the body faces down:
+      // so the fire has no edge that can be traced, and thins away toward its underside
+      float inside = full + (a.y - 0.5) * ${TORN.by[0].toFixed(2)} + (b.x - 0.5) * ${TORN.by[1].toFixed(2)} - ${TORN.low.toFixed(2)} * smoothstep(0.1, 0.9, -nw.y);
+      // the dark that lies under the fire on a light page: the same body, torn by the same tongues and kept a little inside the fire's edge,
+      // so that it never shows beside it. It is laid in the same stroke as the fire: what lies behind is dimmed, warmly, and the fire put over it.
+      float d = clamp(shade * ends * ${TORN.dark.toFixed(3)} * smoothstep(-0.05, 0.5, until) * smoothstep(${(TORN.over[0] + 0.3).toFixed(2)}, ${(TORN.over[1] + 0.3).toFixed(2)}, inside), 0.0, 1.0);
+      vec3 T = vec3(pow(1.0 - d, 0.55), 1.0 - d, pow(1.0 - d, 1.7)); float m = min(T.r, min(T.g, T.b));
+      float streams = a.x * b.x * 2.4 + 0.35 * (b.y - 0.5);                  // tongues that rise through the form
+      // called back, it flares into one even body (flared: 0 to 1), and is hottest just where the chair is about to return
+      float gathers = 1.0 + ${RETURN.gathers.toFixed(2)} * (1.0 - smoothstep(0.0, 0.9, until));
+      float much = strength * ends * smoothstep(0.1, 1.5, since) * gathers * smoothstep(${TORN.over[0].toFixed(2)}, ${TORN.over[1].toFixed(2)}, inside) * (0.45 + 0.75 * faces_) * mix(0.38 + 0.85 * streams * streams, 0.95, ${RETURN.even.toFixed(2)} * flared) * (0.88 + 0.12 * sin(clock * 1.7 + seen.y * 0.2));
+      vec3 warm = mix(vec3(1.0, 0.36, 0.05), vec3(1.0, 0.56, 0.24), smoothstep(0.15, 0.85, much));
+      warm = mix(warm, vec3(1.0, 0.62, 0.38), smoothstep(0.75, 1.5, much));
+      float lets = 1.0 - 0.85 * clamp(much, 0.0, 1.0);                        // how much of what lies behind the fire shows through it
+      colour = vec4(warm * much + lets * (T - m), 1.0 - lets * m);
     }`;
 
   const canvas = document.getElementById('chair');
-  let gl = null, parts = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
+  let gl = null, parts = null, fire = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
+  // the fire: nothing before the tap
+  let flames = null, places = null, when = null, clock = -1000, allGone = 1, pace = 1, glow = 0, count = 0;   // when: the second each place of the chair catches
+  // the return: the second of the fire's clock at which the chair was called back (below 0: it has not been)
+  let calledAt = -1;
+  // the smoke: a clock of its own, the wisps that stand, and those still to come (each from a place, at a second of the fire's clock)
+  let time = 0, wisps = [], coming = [];
 
   function setUp() {
     gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
     if (!gl) return false;
     const part = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-    const skin = gl.createProgram();
-    gl.attachShader(skin, part(gl.VERTEX_SHADER, CORNER)); gl.attachShader(skin, part(gl.FRAGMENT_SHADER, POINT)); gl.linkProgram(skin);
-    if (!gl.getProgramParameter(skin, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(skin));
+    const whole = (corner, point) => { const pr = gl.createProgram();
+      gl.attachShader(pr, part(gl.VERTEX_SHADER, corner)); gl.attachShader(pr, part(gl.FRAGMENT_SHADER, point)); gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr)); return pr; };
+    const skin = whole(CORNER, POINT), form = whole(CORNER, FORM_POINT);
     const list = gl.createVertexArray(); gl.bindVertexArray(list);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.corners, gl.STATIC_DRAW);
-    [[0, 3, 0], [1, 3, 12], [2, 1, 24]].forEach(([at, size, from]) => { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, 28, from); });
+    [[0, 3, 0], [1, 3, 12], [2, 3, 24], [3, 1, 36]].forEach(([at, size, from]) => { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, 40, from); });
+    const burns = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, burns); gl.bufferData(gl.ARRAY_BUFFER, made.burns, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, made.order, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 128, 128, 0, gl.RGBA, gl.UNSIGNED_BYTE, made.grain); gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    parts = { skin, list, of: {} };
-    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'grain']) parts.of[name] = gl.getUniformLocation(skin, name);
+    fire = Fire.start(gl, whole, 1);                       // the fire keeps its own small pattern, as the second picture
+    parts = { skin, form, list, burns, of: {}, in: {} };
+    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'clock', 'room', 'fireLight', 'grain', 'push', 'swell', 'inner', 'dots', 'back', 'lastly', 'pace']) parts.of[name] = gl.getUniformLocation(skin, name);
+    for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern', 'push', 'swell', 'back', 'lastly', 'flared']) parts.in[name] = gl.getUniformLocation(form, name);
     gl.useProgram(skin); gl.uniform1i(parts.of.grain, 0);
-    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+    gl.useProgram(form); gl.uniform1i(parts.in.pattern, fire.pattern);
+    gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     fresh = true;
     return true;
   }
@@ -302,27 +878,159 @@ const Turning = (function () {
     fresh = true;
   }
 
+  // So that nothing is worked on that cannot show: at the tap the triangles are put in the order in which the fire reaches them, and each
+  // part of a picture draws only the stretch of that order that can show in it. Nothing is left out that could show: every stretch is
+  // taken wider than the fire's edge is ragged, by the longest the fire takes to cross one triangle, and by a fifth of a second besides.
+  let reached = null, crossing = 0;       // for each triangle as ordered, the second the fire first reaches it; the longest it takes to cross one
+  function inOrder() {
+    const n = made.order.length / 3, old = made.order.slice(), first = new Float32Array(n), ids = new Uint32Array(n);
+    crossing = 0;
+    for (let i = 0; i < n; i++) {
+      const a = made.burns[old[3 * i]], b = made.burns[old[3 * i + 1]], c = made.burns[old[3 * i + 2]];
+      first[i] = Math.min(a, b, c); crossing = Math.max(crossing, Math.max(a, b, c) - first[i]); ids[i] = i;
+    }
+    ids.sort((x, y) => first[x] - first[y]);
+    reached = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const k = ids[i]; reached[i] = first[k]; made.order[3 * i] = old[3 * k]; made.order[3 * i + 1] = old[3 * k + 1]; made.order[3 * i + 2] = old[3 * k + 2]; }
+  }
+  const reachedBefore = x => { let a = 0, b = reached.length; while (a < b) { const m = (a + b) >> 1; if (reached[m] < x) a = m + 1; else b = m; } return a; };   // how many triangles the fire reaches before second x
+  // the stretch of triangles that can show: of the fire in the chair's place (fire true), or of the chair's surface and its cut ends
+  function stretch(fire_) {
+    const all = made.order.length / 3;
+    if (!flames || !reached) return [0, all];
+    const ragged = 2 * RAGGED[4] / pace + 0.2, back = calledAt < 0 ? -1 : clock - calledAt;
+    const returned = (back - RETURN.from) * allGone / RETURN.spread;          // called back: the surface has returned wherever the fire had come before this second of the burn
+    if (fire_) { const from = back < 0 ? 0 : reachedBefore(returned - 0.05 * allGone / RETURN.spread - crossing - 0.2), to = reachedBefore(clock + 0.2); return [from, to - from]; }
+    if (back < 0) { const from = reachedBefore(clock - ragged - crossing); return [from, all - from]; }
+    return [0, reachedBefore(returned + ragged)];
+  }
+  const drawStretch = s => { if (s[1] > 0) gl.drawElements(gl.TRIANGLES, s[1] * 3, gl.UNSIGNED_SHORT, s[0] * 6); };
+
+  // the place the chair filled, as fire, with the dark that lies under that fire on the white page
+  function drawForm(pose) {
+    gl.useProgram(parts.form); gl.bindVertexArray(parts.list);
+    gl.uniformMatrix3fv(parts.in.turned, true, pose); gl.uniform2f(parts.in.half_, W / 2, H / 2); gl.uniform1f(parts.in.perMm, perMm * close);
+    const back = calledAt < 0 ? -1 : clock - calledAt;
+    gl.uniform1f(parts.in.clock, clock); gl.uniform1f(parts.in.shade, 1); gl.uniform1f(parts.in.push, back < 0 ? 0 : 0.25); gl.uniform1f(parts.in.swell, SOFT.reach);   // called back, it lies a hair before the surface it draws in onto
+    const flared = smooth(0, 1.2, back);
+    gl.uniform1f(parts.in.strength, FORM * (1 + RETURN.flare * flared)); gl.uniform1f(parts.in.flared, flared); gl.uniform1f(parts.in.back, back); gl.uniform1f(parts.in.lastly, allGone);
+    gl.enable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    gl.enable(gl.DEPTH_TEST);
+    drawStretch(stretch(true));
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.bindVertexArray(null);
+  }
+
   function draw() {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(PAGE[0], PAGE[1], PAGE[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(parts.skin); gl.bindVertexArray(parts.list);
-    gl.uniformMatrix3fv(parts.of.turned, true, turning.matrix()); gl.uniform2f(parts.of.half_, W / 2, H / 2); gl.uniform1f(parts.of.perMm, perMm * close);
-    gl.uniform3fv(parts.of.lampAt, LAMP);
-    gl.drawElements(gl.TRIANGLES, made.order.length, gl.UNSIGNED_SHORT, 0);
-    gl.bindVertexArray(null);
+    const pose = turning.matrix(), view = { clock, half: [W / 2, H / 2], perMm: perMm * close, centre: [0, 0], body: BODY, over: 0, behind: true };
+    let sheets = [];
+    const far = [], near = [];
+    if (flames) {
+      stand(places, pose);
+      sheets = flames.sheets(clock).sort((a, b) => a.at[2] - b.at[2]);
+      for (const f of sheets) (f.far ? far : near).push(f);
+    }
+    count = sheets.length;
+    // on the white page the dark under every flame comes first: it lies behind the chair and behind the fire
+    if (flames) { fire.draw(sheets, Object.assign({}, view, { shade: 1, grow: UNDER, behind: false })); }
+    // the chair: whole before the tap; what is left of it while it burns; what has come back of it once it is called back
+    const back = calledAt < 0 ? -1 : clock - calledAt;
+    if (!flames || clock < allGone + 1 || back >= RETURN.from) {
+      gl.useProgram(parts.skin); gl.bindVertexArray(parts.list); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+      gl.uniformMatrix3fv(parts.of.turned, true, pose); gl.uniform2f(parts.of.half_, W / 2, H / 2); gl.uniform1f(parts.of.perMm, perMm * close);
+      gl.uniform3fv(parts.of.lampAt, LAMP); gl.uniform1f(parts.of.clock, clock);
+      gl.uniform1f(parts.of.room, 1 - DIMS * glow); gl.uniform1f(parts.of.fireLight, smooth(0, 0.5, clock) * (1 - smooth(RETURN.from + RETURN.spread - 1.5, RETURN.from + RETURN.spread, back)));
+      gl.uniform1f(parts.of.swell, 0); gl.uniform1f(parts.of.push, 0); gl.uniform1f(parts.of.dots, perMm * close * canvas.width / W); gl.uniform1f(parts.of.back, back); gl.uniform1f(parts.of.lastly, allGone); gl.uniform1f(parts.of.pace, pace);
+      gl.uniform1f(parts.of.inner, 0);                                                         // the surface, from outside
+      drawStretch(stretch(false));
+      if (flames && back < RETURN.from + RETURN.spread + 0.1) {                                // while it is cut through anywhere: the cut ends, which are the far sides seen from within
+        gl.cullFace(gl.FRONT); gl.uniform1f(parts.of.inner, 1);
+        drawStretch(stretch(false));
+        gl.cullFace(gl.BACK);
+      }
+      gl.disable(gl.CULL_FACE); gl.bindVertexArray(null);
+    }
+    // the smoke: it rises behind the chair and behind the fire
+    if (wisps.length) fire.draw(smoke(), Object.assign({}, view, { clock: time * SMOKE.slow, smoke: SMOKE.grey }));
+    if (!flames) return;
+    // the flames stand among the bars: what is left of the chair hides those behind it
+    fire.draw(far, view);                                      // flames on faces turned away
+    if (back < RETURN.from + RETURN.spread) drawForm(pose);   // the fire in the chair's own place
+    fire.draw(near, view);                                     // flames on faces turned toward the viewer
+  }
+  // the wisps that stand now, as sheets for the fire to draw as smoke: each rises from where it began, grows taller and broader, and thins away
+  function smoke() {
+    const out = [];
+    for (const w of wisps) {
+      const age = (time - w.from) / w.lasts; if (age <= 0 || age >= 1) continue;
+      const grown = smooth(0, 0.7, age), gone = age * w.lasts;
+      out.push({ at: [w.at[0] + w.drift * gone, w.at[1] + SMOKE.rise * gone, w.at[2]], tall: (SMOKE.tall[0] + (SMOKE.tall[1] - SMOKE.tall[0]) * grown) * w.size,
+        wide: (SMOKE.wide[0] + (SMOKE.wide[1] - SMOKE.wide[0]) * grown) * w.size, chance: w.chance, strong: smooth(0, 0.22, age) * (1 - smooth(0.40, 1, age)),
+        restless: 1.5, lean: [w.lean, 0], round: 1, swell: age });
+    }
+    return out;
   }
 
-  // ---------- The fingers ----------
+  // ---------- The tap and the fingers ----------
+  // A tap anywhere lights the chair, at its lowest place toward the viewer; a tap while it burns does nothing; a tap once it is all fire
+  // calls the chair back; then a tap lights it again. A finger resting does nothing.
   // One finger on the chair turns it; a finger beside the chair turns nothing. Two fingers moving apart bring it closer.
   // These listen before the turning does, so a finger beside the chair can be kept from turning it.
   let close = 1, pinch = null;            // how many times its size it is seen at; the pinch under way
-  const fingers = new Map();              // each finger down: where it is, and whether the turning is kept from it
+  let tap = null;                         // the touch that may still prove a tap
+  const fingers = new Map();              // each finger down: where it is, where it began, whether the turning is kept from it
+
+  function light() {
+    if (flames) return;
+    const order = burnOrder(turning.matrix());
+    made.burns = order.burns; when = order.when; allGone = order.last; pace = order.pace;
+    inOrder();
+    if (gl && !lost) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, parts.burns); gl.bufferSubData(gl.ARRAY_BUFFER, 0, made.burns);
+      gl.bindVertexArray(parts.list); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, made.order); gl.bindVertexArray(null);
+    }
+    places = placesFor(order, turning.matrix()); flames = Flames.start(places); clock = 0; fresh = true;
+  }
+  // A tap once the chair is all fire calls it back. No flame is born from now on and those that stand sink; small licks will stand on the
+  // chair as it returns, while it is hot; and some of the dying flames and licks leave a wisp of smoke.
+  function callBack() {
+    if (!flames || calledAt >= 0 || clock < allGone + RETURN.ready) return;
+    calledAt = clock;
+    const between = (pair, x) => pair[0] + (pair[1] - pair[0]) * x;
+    places.forEach((p, i) => {
+      p.till = clock; p.wait = RETURN.linger * p.chance; p.sink = between(RETURN.sink, (p.chance * 7.3) % 1);
+      if (!p.small && i % SMOKE.ofFlames === 2) coming.push({ p, due: p.till + p.wait + 0.5 * p.sink });
+    });
+    // on the faces the viewer sees, as it is held now, and not on those that look straight up: a lick this small is lost against the page
+    const m = turning.matrix(), near = lickSpots.filter(s => m[6] * s.facing[0] + m[7] * s.facing[1] + m[8] * s.facing[2] > RETURN.faces && m[3] * s.facing[0] + m[4] * s.facing[1] + m[5] * s.facing[2] < 0.6);
+    for (let i = 0, step = Math.max(1, near.length / RETURN.licks), n = 0; i < near.length; i += step, n++) {
+      const s = near[Math.floor(i)], returns = RETURN.from + when[s.place] / allGone * RETURN.spread;
+      const from = clock + returns + 0.15, till = Math.min(from + between(RETURN.lick, s.chance), clock + RETURN.licksEnd);
+      if (till <= from + 0.3) continue;
+      const p = { on: s.on, facing: s.facing, round: s.round, along: s.along, from, till, sink: 0.5, chance: s.chance, group: -1, small: true, fresh: 0,
+        size: between(RETURN.size, returns / (RETURN.from + RETURN.spread)), at: [0, 0, 0], u: [0, 0, 0], v: [0, 0, 0], far: 0, roam: RETURN.roam, room: 10 };
+      flames.add(p);
+      if (n % SMOKE.ofLicks === 1) coming.push({ p, due: till + 0.2 });
+    }
+  }
+  // The return is over: the chair is the chair again, as before the first tap, and can be lit again. Smoke still in the air goes on rising.
+  function settle() {
+    flames = null; places = null; coming = []; clock = -1000; calledAt = -1; glow = 0; count = 0; fresh = true;
+  }
+  // A wisp of smoke begins where a flame stood, if that is high enough on the chair for the wisp to rise clear of it. It floats free
+  // from then on: it does not turn with the chair.
+  function wisp(p) {
+    if (p.at[1] < SMOKE.above) return;
+    const lasts = SMOKE.lasts[0] + (SMOKE.lasts[1] - SMOKE.lasts[0]) * p.chance, x = (p.chance * 13.7) % 1;
+    wisps.push({ at: [p.at[0], p.at[1], p.at[2]], from: time, lasts, chance: x, size: 0.8 + 0.4 * x, lean: (x - 0.5) * 0.5, drift: (p.chance - 0.5) * 1.6 });
+  }
 
   // Is this place on the screen on the chair? Inside its outline as it is held now, openings included.
   function onChair(x, y) {
     const m = turning.matrix(), k = perMm * close, pts = [];
-    for (const p of made.points) {
+    for (const p of made.outline) {
       const wx = m[0] * p[0] + m[1] * p[1] + m[2] * p[2], wy = m[3] * p[0] + m[4] * p[1] + m[5] * p[2], wz = m[6] * p[0] + m[7] * p[1] + m[8] * p[2], near = VIEW_MM / (VIEW_MM - wz);
       pts.push([W / 2 + wx * k * near, H / 2 - wy * k * near]);
     }
@@ -343,7 +1051,9 @@ const Turning = (function () {
   function fingerDown(e) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const kept = fingers.size === 0 ? !onChair(e.clientX, e.clientY) : [...fingers.values()].some(f => f.kept);   // once one finger is kept from the turning, so are those that join it
-    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, kept });
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, kept });
+    // one finger alone may prove a tap; a touch that stops the chair while it still drifts is a catch, not a tap
+    tap = fingers.size === 1 && turning.doing() !== 'drift' ? { id: e.pointerId, at: performance.now() } : null;
     if (kept) { e.stopImmediatePropagation(); e.preventDefault(); if (canvas.setPointerCapture) try { canvas.setPointerCapture(e.pointerId); } catch (error) {} }
     if (fingers.size === 2) pinch = { spread: spread(), close };
   }
@@ -351,6 +1061,7 @@ const Turning = (function () {
     const f = fingers.get(e.pointerId); if (!f) return;
     f.x = e.clientX; f.y = e.clientY;
     if (f.kept) { e.stopImmediatePropagation(); e.preventDefault(); }
+    if (Math.hypot(f.x - f.x0, f.y - f.y0) > STILL) tap = null;
     if (fingers.size === 2 && pinch) { close = Math.min(CLOSEST, Math.max(1, pinch.close * spread() / pinch.spread)); fresh = true; }
   }
   function fingerUp(e) {
@@ -359,12 +1070,15 @@ const Turning = (function () {
     if (f.kept) { e.stopImmediatePropagation(); e.preventDefault(); }
     fingers.delete(e.pointerId);
     if (fingers.size < 2) pinch = null;
+    const was = tap; tap = null;
+    if (e.type !== 'pointerup') return;
+    if (was && was.id === e.pointerId && performance.now() - was.at <= TAP_MS) { if (flames) callBack(); else light(); }
   }
   canvas.addEventListener('pointerdown', fingerDown); canvas.addEventListener('pointermove', fingerMoved);
   canvas.addEventListener('pointerup', fingerUp); canvas.addEventListener('pointercancel', fingerUp);
 
   // ---------- Turning by hand ----------
-  // The viewer turns the chair any way round; it never moves by itself.
+  // The viewer turns the chair any way round; it never moves by itself. Flames rise straight up however it is held.
   const turning = Turning.start(canvas, { radius: () => made.size[1] / 2 * perMm * close });
   (function () {
     const d = Math.PI / 180;
@@ -372,7 +1086,8 @@ const Turning = (function () {
   })();
 
   // ---------- The readout ----------
-  // With ?readout in the address, a few lines at the top say how fast pictures are drawn and how large the picture is.
+  // With ?readout in the address, a few lines at the top say what the fire is doing, how many flames stand, how fast pictures are
+  // drawn and how large the picture is.
   const readout = /[?&]readout\b/.test(location.search) ? document.body.appendChild(document.createElement('pre')) : null;
   if (readout) Object.assign(readout.style, { position: 'fixed', left: '8px', top: 'calc(env(safe-area-inset-top, 0px) + 8px)', margin: '0', padding: '4px 6px',
     font: '11px/1.4 ui-monospace, Menlo, monospace', color: '#000', background: 'rgba(255, 255, 255, 0.8)', pointerEvents: 'none', whiteSpace: 'pre' });
@@ -383,6 +1098,9 @@ const Turning = (function () {
     told = now;
     let longest = 0; for (let i = 1; i < drawn.length; i++) longest = Math.max(longest, drawn[i] - drawn[i - 1]);
     readout.textContent = [
+      'fire     ' + (!flames ? 'none yet, waiting for a tap' : calledAt >= 0 ? 'returning, second ' + Math.floor(clock - calledAt) + ' of ' + RETURN.lasts
+        : clock < allGone ? 'burning, second ' + Math.floor(clock) + ' of ' + Math.round(allGone) : 'all fire, second ' + Math.floor(clock)),
+      'flames   ' + count,
       'drawing  ' + drawn.length + ' a second, longest wait ' + Math.round(longest) + ' ms',
       'size     ' + (close === 1 ? 'as set' : close.toFixed(2) + ' times as large'),
       'picture  ' + canvas.width + ' x ' + canvas.height,
@@ -391,17 +1109,28 @@ const Turning = (function () {
   }
 
   // ---------- The loop ----------
-  // A picture is drawn only when something has changed (the chair turned or brought closer, the page resized): at rest nothing is drawn.
+  // Before the tap, and again once the chair has come back and its smoke has gone, a picture is drawn only when something
+  // has changed (the chair turned or brought closer, the page resized): at rest nothing is drawn. While it burns, while it
+  // is all fire, while it returns and while smoke is in the air, a picture is drawn thirty times a second.
+  // The fire's clock runs only while the page is shown.
   let lost = false;
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; losses++; });
   canvas.addEventListener('webglcontextrestored', () => { lost = false; setUp(); });
   window.addEventListener('resize', fit);
-  let before = 0;
+  let before = 0, shown = -1e9;
   function frame(now) {
     const passed = before ? Math.min(0.1, (now - before) / 1000) : 0; before = now;
     if (turning.step(now)) fresh = true;
     if (fingers.size === 0 && close > 1) { close = close - 1 < 2e-3 ? 1 : 1 + (close - 1) * Math.exp(-passed / BACK_EASE); fresh = true; }
-    if (!lost && gl && fresh) { fresh = false; drawn.push(now); draw(); }
+    if (flames) {
+      clock += passed;
+      const back = calledAt < 0 ? -1 : clock - calledAt;       // called back, the room's light returns to the chair as its surface does
+      glow += (Math.min(1, count / FULL) * (1 - smooth(2, 5, back)) - glow) * (1 - Math.exp(-passed / 0.5));
+      for (let i = coming.length - 1; i >= 0; i--) if (clock >= coming[i].due) { wisp(coming[i].p); coming.splice(i, 1); }
+      if (back >= RETURN.lasts) settle();
+    }
+    if (flames || wisps.length) { time += passed; const had = wisps.length; wisps = wisps.filter(w => time < w.from + w.lasts); if (had && !wisps.length) fresh = true; }
+    if (!lost && gl && (flames || wisps.length ? now - shown >= 1000 / PICTURES - 4 : fresh)) { fresh = false; shown = now; drawn.push(now); draw(); }
     tell(now);
     requestAnimationFrame(frame);
   }
