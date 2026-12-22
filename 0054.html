@@ -170,6 +170,192 @@ const Turning = (function () {
   return { start: start, about: about, times: times, asFour: asFour, fromFour: fromFour };
 })();
 
+// The camera.
+// Asks for one of the device's cameras and keeps what it sees as a picture a piece can draw with. It knows
+// nothing of what the picture is drawn on. One camera runs at a time: asking for the other lets the first go,
+// and the first's last picture is held still until the other has one to show, so a piece can pass from one
+// to the other without a gap. Nothing the camera sees leaves the device.
+//
+//   const camera = Camera.start(gl, [2, 3]);     the two picture units it may use
+//   camera.to('user')  or  camera.to('environment')
+//                        asks for the camera facing the viewer, or the one facing away. Settles true once
+//                        that camera's picture is shown, false if it cannot be had.
+//   each picture:        if (camera.step(now)) ...there is something new to draw...
+//   camera.picture       what is shown now: { unit, size: [across, down], mirrored, facing }, or null
+//   camera.last          what was shown before it, held still, or null
+//   camera.changedAt     when the one took over from the other, on the clock of performance.now()
+//   camera.touched()     call when a finger lifts: some devices let a picture start only at such a moment
+//
+// The picture's first row is its top. One taken by the camera facing the viewer is marked mirrored: a piece
+// that shows it as a mirror would turns it left to right.
+const Camera = (function () {
+  // ---------- Settings ----------
+  const WANTED    = { user: [1280, 720], environment: [1920, 1080] };   // the picture size asked of each camera; it gives the nearest it has
+  const RATE      = 30;     // pictures a second asked of the camera, at most
+  const SKIPPED   = 4;      // a camera's first pictures come dark: this many go by before it is shown
+  const SETTLE_MS = 60;     // after one camera is let go, this long passes before the other is asked for
+  const AGAIN_MS  = 300;    // a camera that cannot be had is asked for once more, more plainly, after this long
+  const QUIET_MS  = 1500;   // a camera that sends no picture for this long is taken as gone
+  const START_MS  = 8000;   // a camera that has shown nothing this long after it was given is given up
+  // ------------------------------
+
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+
+  function start(gl, units) {
+    // The camera plays into a film on the page that is not to be seen: one point large, all but clear,
+    // behind everything, out of the fingers' way. Kept on the page, so the device keeps its pictures coming.
+    const film = document.createElement('video');
+    film.setAttribute('playsinline', ''); film.setAttribute('muted', ''); film.muted = true; film.autoplay = true;
+    Object.assign(film.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0.01', pointerEvents: 'none', zIndex: '-1' });
+    document.body.appendChild(film);
+
+    const slots = units.map(unit => ({ unit, texture: null, size: [0, 0], mirrored: false, facing: null }));
+    let shown = -1, held = -1, changedAt = 0;   // which slot is shown, which was shown before it, and when the one took over
+    let running = null;       // the camera now giving pictures
+    let busy = false, lost = false, came = false, chain = 0, stepped = 0, why = '';
+    let counted = [];         // when the last second's pictures came
+
+    function make() {
+      for (const slot of slots) {
+        slot.texture = gl.createTexture(); slot.size = [0, 0];
+        gl.activeTexture(gl.TEXTURE0 + slot.unit); gl.bindTexture(gl.TEXTURE_2D, slot.texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      }
+    }
+    make();
+
+    // The film's present picture into a slot, whole, so the slot always holds a picture of the size the camera
+    // gives at that moment (it changes when a device is turned on its side), with its smaller copies for
+    // wherever a piece shows it small. Handing the film over whole is the way a device can do it without
+    // carrying the picture through its slower memory.
+    function take(slot) {
+      gl.activeTexture(gl.TEXTURE0 + slot.unit); gl.bindTexture(gl.TEXTURE_2D, slot.texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, film);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      slot.size = [film.videoWidth, film.videoHeight];
+    }
+
+    // Lets the running camera go. What is shown stays as it is, held still.
+    function letGo() {
+      if (!running) return;
+      const r = running; running = null; chain++;
+      for (const track of r.stream.getTracks()) track.stop();
+      film.srcObject = null;
+      r.settle(false);
+    }
+    // The camera is gone, or could not be had: nothing is shown any more
+    function nothing(reason) {
+      why = reason; letGo();
+      if (shown >= 0) { held = shown; shown = -1; changedAt = performance.now(); }
+    }
+
+    // Asks the device for a camera. First with the size and pace wanted; if that cannot be had, once more, plainly.
+    async function open(facing) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { why = 'no camera for pages here'; return null; }
+      const which = facing === 'environment' ? { exact: 'environment' } : 'user';
+      const asks = [{ facingMode: which, width: { ideal: WANTED[facing][0] }, height: { ideal: WANTED[facing][1] }, frameRate: { max: RATE } }, { facingMode: which }];
+      for (let i = 0; i < asks.length; i++) {
+        try { return await navigator.mediaDevices.getUserMedia({ audio: false, video: asks[i] }); }
+        catch (error) {
+          why = error && error.name || 'refused';
+          if (why === 'NotAllowedError' || why === 'SecurityError' || (why === 'OverconstrainedError' && error.constraint === 'facingMode')) return null;   // a no, or no such camera
+          if (i === 0) await wait(AGAIN_MS);
+        }
+      }
+      return null;
+    }
+
+    async function to(facing) {
+      if (busy) return false;
+      busy = true;
+      try {
+        const before = running ? running.facing : null;
+        letGo();
+        if (before) await wait(SETTLE_MS);
+        let stream = await open(facing);
+        if (!stream && before && before !== facing) { facing = before; stream = await open(before); }   // no such camera: back to the one it had
+        if (!stream) { nothing(why); return false; }
+        return await new Promise(settle => {
+          let into = slots.findIndex((slot, i) => i !== shown && i !== held);
+          if (into < 0) into = shown === 0 ? 1 : 0;
+          const track = stream.getVideoTracks()[0], at = performance.now();
+          const mine = running = { stream, track, facing, slot: slots[into], pictures: 0, time: -1, at, byCall: false, waits: false, settle };
+          track.addEventListener('ended', () => { if (running === mine) nothing('ended'); });
+          film.srcObject = stream; came = false;
+          // the film says when it has a new picture, where it can; asked afresh for each camera
+          const link = ++chain;
+          const arm = () => film.requestVideoFrameCallback(() => { if (link !== chain) return; came = true; mine.byCall = true; arm(); });
+          if (film.requestVideoFrameCallback) arm();
+          const played = film.play();
+          if (played && played.catch) played.catch(() => { if (running === mine) mine.waits = true; });   // not allowed to start by itself: it waits for a finger to lift
+        });
+      } finally { busy = false; }
+    }
+
+    // Once for each picture a piece draws. Takes in the camera's new picture if one has come; says whether it did.
+    function step(now) {
+      const r = running;
+      if (now - stepped > 400 && r) r.at = now;   // the page was away: the camera's silence meanwhile is not held against it
+      stepped = now;
+      if (!r || lost) return false;
+      const plays = !r.waits && !film.paused;   // a film that stands still has no picture worth taking
+      let fresh = plays && came; came = false;
+      if (plays && !r.byCall && film.readyState >= 2 && film.currentTime !== r.time && now - r.at >= 1000 / RATE - 4) fresh = true;
+      if (fresh && film.videoWidth > 0 && film.videoHeight > 0) {
+        r.time = film.currentTime; r.at = now; r.pictures++;
+        counted.push(now); while (counted.length && now - counted[0] > 1000) counted.shift();
+        if (r.pictures <= SKIPPED) return false;
+        take(r.slot);
+        if (slots[shown] !== r.slot) {
+          r.slot.mirrored = r.facing === 'user'; r.slot.facing = r.facing;
+          held = shown; shown = slots.indexOf(r.slot); changedAt = now; why = '';
+          r.settle(true);
+        }
+        return true;
+      }
+      if (!r.waits && now - r.at > (r.pictures > SKIPPED ? QUIET_MS : START_MS)) nothing(r.pictures ? 'no more pictures' : 'no picture');
+      return false;
+    }
+
+    // Back on the page after being away: a camera the device has taken back meanwhile is gone
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || !running) return;
+      if (running.track.readyState === 'ended' || running.track.muted) nothing('taken back while away');
+      else running.at = performance.now();
+    });
+
+    return {
+      to: to,
+      step: step,
+      get picture() { return shown >= 0 ? slots[shown] : null; },
+      get last() { return held >= 0 ? slots[held] : null; },
+      get changedAt() { return changedAt; },
+      get busy() { return busy; },
+      touched() {
+        if (!running || !(running.waits || film.paused)) return;
+        const mine = running; mine.waits = false; mine.at = performance.now();
+        const played = film.play();
+        if (played && played.catch) played.catch(() => { if (running === mine) mine.waits = true; });
+      },
+      end() { nothing('ended'); },
+      // The drawing was dropped by the device, and set up again
+      lose() { lost = true; },
+      restore(next) { gl = next; lost = false; held = -1; make(); },
+      // What it is doing, in words and numbers, for a readout
+      report() {
+        const set = running && running.track.getSettings ? running.track.getSettings() : {};
+        return { facing: running ? running.facing : null, size: shown >= 0 ? slots[shown].size.slice() : null, pace: counted.filter(t => performance.now() - t <= 1000).length,
+          lens: running ? running.track.label : '', given: set.width ? [set.width, set.height, set.frameRate || 0] : null, busy, waits: !!(running && running.waits), why };
+      }
+    };
+  }
+
+  return { start: start };
+})();
+
 // ---------- The fire: a part of its own ----------
 // It knows nothing of what burns, nor of how flames live. It is told, every picture, of a list of flames (where each
 // stands, how tall, how wide, how strong, how restless, how it leans, how rounded its tip is, and where its swell is)
@@ -405,7 +591,7 @@ const Flames = (function () {
 
 (function () {
   // ---------- Settings ----------
-  const PAGE       = [1, 1, 1];          // the page: white
+  const PAGE       = [1, 1, 1];          // the page while there is no room to show: plain white
   // The two finishes, the frame's and the panels': the colour of the surface; the surface in full shade and what the light adds; the colour
   // and strength of its satin sheen and how tightly it gathers; the light caught at the edge; how rough the fine grain is; how much the sheen
   // glitters; and how strong the passing tint of heated steel is as it cools on its return from the fire.
@@ -413,6 +599,10 @@ const Flames = (function () {
     { shell: [0.80, 0.80, 0.805], shade: [0.40, 0.50], sheen: [0.30, 0.30, 0.30], tight: 5.5, rim: [0.03, 0.03, 0.03], rough: 1.0, glitter: 0.7, tint: 0.30 },   // the frame: soft silver
     { shell: [0.98, 0.79, 0.08],  shade: [0.62, 0.38], sheen: [0.12, 0.26, 0.22], tight: 6.0, rim: [0.03, 0.03, 0.01], rough: 0.9, glitter: 0.7, tint: 0.0 }     // the panels: yellow
   ];
+  // The room: the camera facing away shows it behind the chair. The chair dims with the room: how far it follows the room's light
+  // (0 not at all, 1 wholly), and the room's light from which it is at its full brightness.
+  const ROOM_LIGHT = [0.5, 0.42];
+  const ARRIVE_MS  = 900;                // the room comes in behind the chair over this long, and one that is gone leaves as slowly
   const SMALLER    = 12;                 // the chair is seen at one part in this many of its real size; every length below is in mm as seen
   const START      = [-35, 18];          // the pose it is first seen in (degrees): turned aside, and tipped so it is seen from a little above
   const SLIVER     = 0.002;              // a triangle of the shape narrower than this (mm, as drawn) is not drawn: under a fortieth of a picture point
@@ -729,10 +919,18 @@ const Flames = (function () {
     uniform mat3 turned; uniform sampler2D grain;
     uniform vec3 lampAt; uniform float clock; uniform float room; uniform float fireLight; uniform float inner; uniform float dots;   // dots: picture points per mm
     uniform float back; uniform float lastly; uniform float pace;            // pace: the fire's pace over the chair, mm a second
+    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform float wasThere; uniform float nowThere; uniform float passed;   // the room's picture, the one before it, and how far the one has taken over
     out vec4 colour;
     ${both('shell', 'vec3', f => three(f.shell))} ${both('sheenOf', 'vec3', f => three(f.sheen))} ${both('rimOf', 'vec3', f => three(f.rim))}
     ${both('shade', 'vec2', f => 'vec2(' + f.shade[0].toFixed(3) + ', ' + f.shade[1].toFixed(3) + ')')}
     ${both('tight', 'float', f => f.tight.toFixed(3))} ${both('rough', 'float', f => f.rough.toFixed(3))} ${both('glitter', 'float', f => f.glitter.toFixed(3))} ${both('steely', 'float', f => f.tint.toFixed(3))}
+    // How light the chair stands: with no room behind it, fully; with a room, it dims as the room dims. It takes
+    // nothing else from the room: no colour, no picture.
+    float under(sampler2D picture, float there) {
+      if (there < 0.5) return 1.0;
+      float light = dot(textureLod(picture, vec2(0.5), 99.0).rgb, vec3(0.299, 0.587, 0.114));   // the room's light, as one value
+      return mix(1.0, min(light / ${ROOM_LIGHT[1].toFixed(3)}, 1.0), ${ROOM_LIGHT[0].toFixed(3)});
+    }
     void main() {
       // how many mm of chair lie between this place and the edge: ahead of the burning edge, or, called back, behind the returning one
       float pace_ = back < 0.0 ? pace : pace * lastly / ${RETURN.spread.toFixed(2)};
@@ -748,6 +946,7 @@ const Flames = (function () {
         colour = vec4(mix(ember, vec3(0.16, 0.035, 0.012), smoothstep(${(EDGE.deep * 0.5).toFixed(2)}, ${(EDGE.deep * 2.0).toFixed(2)}, ahead)), 1.0); return;
       }
       vec3 flat_ = normalize(faces);
+      float lightOn = room * mix(under(wasPic, wasThere), under(nowPic, nowThere), passed);   // the light on the chair: the room's, less what goes as the fire grows
       // the fine grain, read on the flat side the face looks along most (every face of the chair is flat, so one side serves a whole face)
       vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0), qx = dFdx(q), qy = dFdy(q), most = abs(flat_);
       vec4 g = most.x > most.y && most.x > most.z ? textureGrad(grain, q.yz, qx.yz, qy.yz) : most.y > most.z ? textureGrad(grain, q.zx, qx.zx, qy.zx) : textureGrad(grain, q.xy, qx.xy, qy.xy);
@@ -762,7 +961,7 @@ const Flames = (function () {
       float rim = pow(1.0 - clamp(-dot(ray, nw), 0.0, 1.0), 3.0);
       float tone = (shade[which].x + shade[which].y * lit) * (1.0 + 0.02 * (g.g - 0.5));
       vec3 tint = mix(${three(WARM)}, ${three(COOL)}, lit);
-      vec3 c = clamp(shell[which] * tint * tone + sheenOf[which] * sheen * (0.85 + glitter[which] * (g.a - 0.5)) + rimOf[which] * rim, 0.0, 1.0) * room;
+      vec3 c = clamp(shell[which] * tint * tone + sheenOf[which] * sheen * (0.85 + glitter[which] * (g.a - 0.5)) + rimOf[which] * rim, 0.0, 1.0) * lightOn;
       c += shell[which] * glowing * exp(-ahead / ${EDGE.light.toFixed(2)}) * 0.75;
       float lump = smoothstep(-1.3, 1.3, sin(own.x * 0.9 + 1.3) + sin(own.y * 0.8) + sin(own.z * 1.1 + 0.7));
       if (back < 0.0) {
@@ -790,8 +989,22 @@ const Flames = (function () {
       }
       colour = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`;
+  // The room behind the chair: the camera's picture, as it comes, filling the page. It is laid over what is drawn before it
+  // (the white page, and the darks under the flames) so that each of its places is darkened by what lies there.
+  const ROOM_CORNER = `#version 300 es
+    void main() { gl_Position = vec4(float((gl_VertexID << 1) & 2) * 2.0 - 1.0, float(gl_VertexID & 2) * 2.0 - 1.0, 0.0, 1.0); }`;
+  const ROOM_POINT = `#version 300 es
+    precision highp float;
+    uniform sampler2D wasPic; uniform sampler2D nowPic; uniform vec3 wasLie; uniform vec3 nowLie; uniform vec2 middle; uniform float passed;
+    out vec4 colour;
+    void main() {
+      vec2 from = gl_FragCoord.xy - middle;
+      vec3 was = mix(${three(PAGE)}, texture(wasPic, 0.5 + from * wasLie.xy, -0.5).rgb, wasLie.z);
+      vec3 now_ = mix(${three(PAGE)}, texture(nowPic, 0.5 + from * nowLie.xy, -0.5).rgb, nowLie.z);
+      colour = vec4(mix(was, now_, passed), 1.0);
+    }`;
   // The place the chair filled: where the fire has passed, the form itself goes on flaming, as soft streams that rise.
-  // The dark that lies under that fire on the white page is laid in the same stroke.
+  // The dark that lies under that fire is laid in the same stroke, over the page or the room as it stands there.
   const FORM_POINT = `#version 300 es
     precision highp float;
     in vec3 soft; flat in vec3 faces; in vec3 seen; in float burn; in float until;
@@ -831,7 +1044,7 @@ const Flames = (function () {
     }`;
 
   const canvas = document.getElementById('chair');
-  let gl = null, parts = null, fire = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
+  let gl = null, parts = null, fire = null, camera = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
   // the fire: nothing before the tap
   let flames = null, places = null, when = null, clock = -1000, allGone = 1, pace = 1, glow = 0, count = 0;   // when: the second each place of the chair catches
   // the return: the second of the fire's clock at which the chair was called back (below 0: it has not been)
@@ -847,7 +1060,7 @@ const Flames = (function () {
     const whole = (corner, point) => { const pr = gl.createProgram();
       gl.attachShader(pr, part(gl.VERTEX_SHADER, corner)); gl.attachShader(pr, part(gl.FRAGMENT_SHADER, point)); gl.linkProgram(pr);
       if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr)); return pr; };
-    const skin = whole(CORNER, POINT), form = whole(CORNER, FORM_POINT);
+    const skin = whole(CORNER, POINT), form = whole(CORNER, FORM_POINT), room = whole(ROOM_CORNER, ROOM_POINT);
     const list = gl.createVertexArray(); gl.bindVertexArray(list);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, made.corners, gl.STATIC_DRAW);
     [[0, 3, 0], [1, 3, 12], [2, 3, 24], [3, 1, 36]].forEach(([at, size, from]) => { gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, size, gl.FLOAT, false, 40, from); });
@@ -859,11 +1072,14 @@ const Flames = (function () {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 128, 128, 0, gl.RGBA, gl.UNSIGNED_BYTE, made.grain); gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     fire = Fire.start(gl, whole, 1);                       // the fire keeps its own small pattern, as the second picture
-    parts = { skin, form, list, burns, of: {}, in: {} };
-    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'clock', 'room', 'fireLight', 'grain', 'push', 'swell', 'inner', 'dots', 'back', 'lastly', 'pace']) parts.of[name] = gl.getUniformLocation(skin, name);
+    parts = { skin, form, room, list, bare: gl.createVertexArray(), burns, of: {}, in: {}, behind: {} };
+    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'clock', 'room', 'fireLight', 'grain', 'push', 'swell', 'inner', 'dots', 'back', 'lastly', 'pace', 'wasPic', 'nowPic', 'wasThere', 'nowThere', 'passed']) parts.of[name] = gl.getUniformLocation(skin, name);
+    for (const name of ['wasPic', 'nowPic', 'wasLie', 'nowLie', 'middle', 'passed']) parts.behind[name] = gl.getUniformLocation(room, name);
     for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern', 'push', 'swell', 'back', 'lastly', 'flared']) parts.in[name] = gl.getUniformLocation(form, name);
     gl.useProgram(skin); gl.uniform1i(parts.of.grain, 0);
     gl.useProgram(form); gl.uniform1i(parts.in.pattern, fire.pattern);
+    // the camera's two pictures sit beside the chair's grain and the fire's pattern
+    if (camera) camera.restore(gl); else camera = Camera.start(gl, [3, 4]);
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     fresh = true;
     return true;
@@ -920,10 +1136,18 @@ const Flames = (function () {
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.bindVertexArray(null);
   }
 
-  function draw() {
+  // How far the room shown now has taken over from what was shown before it: 0 not at all, 1 wholly
+  function passing(now) {
+    if (!camera.changedAt) return 1;
+    return Math.min(1, Math.max(0, (now - camera.changedAt) / ARRIVE_MS));
+  }
+
+  function draw(now) {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(PAGE[0], PAGE[1], PAGE[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const t = passing(now), passed = t * t * (3 - 2 * t), nowPic = camera.picture, wasPic = passed < 1 ? camera.last : null;
+    const unit = p => p ? p.unit : 3;
     const pose = turning.matrix(), view = { clock, half: [W / 2, H / 2], perMm: perMm * close, centre: [0, 0], body: BODY, over: 0, behind: true };
     let sheets = [];
     const far = [], near = [];
@@ -933,14 +1157,27 @@ const Flames = (function () {
       for (const f of sheets) (f.far ? far : near).push(f);
     }
     count = sheets.length;
-    // on the white page the dark under every flame comes first: it lies behind the chair and behind the fire
+    // the dark under every flame comes first, on the white page: it lies behind the chair and behind the fire
     if (flames) { fire.draw(sheets, Object.assign({}, view, { shade: 1, grow: UNDER, behind: false })); }
+    // then the room as the camera sees it, fitted to fill the page: laid over the page and its darks, each place of it darkened by what lies there
+    if (nowPic || wasPic) {
+      const lie = p => { if (!p) return [0, 0, 0]; const s = Math.max(canvas.width / p.size[0], canvas.height / p.size[1]); return [1 / (s * p.size[0]), -1 / (s * p.size[1]), 1]; };
+      gl.useProgram(parts.room); gl.bindVertexArray(parts.bare); gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.DST_COLOR, gl.ZERO);
+      gl.uniform1i(parts.behind.wasPic, unit(wasPic)); gl.uniform1i(parts.behind.nowPic, unit(nowPic));
+      gl.uniform3fv(parts.behind.wasLie, lie(wasPic)); gl.uniform3fv(parts.behind.nowLie, lie(nowPic));
+      gl.uniform2f(parts.behind.middle, canvas.width / 2, canvas.height / 2); gl.uniform1f(parts.behind.passed, passed);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND); gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.bindVertexArray(null);
+    }
     // the chair: whole before the tap; what is left of it while it burns; what has come back of it once it is called back
     const back = calledAt < 0 ? -1 : clock - calledAt;
     if (!flames || clock < allGone + 1 || back >= RETURN.from) {
       gl.useProgram(parts.skin); gl.bindVertexArray(parts.list); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
       gl.uniformMatrix3fv(parts.of.turned, true, pose); gl.uniform2f(parts.of.half_, W / 2, H / 2); gl.uniform1f(parts.of.perMm, perMm * close);
       gl.uniform3fv(parts.of.lampAt, LAMP); gl.uniform1f(parts.of.clock, clock);
+      gl.uniform1i(parts.of.wasPic, unit(wasPic)); gl.uniform1i(parts.of.nowPic, unit(nowPic));
+      gl.uniform1f(parts.of.wasThere, wasPic ? 1 : 0); gl.uniform1f(parts.of.nowThere, nowPic ? 1 : 0); gl.uniform1f(parts.of.passed, passed);
       gl.uniform1f(parts.of.room, 1 - DIMS * glow); gl.uniform1f(parts.of.fireLight, smooth(0, 0.5, clock) * (1 - smooth(RETURN.from + RETURN.spread - 1.5, RETURN.from + RETURN.spread, back)));
       gl.uniform1f(parts.of.swell, 0); gl.uniform1f(parts.of.push, 0); gl.uniform1f(parts.of.dots, perMm * close * canvas.width / W); gl.uniform1f(parts.of.back, back); gl.uniform1f(parts.of.lastly, allGone); gl.uniform1f(parts.of.pace, pace);
       gl.uniform1f(parts.of.inner, 0);                                                         // the surface, from outside
@@ -973,13 +1210,22 @@ const Flames = (function () {
     return out;
   }
 
-  // ---------- The tap and the fingers ----------
-  // A tap anywhere lights the chair, at its lowest place toward the viewer; a tap while it burns does nothing; a tap once it is all fire
-  // calls the chair back; then a tap lights it again. A finger resting does nothing.
+  // ---------- The camera, the tap and the fingers ----------
+  // The first tap anywhere asks for the camera facing away: its picture is the room behind the chair. The next tap lights the chair, at
+  // its lowest place toward the viewer; a tap while it burns does nothing; a tap once it is all fire calls the chair back; then a tap
+  // lights it again. Where the camera is not given, or there is none, the chair stays on the white page and burns and returns there
+  // all the same, and the camera is not asked for again. A camera that was given and has stopped since is asked for again by a tap on
+  // the whole chair. A finger resting does nothing.
   // One finger on the chair turns it; a finger beside the chair turns nothing. Two fingers moving apart bring it closer.
   // These listen before the turning does, so a finger beside the chair can be kept from turning it.
   let close = 1, pinch = null;            // how many times its size it is seen at; the pinch under way
-  let tap = null;                         // the touch that may still prove a tap
+  let tap = null, fading = false, refused = false;   // the touch that may still prove a tap; the room coming or going; the camera not to be asked for again
+
+  function tapped() {
+    if (camera.busy) return;
+    if (!flames && !camera.picture && !refused) { camera.to('environment').then(shown => { if (!shown) refused = true; }); return; }
+    if (flames) callBack(); else light();
+  }
   const fingers = new Map();              // each finger down: where it is, where it began, whether the turning is kept from it
 
   function light() {
@@ -1072,7 +1318,8 @@ const Flames = (function () {
     if (fingers.size < 2) pinch = null;
     const was = tap; tap = null;
     if (e.type !== 'pointerup') return;
-    if (was && was.id === e.pointerId && performance.now() - was.at <= TAP_MS) { if (flames) callBack(); else light(); }
+    camera.touched();
+    if (was && was.id === e.pointerId && performance.now() - was.at <= TAP_MS) tapped();
   }
   canvas.addEventListener('pointerdown', fingerDown); canvas.addEventListener('pointermove', fingerMoved);
   canvas.addEventListener('pointerup', fingerUp); canvas.addEventListener('pointercancel', fingerUp);
@@ -1086,8 +1333,8 @@ const Flames = (function () {
   })();
 
   // ---------- The readout ----------
-  // With ?readout in the address, a few lines at the top say what the fire is doing, how many flames stand, how fast pictures are
-  // drawn and how large the picture is.
+  // With ?readout in the address, a few lines at the top say what the camera gives, what the fire is doing, how many flames stand,
+  // how fast pictures are drawn beside how fast the camera's come, and how large the picture is.
   const readout = /[?&]readout\b/.test(location.search) ? document.body.appendChild(document.createElement('pre')) : null;
   if (readout) Object.assign(readout.style, { position: 'fixed', left: '8px', top: 'calc(env(safe-area-inset-top, 0px) + 8px)', margin: '0', padding: '4px 6px',
     font: '11px/1.4 ui-monospace, Menlo, monospace', color: '#000', background: 'rgba(255, 255, 255, 0.8)', pointerEvents: 'none', whiteSpace: 'pre' });
@@ -1097,11 +1344,14 @@ const Flames = (function () {
     if (!readout || now - told < 500) return;
     told = now;
     let longest = 0; for (let i = 1; i < drawn.length; i++) longest = Math.max(longest, drawn[i] - drawn[i - 1]);
+    const r = camera.report();
     readout.textContent = [
+      'camera   ' + (r.facing ? 'facing away' : 'none') + (r.busy ? ', being asked for' : '') + (r.waits ? ', waiting for a finger to lift' : '')
+        + (r.size ? ', ' + r.size[0] + ' x ' + r.size[1] : '') + (refused ? ', not asking again' : r.why ? ', ' + r.why : ''),
       'fire     ' + (!flames ? 'none yet, waiting for a tap' : calledAt >= 0 ? 'returning, second ' + Math.floor(clock - calledAt) + ' of ' + RETURN.lasts
         : clock < allGone ? 'burning, second ' + Math.floor(clock) + ' of ' + Math.round(allGone) : 'all fire, second ' + Math.floor(clock)),
       'flames   ' + count,
-      'drawing  ' + drawn.length + ' a second, longest wait ' + Math.round(longest) + ' ms',
+      'drawing  ' + drawn.length + ' a second, camera ' + (r.size ? r.pace : 0) + ' a second, longest wait ' + Math.round(longest) + ' ms',
       'size     ' + (close === 1 ? 'as set' : close.toFixed(2) + ' times as large'),
       'picture  ' + canvas.width + ' x ' + canvas.height,
       'lost     ' + (losses ? 'the drawing was lost ' + losses + (losses === 1 ? ' time' : ' times') + (lost ? ', and is not back' : ', and came back') : 'never')
@@ -1110,11 +1360,12 @@ const Flames = (function () {
 
   // ---------- The loop ----------
   // Before the tap, and again once the chair has come back and its smoke has gone, a picture is drawn only when something
-  // has changed (the chair turned or brought closer, the page resized): at rest nothing is drawn. While it burns, while it
-  // is all fire, while it returns and while smoke is in the air, a picture is drawn thirty times a second.
+  // has changed (the chair turned or brought closer, the page resized, a new picture from the camera, the room coming or going):
+  // with no camera and no finger, nothing is drawn. While it burns, while it is all fire, while it returns and while smoke is
+  // in the air, there is one tick thirty times a second: the camera's new picture is taken in and the page is drawn, together.
   // The fire's clock runs only while the page is shown.
   let lost = false;
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; losses++; });
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; losses++; if (camera) camera.lose(); });
   canvas.addEventListener('webglcontextrestored', () => { lost = false; setUp(); });
   window.addEventListener('resize', fit);
   let before = 0, shown = -1e9;
@@ -1130,7 +1381,14 @@ const Flames = (function () {
       if (back >= RETURN.lasts) settle();
     }
     if (flames || wisps.length) { time += passed; const had = wisps.length; wisps = wisps.filter(w => time < w.from + w.lasts); if (had && !wisps.length) fresh = true; }
-    if (!lost && gl && (flames || wisps.length ? now - shown >= 1000 / PICTURES - 4 : fresh)) { fresh = false; shown = now; drawn.push(now); draw(); }
+    let due;
+    if (flames || wisps.length) { due = now - shown >= 1000 / PICTURES - 4; if (due) camera.step(now); }
+    else {
+      if (camera.step(now)) fresh = true;
+      if (passing(now) < 1) { fading = true; fresh = true; } else if (fading) { fading = false; fresh = true; }
+      due = fresh;
+    }
+    if (!lost && gl && due) { fresh = false; shown = now; drawn.push(now); draw(now); }
     tell(now);
     requestAnimationFrame(frame);
   }
