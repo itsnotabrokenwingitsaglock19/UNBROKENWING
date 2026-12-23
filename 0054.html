@@ -621,7 +621,8 @@ const Flames = (function () {
   // Seen at a slant the glowing cut would thin to a hairline; it is kept at least "lip" wide as the viewer sees it.
   const EDGE       = { ember: 1.0, scorch: 4.0, light: 9.0, lip: 0.75, deep: 5.0 };
   const SOFT       = { reach: 3.0, after: 3.0 };  // the fire in the chair's place reaches this far past where the surface was (mm), this many seconds after the surface has gone
-  const STAND      = { apart: 16, off: 1.5, roam: 3.5, early: 0.35, outline: 1.0 };   // the places that carry a flame: how far apart on the chair (mm); how far
+  const STAND      = { apart: 13.5, size: 1.2, off: 1.5, roam: 3.5, early: 0.35, outline: 1.0 };   // the places that carry a flame: how far apart on the chair (mm); how many
+                                         // times as large their flames are than the shared flames' own size; how far
                                          // off the surface a flame's foot stands; how far a new flame may stand from its place; how many seconds before the
                                          // edge arrives a flame is born; how strong the flames on faces seen edge on are
   const FIRST      = [[3.0, 0.5], [5.2, 2.9], [6.4, 4.6]];   // where it catches: more places close round the first, each so far from it (mm), in such a direction (radians)
@@ -880,7 +881,7 @@ const Flames = (function () {
     const low = lickSpots.filter(p => pose[3] * p.facing[0] + pose[4] * p.facing[1] + pose[5] * p.facing[2] < -LICKS.below);
     for (let i = 0, step = Math.max(1, low.length / LICKS.most); i < low.length; i += step) { const p = low[Math.floor(i)];
       list.push({ on: p.on, facing: p.facing, round: p.round, along: p.along, from: order.when[p.place] + LICKS.after, chance: p.chance, group: -1, small: true, fresh: 0 }); }
-    for (const p of list) { p.at = [0, 0, 0]; p.u = [0, 0, 0]; p.v = [0, 0, 0]; p.far = 0; p.roam = STAND.roam; p.room = 10; }
+    for (const p of list) { p.at = [0, 0, 0]; p.u = [0, 0, 0]; p.v = [0, 0, 0]; p.far = 0; p.roam = STAND.roam; p.room = 10; if (!p.small) p.size = STAND.size; }
     return list;
   }
   // Every picture: where each place stands for the viewer as the chair is held now, whether on a face toward the viewer or away,
