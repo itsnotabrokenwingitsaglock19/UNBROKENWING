@@ -637,6 +637,13 @@ const Flames = (function () {
   // up to so many mm). Where the body faces down it thins away earlier (by so many mm). On the white page the dark under it follows the same torn
   // edge, at this strength (it is light, since several such bodies lie behind one another and each dims what is behind it).
   const TORN       = { round: 2.6, over: [0.3, 2.6], by: [2.4, 1.1], low: 1.0, dark: 0.22 };
+  // The fire in the place of the hidden volume (see below), where the frame has burned away. It takes the place of the frame's own bar by bar
+  // fire. How strong it is; how thick the body is taken to be where it faces the eye squarely (mm); the band it thins away over toward its
+  // outline and the two kinds of tongues that tear that band (mm, as TORN); how much earlier it thins where it faces down (mm); the dark under
+  // it on the white page; how far inside the shape it lies when it has just caught, and again just before the chair returns there (mm); how
+  // far inside the shape a flame's foot stands (mm), so that flames lick out of the body; and how far apart the places on the shape lie
+  // that carry a flame, and those that carry a small lick (mm).
+  const MASS       = { strong: 0.8, deep: 12, over: [0.6, 5.0], by: [4.0, 1.8], low: 2.0, dark: 0.45, grows: 1.2, foot: 1.2, apart: 15.5, licks: 9.0 };
   const LICKS      = { apart: 9.0, below: 0.45, most: 14, after: 2.0 };   // small licks under the chair's faces that look down, once the surface there has gone: how far
                                          // apart (mm); how far down the place must face; how many at most; how many seconds after the surface has gone
   const UNDER      = 1.62;               // on the white page: how much larger than a flame the dark under it is
@@ -799,24 +806,27 @@ const Flames = (function () {
 
   // ---------- The hidden volume ----------
   // A second shape that the chair carries and never shows as itself: one soft body round the whole frame, the panels left out.
-  // It is made here, in the page, from the frame's own measures. So far it is only made and, with ?volume in the address, shown
-  // over the standing chair as a pale see-through shell, so that its shape can be judged: no fire is built on it yet.
+  // It is made here, in the page, from the frame's own measures. Where the frame burns away, this shape stands there as fire, so
+  // that the frame burns as one soft body and not bar by bar (the panels keep their own fire). With ?volume in the address it is
+  // shown instead over the standing chair as a pale see-through shell, so that its shape can be judged; nothing burns then.
   // The frame is four straight-sided parts, measured from its corners (mm at its real size: right, up, toward the front). Each is
   // so wide (x), so high (y) and, at its foot, so deep (z); and it leans: for every mm up it moves "lean" mm toward the front,
   // up to the height "till". "plain" names the sides that keep flat: -x +x -y +y -z +z (the others bulge). "inner" names the sides
   // that look into the sitting space or lie against a panel: there the body stands only "within" off the bars, so the panels stay
-  // outside it. "deep" names the sides that are sunk into another part (so far, mm as seen) so the parts grow together.
+  // outside it. "deep" says how far a side is carried on past the bars (mm as seen): the walls' feet into the block, so that the parts
+  // grow together, and the block's own foot below the feet, where it is cut off level. "sunk" names the sides that end inside another part.
   const PARTS = [
-    { x: [-241.3, 241.3],  y: [0, 452.68],      z: [-264.46, 141.94],  lean: 0.28674,  till: 427.28, round: 0, plain: '-y +y',    inner: '+y',    deep: { '-y': 4 } },            // the block under the seat
-    { x: [-241.3, -215.9], y: [452.68, 879.96], z: [-141.94, 264.46],  lean: -0.28674, till: 1e9,    round: 1, plain: '+x -y -z', inner: '+x',    deep: { '-y': 3 } },            // the left wall
-    { x: [215.9, 241.3],   y: [452.68, 879.96], z: [-141.94, 264.46],  lean: -0.28674, till: 1e9,    round: 1, plain: '-x -y -z', inner: '-x',    deep: { '-y': 3 } },            // the right wall
-    { x: [-241.3, 241.3],  y: [452.68, 879.96], z: [-141.94, -116.54], lean: -0.28674, till: 1e9,    round: 1, plain: '-y +z -x +x', inner: '+z', deep: { '-y': 3 } }             // the back wall
+    { x: [-241.3, 241.3],  y: [0, 452.68],      z: [-264.46, 141.94],  lean: 0.28674,  till: 427.28, round: 0, plain: '-y +y',       inner: '+y', deep: { '-y': 4 }, sunk: '' },     // the block under the seat
+    { x: [-241.3, -215.9], y: [452.68, 879.96], z: [-141.94, 264.46],  lean: -0.28674, till: 1e9,    round: 1, plain: '+x -y -z',    inner: '+x', deep: { '-y': 3 }, sunk: '-y' },   // the left wall
+    { x: [215.9, 241.3],   y: [452.68, 879.96], z: [-141.94, 264.46],  lean: -0.28674, till: 1e9,    round: 1, plain: '-x -y -z',    inner: '-x', deep: { '-y': 3 }, sunk: '-y' },   // the right wall
+    { x: [-241.3, 241.3],  y: [452.68, 879.96], z: [-141.94, -116.54], lean: -0.28674, till: 1e9,    round: 1, plain: '-y +z -x +x', inner: '+z', deep: { '-y': 3 }, sunk: '-y' }    // the back wall
   ];
   // The body (mm as seen): how far it stands off the bars; how far off them where a panel lies (within); how far the middle of a
   // side bulges out, where the side is at least "wide" across (a narrower side, such as the top of a wall, bulges less, in
   // proportion); how round its corners are (the block's, the walls'); over how wide a band two parts grow together; and how
-  // finely it is cut. It does not reach below the feet.
-  const VOLUME = { stand: 1.2, within: 0.5, bulge: 2.2, wide: 20, round: [2.2, 1.7], join: 2.0, cell: 1.5 };
+  // finely it is cut. It does not reach below the feet. For the fire's light: how far its facing is turned toward that of a rounder
+  // body (0 not at all, 1 wholly), and within what distance of another part that part's facing counts as well (mm).
+  const VOLUME = { stand: 1.2, within: 0.5, bulge: 2.2, wide: 20, round: [2.2, 1.7], join: 2.0, cell: 1.5, rounder: 0.8, near: 5.0 };
   // Shown, it is a pale blue shell one can see through, fuller toward its outline so that its form can be read: its colour, how full it is
   // where it is looked at squarely, and how much fuller where it turns away.
   const SHELL = { blue: [0.30, 0.52, 0.96], thin: 0.28, edge: 0.55 };
@@ -831,23 +841,37 @@ const Flames = (function () {
       const off = SIDES.map(s => P.deep[s] !== undefined ? P.deep[s] : has(P.inner, s) ? VOLUME.within : VOLUME.stand);
       const lo = from.map((v, k) => v - off[2 * k]), hi = to.map((v, k) => v + off[2 * k + 1]);
       const half = lo.map((v, k) => (hi[k] - v) / 2), across = k => 2 * Math.min(half[(k + 1) % 3], half[(k + 2) % 3]);   // how wide the sides are that look along k
-      return { mid: lo.map((v, k) => (v + hi[k]) / 2), half, round: VOLUME.round[P.round],
-        bulge: SIDES.map((s, i) => has(P.plain, s) ? 0 : VOLUME.bulge * Math.min(1, across(i >> 1) / VOLUME.wide)), lean: P.lean, foot: from[1], till: (P.till - up0) / SMALLER };
+      const bulge = SIDES.map((s, i) => has(P.plain, s) ? 0 : VOLUME.bulge * Math.min(1, across(i >> 1) / VOLUME.wide));
+      return { mid: lo.map((v, k) => (v + hi[k]) / 2), half, round: VOLUME.round[P.round], bulge, most: Math.max(...bulge), lean: P.lean, foot: from[1], till: (P.till - up0) / SMALLER,
+        sunk: SIDES.map(s => has(P.sunk, s) ? 1 : 0) };
     });
     const ease = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
     // how far a place is outside one part (mm, below 0: inside it): a box with round corners, stood upright again, its sides bulged
     function outside(P, x, y, z) {
-      const q = [x - P.mid[0], y - P.mid[1], z - P.lean * (Math.min(y, P.till) - P.foot) - P.mid[2]];
-      const d = [0, 1, 2].map(k => Math.abs(q[k]) - P.half[k]), e = d.map(v => Math.max(v + P.round, 0));
-      let far = Math.hypot(e[0], e[1], e[2]) + Math.min(Math.max(d[0], d[1], d[2]) + P.round, 0) - P.round;
+      const qx = x - P.mid[0], qy = y - P.mid[1], qz = z - P.lean * (Math.min(y, P.till) - P.foot) - P.mid[2];
+      const dx = Math.abs(qx) - P.half[0], dy = Math.abs(qy) - P.half[1], dz = Math.abs(qz) - P.half[2], most = Math.max(dx, dy, dz);
+      if (most > P.most + 5) return most - P.most;                            // far from this part: no nearer than this, which is all that is asked there
+      const r = P.round, ex = Math.max(dx + r, 0), ey = Math.max(dy + r, 0), ez = Math.max(dz + r, 0);
+      const far = Math.hypot(ex, ey, ez) + Math.min(most + r, 0) - r;
       // the bulge of the side this place lies nearest, fullest in the middle of that side and none at its edges
-      const w = d.map(v => Math.exp(Math.max(v, -30) / 0.7)), all = w[0] + w[1] + w[2];
-      for (let k = 0; k < 3; k++) {
-        const a = (k + 1) % 3, b = (k + 2) % 3, ua = q[a] / P.half[a], ub = q[b] / P.half[b];
-        const side = P.bulge[2 * k] + (P.bulge[2 * k + 1] - P.bulge[2 * k]) * ease(-0.5 * P.half[k], 0.5 * P.half[k], q[k]);
-        far -= w[k] / all * side * Math.max(0, 1 - ua * ua) * Math.max(0, 1 - ub * ub);
+      const wx = Math.exp(Math.max(dx, -30) / 0.7), wy = Math.exp(Math.max(dy, -30) / 0.7), wz = Math.exp(Math.max(dz, -30) / 0.7);
+      const ux = qx / P.half[0], uy = qy / P.half[1], uz = qz / P.half[2], bx = Math.max(0, 1 - ux * ux), by = Math.max(0, 1 - uy * uy), bz = Math.max(0, 1 - uz * uz);
+      const B = P.bulge, side = (k, q) => B[2 * k] + (B[2 * k + 1] - B[2 * k]) * ease(-0.5 * P.half[k], 0.5 * P.half[k], q);
+      return far - (wx * side(0, qx) * by * bz + wy * side(1, qy) * bz * bx + wz * side(2, qz) * bx * by) / (wx + wy + wz);
+    }
+    // The facing a rounder body would have at a place of the surface: that of the part it lies on, turned toward the nearest edge of
+    // that part (wholly so at the edge), and near another part toward that one's as well. The fire is lit by it, so that each side is
+    // full in its middle and thins toward the body's outline. Where a part is sunk into another it has no edge to turn toward.
+    function rounder(x, y, z, n) {
+      let rx = 0, ry = 0, rz = 0;
+      for (const P of parts) {
+        const w = Math.exp(-Math.max(outside(P, x, y, z), 0) / VOLUME.near);
+        let cx = (x - P.mid[0]) / P.half[0], cy = (y - P.mid[1]) / P.half[1], cz = (z - P.lean * (Math.min(y, P.till) - P.foot) - P.mid[2]) / P.half[2];
+        if (cx < 0 ? P.sunk[0] : P.sunk[1]) cx = 0; if (cy < 0 ? P.sunk[2] : P.sunk[3]) cy = 0; if (cz < 0 ? P.sunk[4] : P.sunk[5]) cz = 0;
+        rx += w * cx; ry += w * cy; rz += w * cz;
       }
-      return far;
+      const l = Math.hypot(rx, ry, rz) || 1, k = VOLUME.rounder, v = [n[0] * (1 - k) + rx / l * k, n[1] * (1 - k) + ry / l * k, n[2] * (1 - k) + rz / l * k], m = Math.hypot(v[0], v[1], v[2]) || 1;
+      return [v[0] / m, v[1] / m, v[2] / m];
     }
     // how far a place is outside the whole body: the parts grown together, cut off level with the feet
     function far(x, y, z) {
@@ -866,7 +890,7 @@ const Flames = (function () {
       const n = lo.map((v, k) => Math.ceil((hi[k] - v) / c) + 1), at = (i, j, k) => (k * n[1] + j) * n[0] + i;
       const f = new Float32Array(n[0] * n[1] * n[2]);
       for (let k = 0; k < n[2]; k++) for (let j = 0; j < n[1]; j++) for (let i = 0; i < n[0]; i++) f[at(i, j, k)] = far(lo[0] + i * c, lo[1] + j * c, lo[2] + k * c);
-      const places = [], facings = [], of = new Int32Array(f.length).fill(-1), order = [];
+      const places = [], facings = [], rounds = [], of = new Int32Array(f.length).fill(-1), order = [];
       const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
       for (let k = 0; k < n[2] - 1; k++) for (let j = 0; j < n[1] - 1; j++) for (let i = 0; i < n[0] - 1; i++) {
         const v = []; for (let s = 0; s < 8; s++) v.push(f[at(i + (s & 1), j + ((s >> 1) & 1), k + (s >> 2))]);
@@ -890,7 +914,7 @@ const Flames = (function () {
           const off = Math.max(-0.5 * c, Math.min(0.5 * c, far(p[0], p[1], p[2]) * 2 * h / l));
           for (let m = 0; m < 3; m++) p[m] -= off * g[m] / l;
         }
-        places.push(p[0], p[1], p[2]); facings.push(g[0] / l, g[1] / l, g[2] / l);
+        places.push(p[0], p[1], p[2]); facings.push(g[0] / l, g[1] / l, g[2] / l); rounds.push(...rounder(p[0], p[1], p[2], [g[0] / l, g[1] / l, g[2] / l]));
       }
       // every edge of the cubes that the surface crosses is shared by four cubes: their four places make two triangles, facing outward
       const step = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -901,9 +925,32 @@ const Flames = (function () {
         const q = [of[at(i, j, k)], of[at(i - u[0], j - u[1], k - u[2])], of[at(i - u[0] - w[0], j - u[1] - w[1], k - u[2] - w[2])], of[at(i - w[0], j - w[1], k - w[2])]];
         if (a < 0) order.push(q[0], q[1], q[2], q[0], q[2], q[3]); else order.push(q[0], q[2], q[1], q[0], q[3], q[2]);
       }
-      return { places: new Float32Array(places), facings: new Float32Array(facings), order: new Uint16Array(order) };
+      return { places: new Float32Array(places), facings: new Float32Array(facings), rounds: new Float32Array(rounds), order: new Uint16Array(order) };
     }
     return { far, make, floor };
+  })();
+
+  // ---------- The hidden volume and the chair ----------
+  // The shape itself, made once as the page opens. Every place of it burns with the place of the frame that lies nearest to it.
+  const hidden = Hidden.make();
+  hidden.burns = new Float32Array(hidden.places.length / 3);             // the second each of its places catches, set at the tap
+  hidden.near = (function () {
+    const N = made.at.length / 3, frame = new Uint8Array(N), size = 3, cells = new Map(), cell = (i, j, k) => (i + 512) * 1048576 + (j + 512) * 1024 + k + 512;
+    for (const [a, b, c, which] of made.tris) if (which === 0) { frame[a] = 1; frame[b] = 1; frame[c] = 1; }
+    for (let n = 0; n < N; n++) if (frame[n]) { const k = cell(Math.floor(made.at[n * 3] / size), Math.floor(made.at[n * 3 + 1] / size), Math.floor(made.at[n * 3 + 2] / size)); let list = cells.get(k); if (!list) cells.set(k, list = []); list.push(n); }
+    const near = new Int32Array(hidden.places.length / 3);
+    for (let v = 0; v < near.length; v++) {
+      const x = hidden.places[v * 3], y = hidden.places[v * 3 + 1], z = hidden.places[v * 3 + 2], ci = Math.floor(x / size), cj = Math.floor(y / size), ck = Math.floor(z / size);
+      let best = -1, least = 1e9;
+      for (let r = 0; r < 12 && (best < 0 || least > (r - 1) * size * (r - 1) * size); r++)     // ring by ring, until none farther out can be nearer
+        for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) for (let k = -r; k <= r; k++) {
+          if (Math.max(Math.abs(i), Math.abs(j), Math.abs(k)) !== r) continue;
+          const list = cells.get(cell(ci + i, cj + j, ck + k)); if (!list) continue;
+          for (const n of list) { const l = (made.at[n * 3] - x) ** 2 + (made.at[n * 3 + 1] - y) ** 2 + (made.at[n * 3 + 2] - z) ** 2; if (l < least) { least = l; best = n; } }
+        }
+      near[v] = Math.max(best, 0);
+    }
+    return near;
   })();
 
   // ---------- The order of burning ----------
@@ -953,15 +1000,27 @@ const Flames = (function () {
   }
 
   // ---------- The places that can carry a flame ----------
-  // Scattered evenly over the chair's surface, each with the facing of the face it lies on and two directions along that face.
-  function scattered(seed, apart, tries) {
+  // Scattered evenly over a surface, each with the facing of the face it lies on and two directions along that face. The surface
+  // is the chair's own, or the hidden shape's: its triangles, each as three corners, its facing, and the places of the chair that
+  // its corners burn with.
+  const chairSurface = { areas: made.areas, triangle: i => { const [a, b, c, which, face] = made.tris[i], at = k => [made.at[k * 3], made.at[k * 3 + 1], made.at[k * 3 + 2]]; return [at(a), at(b), at(c), face, a, b, c]; } };
+  const shapeSurface = (function () {
+    const order = hidden.order.slice(), at = k => [hidden.places[k * 3], hidden.places[k * 3 + 1], hidden.places[k * 3 + 2]], areas = new Float32Array(order.length / 3), faces = [];
+    for (let i = 0; i < areas.length; i++) {
+      const A = at(order[i * 3]), B = at(order[i * 3 + 1]), C = at(order[i * 3 + 2]), u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(n[0], n[1], n[2]) || 1;
+      areas[i] = 0.5 * l; faces.push([n[0] / l, n[1] / l, n[2] / l]);
+    }
+    return { areas, triangle: i => [at(order[i * 3]), at(order[i * 3 + 1]), at(order[i * 3 + 2]), faces[i], hidden.near[order[i * 3]], hidden.near[order[i * 3 + 1]], hidden.near[order[i * 3 + 2]]] };
+  })();
+  function scattered(seed, apart, tries, surface) {
     let n = seed; const rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
-    const sum = new Float32Array(made.areas.length); let whole = 0; for (let i = 0; i < sum.length; i++) { whole += made.areas[i]; sum[i] = whole; }
-    const out = [], pts = k => [made.at[k * 3], made.at[k * 3 + 1], made.at[k * 3 + 2]];
+    const sum = new Float32Array(surface.areas.length); let whole = 0; for (let i = 0; i < sum.length; i++) { whole += surface.areas[i]; sum[i] = whole; }
+    const out = [];
     for (let t = 0; t < tries; t++) {
       const want = rnd() * whole; let lo = 0, hi = sum.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (sum[m] < want) lo = m + 1; else hi = m; }
-      const [a, b, c, which, face] = made.tris[lo]; let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
-      const A = pts(a), B = pts(b), C = pts(c), on = [0, 1, 2].map(k => A[k] + (B[k] - A[k]) * u + (C[k] - A[k]) * v), chance = rnd();
+      const [A, B, C, face, a, b, c] = surface.triangle(lo); let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      const on = [0, 1, 2].map(k => A[k] + (B[k] - A[k]) * u + (C[k] - A[k]) * v), chance = rnd();
       if (out.some(p => far3(p.on, on) < apart)) continue;
       // along the face: level if the face is not level itself; and up the face
       let round = Math.abs(face[1]) > 0.9 ? [1, 0, 0] : [face[2], 0, -face[0]]; const l = Math.hypot(round[0], round[1], round[2]); round = round.map(x => x / l);
@@ -970,7 +1029,13 @@ const Flames = (function () {
     }
     return out;
   }
-  const spots = scattered(5519, STAND.apart, 6000), lickSpots = scattered(7741, LICKS.apart, 6000);
+  const spots = scattered(5519, STAND.apart, 6000, chairSurface), lickSpots = scattered(7741, LICKS.apart, 6000, chairSurface);
+  // Flames stand on the hidden shape, since the frame burns as that one body; and on the chair where it lies outside the shape, which
+  // is on the panels' faces toward the sitting space. A flame on the shape has its foot a little inside it.
+  const outside = p => Hidden.far(p.on[0], p.on[1], p.on[2]) > 0;
+  const massSpots = scattered(3307, MASS.apart, 6000, shapeSurface), massLicks = scattered(9133, MASS.licks, 6000, shapeSurface);
+  for (const p of massSpots.concat(massLicks)) p.off = -MASS.foot;
+  const flameSpots = spots.filter(outside).concat(massSpots), smallSpots = lickSpots.filter(outside).concat(massLicks);
   // At the tap: the place that catches first, a few close round it, and every scattered place, each with the second its fire begins
   function placesFor(order, pose) {
     const n = order.facing, side = Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
@@ -979,17 +1044,17 @@ const Flames = (function () {
     const list = [{ on: order.at, facing: n, round, along, from: 0.05, chance: 0.37, fresh: 0.3 }];
     FIRST.forEach(([away, a], j) => { const on = order.at.map((v, i) => v + away * (Math.cos(a) * round[i] + Math.sin(a) * along[i]));
       list.push({ on, facing: n, round, along, from: Math.max(0.3, order.reaches(on) - STAND.early), chance: 0.11 + 0.27 * j, fresh: 0.3 }); });
-    for (const p of spots) if (far3(p.on, order.at) > 8.5)
-      list.push({ on: p.on, facing: p.facing, round: p.round, along: p.along, from: Math.max(0.05, order.when[p.place] - STAND.early), chance: p.chance });
+    for (const p of flameSpots) if (far3(p.on, order.at) > 8.5)
+      list.push({ on: p.on, facing: p.facing, round: p.round, along: p.along, from: Math.max(0.05, order.when[p.place] - STAND.early), chance: p.chance, off: p.off });
     // some neighbours are gathered in groups, whose flames can lean together into one body
     const middles = [];
     for (const p of list) { p.group = -1; if (middles.every(m => far3(m.on, p.on) > GROUP.apart)) { p.group = middles.length; middles.push(p); } }
     for (const p of list) if (p.group < 0) for (const m of middles) if (far3(m.on, p.on) < GROUP.reach) { p.group = m.group; break; }
     for (const m of middles) if (list.filter(p => p.group === m.group).length < 2) m.group = -1;
     // small licks under the faces that look down, as the chair is held now, once the surface there has gone
-    const low = lickSpots.filter(p => pose[3] * p.facing[0] + pose[4] * p.facing[1] + pose[5] * p.facing[2] < -LICKS.below);
+    const low = smallSpots.filter(p => pose[3] * p.facing[0] + pose[4] * p.facing[1] + pose[5] * p.facing[2] < -LICKS.below);
     for (let i = 0, step = Math.max(1, low.length / LICKS.most); i < low.length; i += step) { const p = low[Math.floor(i)];
-      list.push({ on: p.on, facing: p.facing, round: p.round, along: p.along, from: order.when[p.place] + LICKS.after, chance: p.chance, group: -1, small: true, fresh: 0 }); }
+      list.push({ on: p.on, facing: p.facing, round: p.round, along: p.along, from: order.when[p.place] + LICKS.after, chance: p.chance, group: -1, small: true, fresh: 0, off: p.off }); }
     for (const p of list) { p.at = [0, 0, 0]; p.u = [0, 0, 0]; p.v = [0, 0, 0]; p.far = 0; p.roam = STAND.roam; p.room = 10; if (!p.small) p.size = STAND.size; }
     return list;
   }
@@ -997,9 +1062,9 @@ const Flames = (function () {
   // and how its flames lean to stay along the face they stand on.
   function stand(places, m) {
     for (const p of places) {
-      const e = p.on, n = p.facing, r = p.round, a = p.along;
+      const e = p.on, n = p.facing, r = p.round, a = p.along, off = p.off === undefined ? STAND.off : p.off;
       const nx = m[0] * n[0] + m[1] * n[1] + m[2] * n[2], ny = m[3] * n[0] + m[4] * n[1] + m[5] * n[2], nz = m[6] * n[0] + m[7] * n[1] + m[8] * n[2];
-      p.at[0] = m[0] * e[0] + m[1] * e[1] + m[2] * e[2] + nx * STAND.off; p.at[1] = m[3] * e[0] + m[4] * e[1] + m[5] * e[2] + ny * STAND.off; p.at[2] = m[6] * e[0] + m[7] * e[1] + m[8] * e[2] + nz * STAND.off;   // a foot stands a little off its face
+      p.at[0] = m[0] * e[0] + m[1] * e[1] + m[2] * e[2] + nx * off; p.at[1] = m[3] * e[0] + m[4] * e[1] + m[5] * e[2] + ny * off; p.at[2] = m[6] * e[0] + m[7] * e[1] + m[8] * e[2] + nz * off;   // a foot stands a little off its face (on the hidden shape: a little inside it)
       p.u[0] = m[0] * r[0] + m[1] * r[1] + m[2] * r[2]; p.u[1] = m[3] * r[0] + m[4] * r[1] + m[5] * r[2]; p.u[2] = m[6] * r[0] + m[7] * r[1] + m[8] * r[2];
       p.v[0] = m[0] * a[0] + m[1] * a[1] + m[2] * a[2]; p.v[1] = m[3] * a[0] + m[4] * a[1] + m[5] * a[2]; p.v[2] = m[6] * a[0] + m[7] * a[1] + m[8] * a[2];
       p.far = nz < 0 ? 1 : 0;
@@ -1011,6 +1076,12 @@ const Flames = (function () {
   // ---------- Drawing ----------
   const three = v => 'vec3(' + v.map(x => x.toFixed(4)).join(', ') + ')';
   const both = (name, kind, value) => 'const ' + kind + ' ' + name + '[2] = ' + kind + '[2](' + FINISHES.map(value).join(', ') + ');';
+  // how the fire in the chair's place breathes, worked out at a corner from where it lies (see BREATH)
+  const WAVES = `const vec3 ACROSS[3] = vec3[3](vec3(0.708, 0.625, 0.250), vec3(-0.389, 0.713, 0.583), vec3(0.337, -0.421, 0.842));   // the way each wave lies
+    const vec3 SHIFTS[3] = vec3[3](vec3(0.050, -0.030, 0.060), vec3(0.020, 0.060, -0.050), vec3(-0.060, 0.040, 0.030));  // how its swing is put off from place to place`;
+  const BREATHES = `float pulls = 0.0;
+      ${[0, 1, 2].map(i => `pulls += sin(dot(place, ACROSS[${i}]) * ${(2 * Math.PI / BREATH.waves[i]).toFixed(4)} + ${[0.7, 2.9, 4.4][i].toFixed(1)}) * sin(clock * ${(2 * Math.PI / BREATH.swings[i]).toFixed(4)} + 2.2 * sin(dot(place, SHIFTS[${i}]) + ${[1.3, 0.2, 3.1][i].toFixed(1)}));`).join(' ')}
+      breath = 1.0 - ${(1 - BREATH.to).toFixed(2)} * smoothstep(${BREATH.from.toFixed(2)}, ${BREATH.full.toFixed(2)}, -pulls) * (1.0 - smoothstep(0.0, 0.8, back));   // called back, it gathers whole`;
   const CORNER = `#version 300 es
     layout(location = 0) in vec3 place; layout(location = 1) in vec3 facing; layout(location = 2) in vec3 rounded; layout(location = 3) in float part; layout(location = 4) in float burns;
     uniform mat3 turned; uniform vec2 half_; uniform float perMm; uniform float clock;
@@ -1018,19 +1089,18 @@ const Flames = (function () {
     uniform float swell;                    // how far it swells outward once the fire has passed (mm): the fire in the chair's place
     uniform float back;                     // seconds since the tap that calls the chair back (below 0: there has been none)
     uniform float lastly;                   // the second of the burn at which the last of the chair caught
+    uniform float leaves;                   // above 0: the frame is left out (its fire is the hidden shape's), only the panels are drawn
     out vec3 own; flat out vec3 faces; out vec3 soft; out vec3 seen; flat out int which; out float burn; out float until;
     out float breath;                       // how much of the fire in the chair's place stands here just now (it breathes); worked out at the corners
-    const vec3 ACROSS[3] = vec3[3](vec3(0.708, 0.625, 0.250), vec3(-0.389, 0.713, 0.583), vec3(0.337, -0.421, 0.842));   // the way each wave lies
-    const vec3 SHIFTS[3] = vec3[3](vec3(0.050, -0.030, 0.060), vec3(0.020, 0.060, -0.050), vec3(-0.060, 0.040, 0.030));  // how its swing is put off from place to place
+    ${WAVES}
     void main() {
-      float pulls = 0.0;
-      ${[0, 1, 2].map(i => `pulls += sin(dot(place, ACROSS[${i}]) * ${(2 * Math.PI / BREATH.waves[i]).toFixed(4)} + ${[0.7, 2.9, 4.4][i].toFixed(1)}) * sin(clock * ${(2 * Math.PI / BREATH.swings[i]).toFixed(4)} + 2.2 * sin(dot(place, SHIFTS[${i}]) + ${[1.3, 0.2, 3.1][i].toFixed(1)}));`).join(' ')}
-      breath = 1.0 - ${(1 - BREATH.to).toFixed(2)} * smoothstep(${BREATH.from.toFixed(2)}, ${BREATH.full.toFixed(2)}, -pulls) * (1.0 - smoothstep(0.0, 0.8, back));   // called back, it gathers whole
+      ${BREATHES}
       // called back, the surface returns here so many seconds from now; before it does, the fire in the chair's place draws in onto the chair
       until = back < 0.0 ? 1000.0 : ${RETURN.from.toFixed(2)} + burns / lastly * ${RETURN.spread.toFixed(2)} - back;
       vec3 w = turned * (place + rounded * (push + swell * smoothstep(0.0, ${SOFT.after.toFixed(2)}, clock - burns) * smoothstep(0.0, ${RETURN.draws.toFixed(2)}, until))); float away = ${VIEW_MM.toFixed(1)} - w.z;
       gl_Position = vec4(w.x * perMm * ${VIEW_MM.toFixed(1)} / half_.x, w.y * perMm * ${VIEW_MM.toFixed(1)} / half_.y, -w.z / 80.0 * away, away);
       own = place; faces = facing; soft = rounded; seen = w; which = int(part + 0.5); burn = burns;
+      if (leaves > 0.5 && part < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);   // every corner of a triangle is of one part: the whole triangle falls outside the picture
     }`;
   // The chair's surface, and (inner above 0) what shows where a bar or a board is cut through by the fire: it is solid, so the cut is a
   // face of glowing ember, darkening to char farther in. Behind the burning edge there is no chair.
@@ -1165,6 +1235,50 @@ const Flames = (function () {
     }`;
 
   const canvas = document.getElementById('chair');
+  // The fire in the place of the hidden shape. Each of its places catches with the frame nearest to it; from then it stands there as fire,
+  // grown out from a little inside the shape. It is lit by its rounder facing: full where that faces the eye, thinning toward the outline
+  // over a band that rising tongues tear, earlier where it faces down. A side seen nearly edge on is gone (it would be a hard line).
+  // The dark under it on the white page is laid in the same stroke, as for the fire in the panels' place. Called back, it flares,
+  // draws in again, and is gone where the chair has returned.
+  const MASS_CORNER = `#version 300 es
+    layout(location = 0) in vec3 place; layout(location = 1) in vec3 facing; layout(location = 2) in vec3 rounded; layout(location = 3) in float burns;
+    uniform mat3 turned; uniform vec2 half_; uniform float perMm; uniform float clock; uniform float back; uniform float lastly;
+    out vec3 soft; out vec3 truly; out vec3 seen; out float burn; out float until; out float breath;
+    ${WAVES}
+    void main() {
+      ${BREATHES}
+      until = back < 0.0 ? 1000.0 : ${RETURN.from.toFixed(2)} + burns / lastly * ${RETURN.spread.toFixed(2)} - back;
+      float grown = smoothstep(0.0, ${SOFT.after.toFixed(2)}, clock - burns) * smoothstep(0.0, ${RETURN.draws.toFixed(2)}, until);
+      vec3 w = turned * (place - facing * ${MASS.grows.toFixed(2)} * (1.0 - grown)); float away = ${VIEW_MM.toFixed(1)} - w.z;
+      gl_Position = vec4(w.x * perMm * ${VIEW_MM.toFixed(1)} / half_.x, w.y * perMm * ${VIEW_MM.toFixed(1)} / half_.y, -w.z / 80.0 * away, away);
+      soft = turned * rounded; truly = turned * facing; seen = w; burn = burns;
+    }`;
+  const MASS_POINT = `#version 300 es
+    precision highp float;
+    in vec3 soft; in vec3 truly; in vec3 seen; in float burn; in float until; in float breath;
+    uniform sampler2D pattern; uniform float clock; uniform float shade; uniform float strength; uniform float flared;
+    out vec4 colour;
+    void main() {
+      float since = clock - burn;                                            // seconds since the fire passed here
+      if (since <= 0.0) discard;
+      if (until <= -0.05) discard;                                           // called back: where the chair has returned there is no fire in its place any more
+      vec3 nw = normalize(soft), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
+      float faces_ = clamp(-dot(ray, nw), 0.0, 1.0);                         // 1 where the rounder body faces the eye, 0 at its outline
+      float ends = smoothstep(0.0, 0.25, faces_) * smoothstep(0.02, 0.30, clamp(-dot(ray, normalize(truly)), 0.0, 1.0));   // it is always gone before the shape it is drawn on ends
+      if (ends <= 0.0) discard;
+      vec2 a = texture(pattern, vec2(seen.x * 0.040, seen.y * 0.011 - clock * 0.34)).rg, b = texture(pattern, vec2(seen.x * 0.075 + 0.31, seen.y * 0.019 - clock * 0.56)).gb;
+      // how far inside the body's outline this place lies (mm, about), moved by rising tongues, and less where the body faces down
+      float inside = (1.0 - sqrt(1.0 - faces_ * faces_)) * ${MASS.deep.toFixed(2)} + (a.y - 0.5) * ${MASS.by[0].toFixed(2)} + (b.x - 0.5) * ${MASS.by[1].toFixed(2)} - ${MASS.low.toFixed(2)} * smoothstep(0.1, 0.9, -nw.y);
+      float d = clamp(shade * breath * ends * ${MASS.dark.toFixed(3)} * smoothstep(-0.05, 0.5, until) * smoothstep(0.1, 1.5, since) * smoothstep(${(MASS.over[0] + 0.3).toFixed(2)}, ${(MASS.over[1] + 0.3).toFixed(2)}, inside), 0.0, 1.0);
+      vec3 T = vec3(pow(1.0 - d, 0.55), 1.0 - d, pow(1.0 - d, 1.7)); float m = min(T.r, min(T.g, T.b));
+      float streams = a.x * b.x * 2.4 + 0.35 * (b.y - 0.5);                  // tongues that rise through the body
+      float gathers = 1.0 + ${RETURN.gathers.toFixed(2)} * (1.0 - smoothstep(0.0, 0.9, until));
+      float much = strength * breath * ends * smoothstep(0.1, 1.5, since) * gathers * smoothstep(${MASS.over[0].toFixed(2)}, ${MASS.over[1].toFixed(2)}, inside) * (0.45 + 0.75 * faces_) * mix(0.38 + 0.85 * streams * streams, 0.95, ${RETURN.even.toFixed(2)} * flared) * (0.88 + 0.12 * sin(clock * 1.7 + seen.y * 0.2));
+      vec3 warm = mix(vec3(1.0, 0.36, 0.05), vec3(1.0, 0.56, 0.24), smoothstep(0.15, 0.85, much));
+      warm = mix(warm, vec3(1.0, 0.62, 0.38), smoothstep(0.75, 1.5, much));
+      float lets = 1.0 - 0.85 * clamp(much, 0.0, 1.0);                        // how much of what lies behind the fire shows through it
+      colour = vec4(warm * much + lets * (T - m), 1.0 - lets * m);
+    }`;
   // The hidden volume as a shell (only with ?volume in the address)
   const SHELL_CORNER = `#version 300 es
     layout(location = 0) in vec3 place; layout(location = 1) in vec3 facing;
@@ -1183,7 +1297,7 @@ const Flames = (function () {
       float full = ${SHELL.thin.toFixed(2)} + ${SHELL.edge.toFixed(2)} * away * away;
       colour = vec4(${three(SHELL.blue)} * (0.80 + 0.20 * max(dot(n, normalize(${three(LAMP)})), 0.0)) * full, full);
     }`;
-  const hidden = /[?&]volume\b/.test(location.search) ? Hidden.make() : null;   // made only when it is to be shown
+  const shows = /[?&]volume\b/.test(location.search);                    // the shape is shown, and nothing burns
 
   let gl = null, parts = null, fire = null, camera = null, W = 0, H = 0, perMm = MM_DESK, fresh = true;
   // the fire: nothing before the tap
@@ -1216,17 +1330,24 @@ const Flames = (function () {
     parts = { skin, form, room, list, bare: gl.createVertexArray(), burns, of: {}, in: {}, behind: {} };
     for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'clock', 'room', 'fireLight', 'grain', 'push', 'swell', 'inner', 'dots', 'back', 'lastly', 'pace', 'wasPic', 'nowPic', 'wasThere', 'nowThere', 'passed']) parts.of[name] = gl.getUniformLocation(skin, name);
     for (const name of ['wasPic', 'nowPic', 'wasLie', 'nowLie', 'middle', 'passed']) parts.behind[name] = gl.getUniformLocation(room, name);
-    for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern', 'push', 'swell', 'back', 'lastly', 'flared']) parts.in[name] = gl.getUniformLocation(form, name);
+    for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern', 'push', 'swell', 'back', 'lastly', 'flared', 'leaves']) parts.in[name] = gl.getUniformLocation(form, name);
     gl.useProgram(skin); gl.uniform1i(parts.of.grain, 0);
-    if (hidden) {
-      const shell = whole(SHELL_CORNER, SHELL_POINT), all = gl.createVertexArray(); gl.bindVertexArray(all);
-      [hidden.places, hidden.facings].forEach((numbers, at) => { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, numbers, gl.STATIC_DRAW);
-        gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 0, 0); });
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, hidden.order, gl.STATIC_DRAW);
-      gl.bindVertexArray(null);
-      parts.shell = { shell, all, turned: gl.getUniformLocation(shell, 'turned'), half_: gl.getUniformLocation(shell, 'half_'), perMm: gl.getUniformLocation(shell, 'perMm') };
-    }
     gl.useProgram(form); gl.uniform1i(parts.in.pattern, fire.pattern);
+    // the hidden shape: its places, their facings, their rounder facings, and the second each catches
+    {
+      const mass = whole(MASS_CORNER, MASS_POINT), all = gl.createVertexArray(); gl.bindVertexArray(all);
+      [hidden.places, hidden.facings, hidden.rounds].forEach((numbers, at) => { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, numbers, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 0, 0); });
+      const catches = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, catches); gl.bufferData(gl.ARRAY_BUFFER, hidden.burns, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, hidden.order, gl.DYNAMIC_DRAW);
+      gl.bindVertexArray(null);
+      parts.mass = { mass, all, catches, in: {} };
+      for (const name of ['turned', 'half_', 'perMm', 'clock', 'shade', 'strength', 'pattern', 'back', 'lastly', 'flared']) parts.mass.in[name] = gl.getUniformLocation(mass, name);
+      gl.useProgram(mass); gl.uniform1i(parts.mass.in.pattern, fire.pattern);
+      if (shows) { const shell = whole(SHELL_CORNER, SHELL_POINT);
+        parts.shell = { shell, turned: gl.getUniformLocation(shell, 'turned'), half_: gl.getUniformLocation(shell, 'half_'), perMm: gl.getUniformLocation(shell, 'perMm') }; }
+    }
     // the camera's two pictures sit beside the chair's grain and the fire's pattern
     if (camera) camera.restore(gl); else camera = Camera.start(gl, [3, 4]);
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
@@ -1269,6 +1390,26 @@ const Flames = (function () {
     if (back < 0) { const from = reachedBefore(clock - ragged - crossing); return [from, all - from]; }
     return [0, reachedBefore(returned + ragged)];
   }
+  // the hidden shape's triangles likewise, in the order in which its places catch
+  let massReached = null, massCrossing = 0;
+  function massInOrder() {
+    const n = hidden.order.length / 3, old = hidden.order.slice(), first = new Float32Array(n), ids = new Uint32Array(n);
+    massCrossing = 0;
+    for (let i = 0; i < n; i++) {
+      const a = hidden.burns[old[3 * i]], b = hidden.burns[old[3 * i + 1]], c = hidden.burns[old[3 * i + 2]];
+      first[i] = Math.min(a, b, c); massCrossing = Math.max(massCrossing, Math.max(a, b, c) - first[i]); ids[i] = i;
+    }
+    ids.sort((x, y) => first[x] - first[y]);
+    massReached = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const k = ids[i]; massReached[i] = first[k]; hidden.order[3 * i] = old[3 * k]; hidden.order[3 * i + 1] = old[3 * k + 1]; hidden.order[3 * i + 2] = old[3 * k + 2]; }
+  }
+  // the stretch of them that can show: those the fire has reached, less those where the chair has returned
+  function massStretch() {
+    const count = x => { let a = 0, b = massReached.length; while (a < b) { const m = (a + b) >> 1; if (massReached[m] < x) a = m + 1; else b = m; } return a; };
+    const back = calledAt < 0 ? -1 : clock - calledAt, returned = (back - RETURN.from) * allGone / RETURN.spread;
+    const from = back < 0 ? 0 : count(returned - 0.05 * allGone / RETURN.spread - massCrossing - 0.2), to = count(clock + 0.2);
+    return [from, to - from];
+  }
   const drawStretch = s => { if (s[1] > 0) gl.drawElements(gl.TRIANGLES, s[1] * 3, gl.UNSIGNED_SHORT, s[0] * 6); };
 
   // the place the chair filled, as fire, with the dark that lies under that fire on the white page
@@ -1279,17 +1420,31 @@ const Flames = (function () {
     gl.uniform1f(parts.in.clock, clock); gl.uniform1f(parts.in.shade, 1); gl.uniform1f(parts.in.push, back < 0 ? 0 : 0.25); gl.uniform1f(parts.in.swell, SOFT.reach);   // called back, it lies a hair before the surface it draws in onto
     const flared = smooth(0, 1.2, back);
     gl.uniform1f(parts.in.strength, FORM * (1 + RETURN.flare * flared)); gl.uniform1f(parts.in.flared, flared); gl.uniform1f(parts.in.back, back); gl.uniform1f(parts.in.lastly, allGone);
+    gl.uniform1f(parts.in.leaves, 1);                                        // the panels only: the frame's fire is the hidden shape's
     gl.enable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     gl.enable(gl.DEPTH_TEST);
     drawStretch(stretch(true));
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.bindVertexArray(null);
   }
 
+  // the place of the hidden shape, as fire, with its dark: the frame's fire
+  function drawMass(pose) {
+    const s = parts.mass, back = calledAt < 0 ? -1 : clock - calledAt, flared = smooth(0, 1.2, back), stretch_ = massStretch();
+    if (stretch_[1] <= 0) return;
+    gl.useProgram(s.mass); gl.bindVertexArray(s.all);
+    gl.uniformMatrix3fv(s.in.turned, true, pose); gl.uniform2f(s.in.half_, W / 2, H / 2); gl.uniform1f(s.in.perMm, perMm * close);
+    gl.uniform1f(s.in.clock, clock); gl.uniform1f(s.in.shade, 1); gl.uniform1f(s.in.back, back); gl.uniform1f(s.in.lastly, allGone);
+    gl.uniform1f(s.in.strength, MASS.strong * (1 + RETURN.flare * flared)); gl.uniform1f(s.in.flared, flared);
+    gl.enable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.enable(gl.DEPTH_TEST);
+    gl.drawElements(gl.TRIANGLES, stretch_[1] * 3, gl.UNSIGNED_SHORT, stretch_[0] * 6);
+    gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.bindVertexArray(null);
+  }
+
   // the hidden volume, shown over the chair as a shell: first only how near it is, then its colour where it is nearest, so that
   // no part of it shows through another
   function drawShell(pose) {
     const s = parts.shell;
-    gl.useProgram(s.shell); gl.bindVertexArray(s.all);
+    gl.useProgram(s.shell); gl.bindVertexArray(parts.mass.all);
     gl.uniformMatrix3fv(s.turned, true, pose); gl.uniform2f(s.half_, W / 2, H / 2); gl.uniform1f(s.perMm, perMm * close);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
     gl.colorMask(false, false, false, false); gl.drawElements(gl.TRIANGLES, hidden.order.length, gl.UNSIGNED_SHORT, 0);
@@ -1353,11 +1508,12 @@ const Flames = (function () {
     }
     // the smoke: it rises behind the chair and behind the fire
     if (wisps.length) fire.draw(smoke(), Object.assign({}, view, { clock: time * SMOKE.slow, smoke: SMOKE.grey }));
-    if (hidden) drawShell(pose);
+    if (shows) drawShell(pose);
     if (!flames) return;
     // the flames stand among the bars: what is left of the chair hides those behind it
     fire.draw(far, view);                                      // flames on faces turned away
     if (back < RETURN.from + RETURN.spread) drawForm(pose);   // the fire in the chair's own place
+    if (back < RETURN.from + RETURN.spread) drawMass(pose);   // and in the hidden shape's, which is the frame's fire
     fire.draw(near, view);                                     // flames on faces turned toward the viewer
   }
   // the wisps that stand now, as sheets for the fire to draw as smoke: each rises from where it began, grows taller and broader, and thins away
@@ -1386,7 +1542,7 @@ const Flames = (function () {
   let tap = null, fading = false, refused = false;   // the touch that may still prove a tap; the room coming or going; the camera not to be asked for again
 
   function tapped() {
-    if (hidden) return;                    // while the hidden volume is shown, a tap does nothing
+    if (shows) return;                     // while the hidden volume is shown, a tap does nothing
     if (camera.busy) return;
     if (!flames && !camera.picture && !refused) { camera.to('environment').then(shown => { if (!shown) refused = true; }); return; }
     if (flames) callBack(); else light();
@@ -1398,9 +1554,13 @@ const Flames = (function () {
     const order = burnOrder(turning.matrix());
     made.burns = order.burns; when = order.when; allGone = order.last; pace = order.pace;
     inOrder();
+    for (let i = 0; i < hidden.burns.length; i++) hidden.burns[i] = when[hidden.near[i]];   // the hidden shape catches with the frame
+    massInOrder();
     if (gl && !lost) {
       gl.bindBuffer(gl.ARRAY_BUFFER, parts.burns); gl.bufferSubData(gl.ARRAY_BUFFER, 0, made.burns);
       gl.bindVertexArray(parts.list); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, made.order); gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, parts.mass.catches); gl.bufferSubData(gl.ARRAY_BUFFER, 0, hidden.burns);
+      gl.bindVertexArray(parts.mass.all); gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, hidden.order); gl.bindVertexArray(null);
     }
     places = placesFor(order, turning.matrix()); flames = Flames.start(places); clock = 0; fresh = true;
   }
