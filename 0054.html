@@ -658,13 +658,15 @@ const Flames = (function () {
   // outline and the two kinds of tongues that tear that band (mm, as TORN); how much earlier it thins where it faces down (mm); the dark under
   // it on the white page; how far inside the shape it lies when it has just caught, and again just before the chair returns there (mm); how
   // far inside the shape a flame's foot stands (mm), so that flames lick out of the body; and how far apart the places on the shape lie
-  // that carry a flame, and those that carry a small lick (mm). The shape ends level at the top of its walls and level at the feet: so that
+  // that carry a flame ("edges": within so many mm of the top of the walls or of the feet they lie so far apart, elsewhere so far: closer
+  // at those two level ends, so that flames stand over them, and further apart between, so that there are no more of them than with one
+  // distance "apart" all over), and those that carry a small lick (mm). The shape ends level at the top of its walls and level at the feet: so that
   // the fire does not end in a straight line there, it counts as lying only so far inside its outline as it lies below that top or above
   // the feet, times "ends" (the smaller, the wider the band it thins away over); the tongues then tear those two edges like the others.
   // That is for the chair seen from its front or its back, where it stands as an upright block. Seen from a side it is left as it was:
   // "fronts" says how far the chair's front must be turned toward the eye, or away from it, for this to begin and to be whole (0: seen
   // from a side, 1: from the front or the back); between the two the band grows from nothing to its width.
-  const MASS       = { strong: 0.8, deep: 12, over: [0.6, 5.0], by: [4.0, 1.8], low: 2.0, dark: 0.45, grows: 1.2, foot: 1.2, apart: 15.5, licks: 9.0, ends: 0.8, fronts: [0.15, 0.6] };
+  const MASS       = { strong: 0.8, deep: 12, over: [0.6, 5.0], by: [4.0, 1.8], low: 2.0, dark: 0.45, grows: 1.2, foot: 1.2, apart: 15.5, edges: [10, 11.5, 17.5], licks: 9.0, ends: 0.42, fronts: [0.15, 0.6] };
   // (in a corner program:) how far a place counts as lying from the level end of the fire, given how far it lies from it in mm
   const ENDS       = raw => `(smoothstep(${MASS.fronts[0].toFixed(2)}, ${MASS.fronts[1].toFixed(2)}, abs(turned[2].z)) > 0.0 ? (${raw}) / smoothstep(${MASS.fronts[0].toFixed(2)}, ${MASS.fronts[1].toFixed(2)}, abs(turned[2].z)) : 1.0e4)`;
   const LICKS      = { apart: 9.0, below: 0.45, most: 14, after: 2.0 };   // small licks under the chair's faces that look down, once the surface there has gone: how far
@@ -1048,11 +1050,12 @@ const Flames = (function () {
       const want = rnd() * whole; let lo = 0, hi = sum.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (sum[m] < want) lo = m + 1; else hi = m; }
       const [A, B, C, face, a, b, c] = surface.triangle(lo); let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
       const on = [0, 1, 2].map(k => A[k] + (B[k] - A[k]) * u + (C[k] - A[k]) * v), chance = rnd();
-      if (out.some(p => far3(p.on, on) < apart)) continue;
+      const gap = typeof apart === 'function' ? apart(on, face) : apart;
+      if (out.some(p => far3(p.on, on) < (p.gap + gap) / 2)) continue;
       // along the face: level if the face is not level itself; and up the face
       let round = Math.abs(face[1]) > 0.9 ? [1, 0, 0] : [face[2], 0, -face[0]]; const l = Math.hypot(round[0], round[1], round[2]); round = round.map(x => x / l);
       const along = [face[1] * round[2] - face[2] * round[1], face[2] * round[0] - face[0] * round[2], face[0] * round[1] - face[1] * round[0]];
-      out.push({ on, facing: face, round, along, place: u + v < 0.5 ? a : u > v ? b : c, chance });
+      out.push({ on, facing: face, round, along, place: u + v < 0.5 ? a : u > v ? b : c, chance, gap });
     }
     return out;
   }
@@ -1060,7 +1063,8 @@ const Flames = (function () {
   // Flames stand on the hidden shape, since the frame burns as that one body; and on the chair where it lies outside the shape, which
   // is on the panels' faces toward the sitting space. A flame on the shape has its foot a little inside it.
   const outside = p => Hidden.far(p.on[0], p.on[1], p.on[2]) > 0;
-  const massSpots = scattered(3307, MASS.apart, 6000, shapeSurface), massLicks = scattered(9133, MASS.licks, 6000, shapeSurface);
+  const atEnds = (on, face) => face[1] > -0.5 && Math.min(on[1] - hidden.low, hidden.high - on[1]) < MASS.edges[0] ? MASS.edges[1] : MASS.edges[2];   // (not on the underside: a flame there would stand inside the fire)
+  const massSpots = scattered(3307, atEnds, 6000, shapeSurface), massLicks = scattered(9133, MASS.licks, 6000, shapeSurface);
   for (const p of massSpots.concat(massLicks)) p.off = -MASS.foot;
   const flameSpots = spots.filter(outside).concat(massSpots), smallSpots = lickSpots.filter(outside).concat(massLicks);
   // At the tap: the place that catches first, a few close round it, and every scattered place, each with the second its fire begins
@@ -1624,10 +1628,11 @@ const Flames = (function () {
     if (wisps.length) fire.draw(smoke(), Object.assign({}, view, { clock: time * SMOKE.slow, smoke: SMOKE.grey }));
     if (shows) drawShell(pose);
     if (!flames) return;
-    // the flames stand among the bars: what is left of the chair hides those behind it
-    fire.draw(far, view);                                      // flames on faces turned away
+    // the flames stand among the bars: what is left of the chair hides those behind it. The fire in the chair's place and in the hidden
+    // shape's comes first and every flame after it: were the flames of the far side under that fire, its outline would cut them off
     if (back < RETURN.from + RETURN.spread) drawForm(pose);   // the fire in the chair's own place
     if (back < RETURN.from + RETURN.spread) drawMass(pose);   // and in the hidden shape's, which is the frame's fire
+    fire.draw(far, view);                                      // flames on faces turned away
     fire.draw(near, view);                                     // flames on faces turned toward the viewer
   }
   // the wisps that stand now, as sheets for the fire to draw as smoke: each rises from where it began, grows taller and broader, and thins away
