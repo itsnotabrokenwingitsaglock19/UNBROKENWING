@@ -666,7 +666,10 @@ const Flames = (function () {
   // That is for the chair seen from its front or its back, where it stands as an upright block. Seen from a side it is left as it was:
   // "fronts" says how far the chair's front must be turned toward the eye, or away from it, for this to begin and to be whole (0: seen
   // from a side, 1: from the front or the back); between the two the band grows from nothing to its width.
-  const MASS       = { strong: 0.8, deep: 12, over: [0.6, 5.0], by: [4.0, 1.8], low: 2.0, dark: 0.45, grows: 1.2, foot: 1.2, apart: 15.5, edges: [10, 11.5, 17.5], licks: 9.0, ends: 0.42, fronts: [0.15, 0.6] };
+  // "evens": two places of the shape that lie side by side can have different bars nearest to them, and would then catch seconds apart, so
+  // that the fire's edge ran along the small squares the shape is cut into. At the tap each place therefore takes, so many times over, the
+  // mean of its own moment and its neighbours', and is moved by no more than so many seconds from the moment of its own bar.
+  const MASS       = { strong: 0.8, deep: 12, over: [0.6, 5.0], by: [4.0, 1.8], low: 2.0, dark: 0.45, grows: 1.2, foot: 1.2, apart: 15.5, edges: [10, 11.5, 17.5], licks: 9.0, ends: 0.42, fronts: [0.15, 0.6], evens: [12, 1.5] };
   // (in a corner program:) how far a place counts as lying from the level end of the fire, given how far it lies from it in mm
   const ENDS       = raw => `(smoothstep(${MASS.fronts[0].toFixed(2)}, ${MASS.fronts[1].toFixed(2)}, abs(turned[2].z)) > 0.0 ? (${raw}) / smoothstep(${MASS.fronts[0].toFixed(2)}, ${MASS.fronts[1].toFixed(2)}, abs(turned[2].z)) : 1.0e4)`;
   const LICKS      = { apart: 9.0, below: 0.45, most: 14, after: 2.0 };   // small licks under the chair's faces that look down, once the surface there has gone: how far
@@ -956,7 +959,8 @@ const Flames = (function () {
   })();
 
   // ---------- The hidden volume and the chair ----------
-  // The shape itself, made once as the page opens. Every place of it burns with the place of the frame that lies nearest to it.
+  // The shape itself, made once as the page opens. Every place of it burns with the place of the frame that lies nearest to it
+  // (evened out with its neighbours, see MASS).
   const hidden = Hidden.make();
   hidden.burns = new Float32Array(hidden.places.length / 3);             // the second each of its places catches, set at the tap
   hidden.low = 1e9; hidden.high = -1e9;                                  // its lowest and its highest place (mm): the feet, and the top of the walls
@@ -981,6 +985,24 @@ const Flames = (function () {
     }
     return near;
   })();
+  // the places next to each place of the shape (those it shares a triangle with), as one list: those of place v are of[from[v]] up to of[from[v + 1]]
+  hidden.next = (function () {
+    const N = hidden.places.length / 3, sets = Array.from({ length: N }, () => new Set()), o = hidden.order;
+    for (let i = 0; i < o.length; i += 3) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) if (a !== b) sets[o[i + a]].add(o[i + b]);
+    const from = new Uint32Array(N + 1); for (let v = 0; v < N; v++) from[v + 1] = from[v] + sets[v].size;
+    const of = new Uint16Array(from[N]); for (let v = 0, k = 0; v < N; v++) for (const n of sets[v]) of[k++] = n;
+    return { from, of };
+  })();
+  // the moments at which its places catch, evened out at the tap (see MASS)
+  function evenOut() {
+    const N = hidden.burns.length, { from, of } = hidden.next, was = hidden.burns.slice(), most = MASS.evens[1]; let now = hidden.burns, to = new Float32Array(N);
+    for (let pass = 0; pass < MASS.evens[0]; pass++) {
+      for (let v = 0; v < N; v++) { let sum = now[v]; for (let k = from[v]; k < from[v + 1]; k++) sum += now[of[k]];
+        to[v] = Math.max(was[v] - most, Math.min(was[v] + most, sum / (from[v + 1] - from[v] + 1))); }
+      const other = now; now = to; to = other;
+    }
+    if (now !== hidden.burns) hidden.burns.set(now);
+  }
 
   // ---------- The order of burning ----------
   // Worked out once, at the tap. The chair catches at its lowest place toward the viewer, as it is held at that moment. From there the
@@ -1674,6 +1696,7 @@ const Flames = (function () {
     made.burns = order.burns; when = order.when; allGone = order.last; pace = order.pace;
     inOrder();
     for (let i = 0; i < hidden.burns.length; i++) hidden.burns[i] = when[hidden.near[i]];   // the hidden shape catches with the frame
+    evenOut();
     massInOrder();
     if (gl && !lost) {
       gl.bindBuffer(gl.ARRAY_BUFFER, parts.burns); gl.bufferSubData(gl.ARRAY_BUFFER, 0, made.burns);
