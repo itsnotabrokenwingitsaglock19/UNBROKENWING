@@ -592,13 +592,29 @@ const Flames = (function () {
 (function () {
   // ---------- Settings ----------
   const PAGE       = [1, 1, 1];          // the page while there is no room to show: plain white
-  // The two finishes, the frame's and the panels': the colour of the surface; the surface in full shade and what the light adds; the colour
-  // and strength of its satin sheen and how tightly it gathers; the light caught at the edge; how rough the fine grain is; how much the sheen
-  // glitters; and how strong the passing tint of heated steel is as it cools on its return from the fire.
+  // The four surfaces: the frame's fir, and on the panels the white paint, the bare paper of their backs and the chalk core at their
+  // thin edges. For each: its colour (the fir's is worked out place by place, see FIR); the surface in full shade and what the light
+  // adds; the colour and strength of its sheen and how tightly it gathers; the light caught at the edge; how rough the fine grain is.
+  // The fir is sawn and never sanded, so it has no sheen. The paint is thick satin house paint: it is kept light in its own shade (it
+  // never goes grey), and it is not quite flat ("uneven": how much its lightness wanders, how far its surface tips, over about 8 mm).
   const FINISHES   = [
-    { shell: [0.80, 0.80, 0.805], shade: [0.40, 0.50], sheen: [0.30, 0.30, 0.30], tight: 5.5, rim: [0.03, 0.03, 0.03], rough: 1.0, glitter: 0.7, tint: 0.30 },   // the frame: soft silver
-    { shell: [0.98, 0.79, 0.08],  shade: [0.62, 0.38], sheen: [0.12, 0.26, 0.22], tight: 6.0, rim: [0.03, 0.03, 0.01], rough: 0.9, glitter: 0.7, tint: 0.0 }     // the panels: yellow
+    { shell: [0.902, 0.753, 0.561], shade: [0.64, 0.38],   sheen: [0.0, 0.0, 0.0],    tight: 5.0, rim: [0.0, 0.0, 0.0],    rough: 0.7 },   // the frame: unfinished Douglas fir
+    { shell: [0.992, 0.992, 0.984], shade: [0.955, 0.045], sheen: [0.05, 0.05, 0.05], tight: 5.0, rim: [0.0, 0.0, 0.0],    rough: 0.45 },  // the panels' fronts: satin white paint
+    { shell: [0.690, 0.620, 0.510], shade: [0.70, 0.32],   sheen: [0.0, 0.0, 0.0],    tight: 5.0, rim: [0.0, 0.0, 0.0],    rough: 0.6 },   // the panels' backs: bare paper
+    { shell: [0.925, 0.918, 0.894], shade: [0.82, 0.19],   sheen: [0.0, 0.0, 0.0],    tight: 5.0, rim: [0.0, 0.0, 0.0],    rough: 0.9 }    // the panels' thin edges: the chalk core
   ];
+  const PAINT      = { uneven: [0.012, 0.04] };
+  // The fir. Every piece of the frame is its own piece of wood: 12 legs, 8 wall lengths and 6 lengths at the seat line run through,
+  // and the short bars are cut between them; the bars of one row are cut one after another from a single length, so a bar's grain picks
+  // up in the next bar of its row (here and there not quite: "slips" says how many of the bars, and by how many mm at most). The wood
+  // is drawn as a solid: growth rings round a heart line that runs beside the piece, so a side shows lines and a cut end shows arcs.
+  // Colours of the light wood and of the dark lines; how wide a ring is (mm at the chair's real size, from..to: three times true, so
+  // that it reads at this size), how far the heart line lies from the piece (mm, from..to), how far aside of the piece's diagonal at most (so that no side lies flat on a ring
+  // and shows as one stain), and how much it slopes along it; how far
+  // pieces differ in lightness (from..to), in the darkness of their lines (from..to) and toward red (from..to); how much darker a cut
+  // end is; and the knots: how many of the pieces have one, and how large (mm, from..to).
+  const FIR        = { light: [0.902, 0.753, 0.561], dark: [0.702, 0.443, 0.259], ring: [8.5, 14.5], heart: [38, 100, 1.1], slopes: [0.09, 0.07], tone: [0.955, 1.04], lines: [0.7, 1.05], red: [-0.8, 1.0],
+                       end: 0.84, slips: [0.35, 45], knots: [0.15, 3.0, 4.5] };
   // The room: the camera facing away shows it behind the chair. The chair dims with the room: how far it follows the room's light
   // (0 not at all, 1 wholly), and the room's light from which it is at its full brightness.
   const ROOM_LIGHT = [0.5, 0.42];
@@ -782,7 +798,7 @@ const Flames = (function () {
       }
       first[i + 1] = to.length;
     }
-    return { corners: new Float32Array(corners), of: Int32Array.from(of), order, tris, areas, at, round, first, to: Int32Array.from(to), long: Float32Array.from(long),
+    return { middle, corners: new Float32Array(corners), of: Int32Array.from(of), order, tris, areas, at, round, first, to: Int32Array.from(to), long: Float32Array.from(long),
       outline, size, grain: grainPicture(), burns: new Float32Array(of.length) };   // kept, so the drawing can be set up again if the device drops it
   })();
 
@@ -1086,7 +1102,79 @@ const Flames = (function () {
 
   // ---------- Drawing ----------
   const three = v => 'vec3(' + v.map(x => x.toFixed(4)).join(', ') + ')';
-  const both = (name, kind, value) => 'const ' + kind + ' ' + name + '[2] = ' + kind + '[2](' + FINISHES.map(value).join(', ') + ');';
+  const both = (name, kind, value) => 'const ' + kind + ' ' + name + '[4] = ' + kind + '[4](' + FINISHES.map(value).join(', ') + ');';
+  // (in a point program:) which surface a place of the panels shows, and the fir at a place of the frame. Places are in mm at the chair's
+  // real size, measured as its numbers are (up from the floor); "looks" is the way the flat face there looks.
+  const SURFACES = `
+    // the panels are one closed shape: the seat and three walls. Which surface a place of it shows is told from where it lies (a narrow
+    // triangle's facing cannot be trusted): 3 the chalk core at the thin edges (the tops of the walls, and the leaning front edges of the
+    // side walls and of the seat), 2 the bare paper of the backs (under the seat, the outer sides of the walls), and all else is 1, the
+    // white paint: the seat's top, the walls' sides toward the sitting space, and the inside of the hole
+    int panelShows(vec3 P) {
+      float leans = ${Math.sin(16 * Math.PI / 180).toFixed(5)} * P.y + ${Math.cos(16 * Math.PI / 180).toFixed(5)} * P.z;   // how far along the way the back wall faces
+      if (P.y < 468.4 && length(vec2(P.x, P.z - 77.52)) < 23.5) return 1;
+      if (P.y > 879.5 || leans > 378.5) return 3;
+      if (P.y < 453.1 || abs(P.x) > 215.5 || leans < 13.2) return 2;
+      return 1;
+    }
+    // the frame. Its lines stand 152.4 mm apart across and 190.5 mm apart from back to front; a leaning piece is stood upright first.
+    vec3 fir(vec3 P, vec3 looks, sampler2D chances) {
+      float x = P.x, y = P.y, z = P.z;
+      float upright = y < 427.27 ? z - ${(0.28674).toFixed(5)} * y : y <= 452.69 ? z - 122.519 : z - 122.519 + ${(0.28674).toFixed(5)} * (y - 452.681);
+      float xi = clamp(floor((x + 304.8) / 152.4), 0.0, 3.0), dx = x - (-228.6 + 152.4 * xi);
+      float ri = clamp(floor((upright + 347.01) / 190.5), 0.0, 2.0), dz = upright - (-251.76 + 190.5 * ri);
+      bool onX = abs(dx) <= 12.75, onZ = abs(dz) <= 12.75;
+      float gi = clamp(floor((x + 228.6) / 152.4), 0.0, 2.0), gj = clamp(floor((upright + 251.76) / 190.5), 0.0, 1.0);
+      float id, u, v, w, bar = -1.0; vec3 along;                              // which piece, the place in it (along, across, into), which bar of its row
+      if (y < 427.27) {                                                      // below the seat line: the legs, and two levels of bars between them
+        float level = y < 213.0 ? 0.0 : 1.0, mid = y < 213.0 ? 142.44 : 284.86;
+        if (onX && onZ) { id = 1.0 + xi + 4.0 * ri; u = y; v = dx; w = dz; along = vec3(0.0, 1.0, 0.0); }
+        else if (onZ) { id = 20.0 + level * 3.0 + ri; u = x + 228.6 - gi * 25.4; v = y - mid; w = dz; bar = gi; along = vec3(1.0, 0.0, 0.0); }
+        else { id = 40.0 + level * 4.0 + xi; u = upright + 251.76 - gj * 25.4; v = y - mid; w = dx; bar = gj; along = vec3(0.0, 0.0, 1.0); }
+      } else if (y <= 452.69) {                                              // the seat line: two side lengths run through, the front and the back length lie
+        v = y - 439.981;                                                     // between them, two more run from back to front inside, two bars across the middle
+        if (onX && (xi < 0.5 || xi > 2.5)) { id = 60.0 + xi; u = upright + 264.46; w = dx; along = vec3(0.0, 0.0, 1.0); }
+        else if (onZ && (ri < 0.5 || ri > 1.5)) { id = 64.0 + ri; u = x + 228.6; w = dz; along = vec3(1.0, 0.0, 0.0); }
+        else if (onX) { id = 60.0 + xi; u = upright + 264.46; w = dx; along = vec3(0.0, 0.0, 1.0); }
+        else { id = 68.0; u = x + 228.6 - gi * 25.4; w = dz; bar = gi; along = vec3(1.0, 0.0, 0.0); }
+      } else {                                                               // the walls: eight lengths, and three levels of bars between them
+        float level = y < 666.0 ? 0.0 : y < 802.0 ? 1.0 : 2.0, mid = level < 0.5 ? 595.101 : level < 1.5 ? 737.521 : 867.262;
+        if (onX && onZ) { id = 70.0 + xi + 4.0 * ri; u = y - 452.681; v = dx; w = dz; along = vec3(0.0, 1.0, 0.0); }
+        else if (onZ) { id = 90.0 + level * 3.0 + ri; u = x + 228.6 - gi * 25.4; v = y - mid; w = dz; bar = gi; along = vec3(1.0, 0.0, 0.0); }
+        else { id = 110.0 + level * 4.0 + xi; u = upright + 251.76 - gj * 25.4; v = y - mid; w = dx; bar = gj; along = vec3(0.0, 0.0, 1.0); }
+      }
+      // the piece of wood this is: its own chance values, taken from the square of chance values (the same on every device)
+      int piece = int(id + 0.5);
+      vec4 its = texelFetch(chances, ivec2(piece, 5), 0), more = texelFetch(chances, ivec2(piece, 37), 0), also = texelFetch(chances, ivec2(piece, 71), 0);
+      // here and there a bar was not cut straight after the one before it: its grain has slipped along
+      if (bar >= 0.0) { vec4 cut = texelFetch(chances, ivec2(piece, 100 + int(bar + 0.5)), 0); if (cut.r < ${FIR.slips[0].toFixed(2)}) u += 8.0 + ${(FIR.slips[1] - 8).toFixed(1)} * cut.g; }
+      float ring = mix(${FIR.ring[0].toFixed(1)}, ${FIR.ring[1].toFixed(1)}, its.r), off = mix(${FIR.heart[0].toFixed(1)}, ${FIR.heart[1].toFixed(1)}, its.a);
+      vec2 toward = vec2(its.g < 0.5 ? 1.0 : -1.0, fract(its.g * 2.0) < 0.5 ? 1.0 : -1.0);     // toward one of the piece's four long edges, and a little aside
+      vec2 heart = off * normalize(toward + ${FIR.heart[2].toFixed(2)} * (its.b - 0.5) * vec2(-toward.y, toward.x)), slopes = vec2((more.r - 0.5) * ${FIR.slopes[0].toFixed(3)}, (more.g - 0.5) * ${FIR.slopes[1].toFixed(3)});
+      float seed = 60.0 * more.b;
+      // slow waves stand for the wood's unevenness (they are light to work out, and the same on every device)
+      float wave = sin(u * 0.019 + seed * 6.3);
+      float R = length(vec2(v, w) - heart - slopes * u) + 1.75 * (wave + sin(u * 0.0083 + v * 0.05 + seed * 2.9));   // how far from the heart line, a little uneven
+      float count = R / ring + 0.45 * sin(R * 0.41 + seed * 5.0);              // rings are not all as wide
+      // a knot: a branch that ran through the piece, across it; the rings bend round it
+      float knot = 0.0, edge = 0.0;
+      if (also.b < ${FIR.knots[0].toFixed(2)}) {
+        vec4 where = texelFetch(chances, ivec2(piece, 93), 0);
+        float size = mix(${FIR.knots[1].toFixed(1)}, ${FIR.knots[2].toFixed(1)}, where.r), side = where.g < 0.5 ? v : w;
+        float d = length(vec2((u - mix(60.0, 330.0, where.b)) / (1.5 * size), (side - (where.a - 0.5) * 14.0) / size)), near = exp(-d * d * 0.5);
+        count = mix(count, d * size * 1.6 / ring + 3.3, near);
+        knot = 1.0 - smoothstep(0.45, 1.05, d); edge = 1.0 - smoothstep(0.0, 0.3, abs(d - 1.0));
+      }
+      float f = count, g = fract(f);
+      float line = smoothstep(0.46, 0.88, g) * (1.0 - smoothstep(0.94, 1.0, g)); line *= sqrt(line);
+      line = mix(line, 0.27, smoothstep(0.3, 0.8, fwidth(f)));               // lines finer than the picture's points fade into their middle tone: they do not flicker
+      vec3 c = mix(${three(FIR.light)}, ${three(FIR.dark)}, line * 0.88 * mix(${FIR.lines[0].toFixed(2)}, ${FIR.lines[1].toFixed(2)}, also.r));
+      float red = mix(${FIR.red[0].toFixed(2)}, ${FIR.red[1].toFixed(2)}, also.g);
+      c *= vec3(1.0 + 0.02 * red, 1.0 - 0.025 * red, 1.0 - 0.05 * red) * (1.0 + 0.04 * wave) * mix(${FIR.tone[0].toFixed(3)}, ${FIR.tone[1].toFixed(3)}, more.a);
+      c = mix(c, vec3(0.408, 0.235, 0.125), edge * 0.2);
+      c = mix(c, mix(vec3(0.478, 0.282, 0.157), vec3(0.361, 0.204, 0.110), also.a * 0.7 + line * 0.3), knot * 0.85);
+      return c * mix(1.0, ${FIR.end.toFixed(2)}, smoothstep(0.6, 0.9, abs(dot(looks, along))));   // a cut end is darker
+    }`;
   // how the fire in the chair's place breathes, worked out at a corner from where it lies (see BREATH)
   const WAVES = `const vec3 ACROSS[3] = vec3[3](vec3(0.708, 0.625, 0.250), vec3(-0.389, 0.713, 0.583), vec3(0.337, -0.421, 0.842));   // the way each wave lies
     const vec3 SHIFTS[3] = vec3[3](vec3(0.050, -0.030, 0.060), vec3(0.020, 0.060, -0.050), vec3(-0.060, 0.040, 0.030));  // how its swing is put off from place to place`;
@@ -1127,7 +1215,8 @@ const Flames = (function () {
     out vec4 colour;
     ${both('shell', 'vec3', f => three(f.shell))} ${both('sheenOf', 'vec3', f => three(f.sheen))} ${both('rimOf', 'vec3', f => three(f.rim))}
     ${both('shade', 'vec2', f => 'vec2(' + f.shade[0].toFixed(3) + ', ' + f.shade[1].toFixed(3) + ')')}
-    ${both('tight', 'float', f => f.tight.toFixed(3))} ${both('rough', 'float', f => f.rough.toFixed(3))} ${both('glitter', 'float', f => f.glitter.toFixed(3))} ${both('steely', 'float', f => f.tint.toFixed(3))}
+    ${both('tight', 'float', f => f.tight.toFixed(3))} ${both('rough', 'float', f => f.rough.toFixed(3))}
+    ${SURFACES}
     // How light the chair stands: with no room behind it, fully; with a room, it dims as the room dims. It takes
     // nothing else from the room: no colour, no picture.
     float under(sampler2D picture, float there) {
@@ -1159,14 +1248,24 @@ const Flames = (function () {
       float crawl = smoothstep(-1.2, 1.2, sin(own.x * 2.1 + clock * 1.3) + sin(own.y * 1.7 - clock * 0.9) + sin(own.z * 2.3 + clock * 1.1));
       vec3 lamp = normalize(lampAt), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
       vec3 glowing = vec3(1.0, 0.60, 0.26) * fireLight * (0.85 + 0.15 * sin(clock * 9.0 + seen.x));     // the fire's own light
-      vec3 nw = turned * normalize(flat_ + ${GRAIN[1].toFixed(3)} * 0.92 * rough[which] * (g.rgb - 0.5));
+      // what shows here: the frame's fir (0), or on the panels the paint (1), the bare paper (2) or the chalk core (3)
+      vec3 real = own * ${SMALLER.toFixed(1)} + ${three(made.middle)};
+      int shows = which == 0 ? 0 : panelShows(real);
+      vec3 shell_ = shows == 0 ? fir(real, flat_, grain) : shell[shows], tips = vec3(0.0);
+      if (shows == 1) {                                                      // thick paint is not quite flat
+        vec4 wanders = textureLod(grain, vec2(real.x + real.y * 0.7, real.z + real.y * 0.3) * 0.12 / 128.0, 0.0);
+        shell_ *= 1.0 - ${PAINT.uneven[0].toFixed(3)} * wanders.r; tips = ${PAINT.uneven[1].toFixed(3)} * (wanders.gba - 0.5);
+      }
+      vec3 nw = turned * normalize(flat_ + tips + ${GRAIN[1].toFixed(3)} * 0.92 * rough[shows] * (g.rgb - 0.5));
       float lit = pow(clamp(dot(nw, lamp) * 0.5 + 0.5, 0.0, 1.0), 1.25);            // soft, wrapped light: no hard shadow edge
-      float sheen = pow(clamp(dot(reflect(ray, nw), lamp) * 0.5 + 0.5, 0.0, 1.0), tight[which]);   // broad satin sheen: no lamp shape
+      float sheen = pow(clamp(dot(reflect(ray, nw), lamp) * 0.5 + 0.5, 0.0, 1.0), tight[shows]);   // broad satin sheen: no lamp shape
       float rim = pow(1.0 - clamp(-dot(ray, nw), 0.0, 1.0), 3.0);
-      float tone = (shade[which].x + shade[which].y * lit) * (1.0 + 0.02 * (g.g - 0.5));
+      float tone = (shade[shows].x + shade[shows].y * lit) * (1.0 + 0.02 * (g.g - 0.5));
       vec3 tint = mix(${three(WARM)}, ${three(COOL)}, lit);
-      vec3 c = clamp(shell[which] * tint * tone + sheenOf[which] * sheen * (0.85 + glitter[which] * (g.a - 0.5)) + rimOf[which] * rim, 0.0, 1.0) * lightOn;
-      c += shell[which] * glowing * exp(-ahead / ${EDGE.light.toFixed(2)}) * 0.75;
+      vec3 c = clamp(shell_ * tint * tone + sheenOf[shows] * sheen + rimOf[shows] * rim, 0.0, 1.0);
+      if (shows == 1) c = min(c, shell[1]);                                  // the paint at its lightest is its own white, never the page's
+      c *= lightOn;
+      c += shell_ * glowing * exp(-ahead / ${EDGE.light.toFixed(2)}) * 0.75;
       float lump = smoothstep(-1.3, 1.3, sin(own.x * 0.9 + 1.3) + sin(own.y * 0.8) + sin(own.z * 1.1 + 0.7));
       if (back < 0.0) {
         // ahead of the edge the surface is scorched, in a band of uneven width with a broken margin
@@ -1177,12 +1276,10 @@ const Flames = (function () {
         c = mix(c, ember, 1.0 - smoothstep(glows * 0.55, glows, ahead));
       } else {
         // called back, the surface returns white hot and cools, some places sooner than others: through yellow, orange and dull red,
-        // then (on the frame) a passing tint of heated steel (blue, then straw), then the finish it had
+        // to the surface it had
         float slow = 0.5 + (sin(own.x * 0.31 + 1.3) + sin(own.y * 0.27) + sin(own.z * 0.36 + 0.7)) / 6.0 + (g.g - 0.5) * 0.25;
         float cooled = -until / (${RETURN.cools.toFixed(2)} * (${(1 - RETURN.uneven).toFixed(2)} + ${(2 * RETURN.uneven).toFixed(2)} * slow));   // 0 as it returns, 1 as its glow has gone
-        float heat = clamp(1.0 - cooled, 0.0, 1.0), passing = (cooled - 0.80) / 0.65;
-        vec3 steel = mix(vec3(0.66, 0.74, 1.0), vec3(1.0, 0.88, 0.62), smoothstep(0.20, 0.60, passing + (g.g - 0.5) * 0.2));
-        c *= mix(vec3(1.0), steel, steely[which] * smoothstep(0.0, 0.30, passing) * (1.0 - smoothstep(0.55, 1.0, passing)));
+        float heat = clamp(1.0 - cooled, 0.0, 1.0);
         vec3 hot = mix(vec3(0.34, 0.03, 0.01), vec3(0.86, 0.17, 0.03), smoothstep(0.0, 0.30, heat));
         hot = mix(hot, vec3(1.0, 0.50, 0.10), smoothstep(0.28, 0.58, heat));
         hot = mix(hot, vec3(1.0, 0.82, 0.42), smoothstep(0.55, 0.84, heat));
