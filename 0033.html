@@ -180,24 +180,27 @@ const Turning = (function () {
   const ORB_SCALE  = 1.332;              // how many times the series egg (0019) the orb is, at its printing size
   const BAR        = [38.1, 57.15, 44.45];   // the bar: how wide, how long (along the orb), how deep
   const BAR_ROUND  = [1.5, 8.0];         // how round its edges are: as a crisp brick, and as the soap of the drawing (a soft pebble is as round as it can be)
-  const BAR_SIZES  = [0.5, 1.1];         // the ends of the bar's size slider (1 is the bar of the drawing)
+  const SIZES      = [40, 110];          // the ends of the two size sliders, the orb's and the bar's (in hundredths of the drawing's)
+  const BAR_ENDS   = [[10, 60], [15, 80], [10, 60]];   // the ends of the sliders of the bar's three measures (mm)
   // The form the piece opens in. Each line is a slider of the hidden panel; "at" is where the bar's middle is (mm from the orb's
   // middle: right, up, toward the viewer, as the orb is first seen), "view" the pose the orb is first seen in (degrees).
   const OPENS = {
     orb: 50,                             // the orb's shape: 0 an even oval, 50 the egg of the drawing, 100 more pointed and lopsided
+    orbSize: 100,                        // the orb's size, in hundredths of the drawing's; the bar keeps its own
     bar: 50,                             // the bar's shape: 0 a crisp brick, 50 the soap of the drawing, 100 a soft pebble
-    size: 100,                           // the bar's size, in hundredths of the drawing's
+    barSize: 100,                        // the bar's size, in hundredths: its three measures below are multiplied by it; the orb keeps its own
+    measures: BAR.slice(),               // the bar's three measures (mm): how wide, how long (along the orb), how deep
     leans: [14.1, 14.1],                 // how far the bar's top leans toward the viewer, and to the right (degrees): together the drawing's 20
     tight: 50,                           // the skin: 0 slack (it clings to the two forms), 100 drum-tight (it runs far and flat)
     weight: 50,                          // the skin's weight: 0 it is where it belongs at once, 100 it takes its time
-    push: 5.6,                           // the deepest the bar may push the skin out (mm at printing size)
+    push: 20,                            // the deepest the bar may push the skin out (mm at printing size); the drawing's own pose pushes 5.5
     finish: 'silver',
     at: [0, -3.73, 0],
     view: [10, 24, -4]
   };
-  const ON_SCREEN  = 55;                 // how long the orb is on a phone's screen, in mm (as the series egg)
-  const ROOM       = 8;                  // room kept round it for what the bar pushes out (mm on the screen)
-  const PACE       = [3.0, 0.4];         // a finger beside the object draws the bar toward it at this pace (mm a second), reached after this many seconds
+  const ON_SCREEN  = 42;                 // how long the drawing's orb is on a phone's screen, in mm (the series egg is 55): smaller, so a far pull of the bar stays on the screen
+  const ROOM       = 8;                  // room kept round it at the least (mm on the screen), should the screen be small
+  const PACE       = [6.0, 0.4];         // a finger beside the object draws the bar toward it at this pace (mm a second), reached after this many seconds
   const REACH      = [1.5, 25];          // how far the skin runs on from where the bar holds it up, slack and drum-tight (mm)
   const WEIGHT_S   = 1.5;                // at the far end of its slider, the skin closes two thirds of the way to its place in this many seconds
   const SKIN_HOLD  = 1.5;                // working numbers of the skin (see "the form"): how the reach is counted,
@@ -346,8 +349,8 @@ const Turning = (function () {
       for (let i = 0; i < N; i++) { const q = i * 3, l = Math.hypot(sum[q], sum[q + 1], sum[q + 2]) || 1, o = i * toStep + toFrom; to[o] = sum[q] / l; to[o + 1] = sum[q + 1] / l; to[o + 2] = sum[q + 2] / l; }
     }
 
-    // --- the orb: from an even oval (0), through the egg of the drawing (0.5), to more pointed and lopsided (1) ---
-    function orb(shape) {
+    // --- the orb: from an even oval (0), through the egg of the drawing (0.5), to more pointed and lopsided (1); size: how many times the drawing's ---
+    function orb(shape, size) {
       const egg = shape <= 0.5 ? ORB[2] * shape / 0.5 : ORB[2] + (ORB_MORE[0] - ORB[2]) * (shape - 0.5) / 0.5, lop = Math.max(0, (shape - 0.5) / 0.5);
       const smooth = new Float64Array(N * 3);
       for (let i = 0; i < N; i++) {
@@ -355,7 +358,7 @@ const Turning = (function () {
         let r = WIDE / 2 * LONG / Math.sqrt(LONG * LONG + 8 * egg * y + 4 * egg * egg);
         r *= 1 + lop * ORB_MORE[1] * Math.cos(Math.atan2(uz, ux) - ORB_MORE[2]) * Math.sin(Math.PI * t);      // one flank fuller
         const lean = lop * ORB_MORE[3] * t * t;                                                               // the pointed end leaning aside
-        smooth[3 * i] = r * ux + lean * Math.cos(ORB_MORE[4]); smooth[3 * i + 1] = y; smooth[3 * i + 2] = r * uz + lean * Math.sin(ORB_MORE[4]);
+        smooth[3 * i] = (r * ux + lean * Math.cos(ORB_MORE[4])) * size; smooth[3 * i + 1] = y * size; smooth[3 * i + 2] = (r * uz + lean * Math.sin(ORB_MORE[4])) * size;
       }
       facings(smooth, 3, out, 3, 0);
       // how far along the outline each corner lies, from the lower tip (0) to the upper (1): the shell's pictures are laid by it
@@ -377,13 +380,14 @@ const Turning = (function () {
 
     // --- the bar: a box with rounded edges, from a crisp brick (0), through the soap of the drawing (0.5), to a soft pebble (1) ---
     // place: its middle, in the orb's own frame. leans: how far its top leans toward the viewer and to the right (degrees), as the orb is first seen.
-    function setBar(shape, size, leans, place) {
-      const half = BAR.map(v => v / 2 * size), least = Math.min(half[0], half[1], half[2]);
-      const round = Math.min(least, size * (shape <= 0.5 ? BAR_ROUND[0] + (BAR_ROUND[1] - BAR_ROUND[0]) * shape / 0.5 : BAR_ROUND[1] + (BAR[0] / 2 - BAR_ROUND[1]) * (shape - 0.5) / 0.5));
+    // measures: how wide, how long, how deep (mm), each multiplied by size. A soft pebble is as round as its least measure lets it be.
+    function setBar(shape, size, leans, place, measures) {
+      const half = measures.map(v => v / 2 * size), least = Math.min(half[0], half[1], half[2]), soap = size * BAR_ROUND[1];
+      const round = Math.min(least, shape <= 0.5 ? size * (BAR_ROUND[0] + (BAR_ROUND[1] - BAR_ROUND[0]) * shape / 0.5) : soap + Math.max(0, least - soap) * (shape - 0.5) / 0.5);
       const angle = Math.hypot(leans[0], leans[1]) * Math.PI / 180, dx = angle ? leans[1] / Math.hypot(leans[0], leans[1]) : 0, dz = angle ? leans[0] / Math.hypot(leans[0], leans[1]) : 0;
       const ax = dz, az = -dx, c = Math.cos(angle), s = Math.sin(angle), k = 1 - c;      // turned about the level line across the way it leans
       const turn = [c + ax * ax * k, -az * s, ax * az * k,   az * s, c, -ax * s,   az * ax * k, ax * s, c + az * az * k];   // rows: the bar's own directions into the orb's frame
-      bar = { inner: [half[0] - round, half[1] - round, half[2] - round], round, turn, place: place.slice(), shape, size, leans: leans.slice() };
+      bar = { inner: [half[0] - round, half[1] - round, half[2] - round], round, turn, place: place.slice() };
       [t0, t1, t2, t3, t4, t5, t6, t7, t8] = turn; [bx, by, bz] = place; [ix, iy, iz] = bar.inner; rd = round;
     }
     // how far a place (in the orb's frame) is outside the bar; less than nothing inside it
@@ -397,21 +401,35 @@ const Turning = (function () {
       if (qx < 0) qx = 0; if (qy < 0) qy = 0; if (qz < 0) qz = 0;
       return Math.sqrt(qx * qx + qy * qy + qz * qz) - rd;
     }
-    // from a place inside the bar (by so much), how far along a direction until it is left. A step as long as the place is deep
-    // can never leave the bar, so such steps close in on its surface from inside; the last hair is then stepped over, and
-    // a hair more (CLEAR), so that no rounding of a corner's numbers can set it back inside.
+    // From a place in the bar (inside it by so much, or just at its surface), how far along a direction until the bar is left
+    // behind. A step as long as the place is deep can never leave the bar, so such steps close in on its surface from inside;
+    // the last hair is then stepped over, and a hair more (CLEAR), so that no rounding of a corner's numbers can set it back
+    // inside. Where that does not bring it out (the way has only just entered the bar, or runs a long way along one of its
+    // faces, where such steps are short), it strides on until it is outside and halves the last stride back.
     const CLEAR = 2e-5;
     function leaves(x, y, z, dx, dy, dz, inside) {
       let t = 0, o = inside, n = 0;
-      while (o < -0.002 && n++ < 40) { t -= o; o = outside(x + dx * t, y + dy * t, z + dz * t); }
-      n = 0; while (o < CLEAR && n++ < 40) { t += 0.002 - o; o = outside(x + dx * t, y + dy * t, z + dz * t); }
+      while (o < -0.002 && n++ < 12) { t -= o; o = outside(x + dx * t, y + dy * t, z + dz * t); }
+      n = 0; while (o < CLEAR && o >= -0.002 && n++ < 2) { t += 0.002 - o; o = outside(x + dx * t, y + dy * t, z + dz * t); }
+      if (o >= CLEAR) return t;
+      let lo = t, stride = 0.5;
+      for (;;) { t = lo + stride; o = outside(x + dx * t, y + dy * t, z + dz * t); if (o >= CLEAR || stride > 2000) break; lo = t; stride *= 2; }
+      while (t - lo > 0.001) { const m = (lo + t) / 2; if (outside(x + dx * m, y + dy * m, z + dz * m) < CLEAR) lo = m; else t = m; }
       return t;
     }
-    // the height the bar asks of every corner of the orb; says the deepest push
+    // The height the bar asks of every corner of the orb: as far out along the orb's facing as the bar reaches there. A corner
+    // inside the bar is lifted out of it. A corner outside it is asked too where the way out from it passes through the bar (the
+    // bar pulled far out of the orb hangs over the orb's surface): steps as long as the bar is far close in on it, and the way
+    // has missed the bar as soon as the bar gets no nearer. Says the deepest push.
     function asked() {
       deepest = 0; deepestAt = -1;
-      for (let i = 0; i < N; i++) { const q = 3 * i, x = rest[q], y = rest[q + 1], z = rest[q + 2], o = outside(x, y, z);
-        if (o < CLEAR) { const h = leaves(x, y, z, out[q], out[q + 1], out[q + 2], o); needs[i] = h; if (h > deepest) { deepest = h; deepestAt = i; } } else needs[i] = 0; }
+      for (let i = 0; i < N; i++) { const q = 3 * i, x = rest[q], y = rest[q + 1], z = rest[q + 2], dx = out[q], dy = out[q + 1], dz = out[q + 2]; let o = outside(x, y, z), h = 0;
+        if (o < CLEAR) h = leaves(x, y, z, dx, dy, dz, o);
+        else { let t = 0, n = 0;
+          while (n++ < 60) { t += o > 0.0005 ? o : 0.0005; const now = outside(x + dx * t, y + dy * t, z + dz * t);
+            if (now < CLEAR) { h = t + leaves(x + dx * t, y + dy * t, z + dz * t, dx, dy, dz, now); break; }
+            if (now >= o) break; o = now; } }
+        needs[i] = h; if (h > deepest) { deepest = h; deepestAt = i; } }
       return deepest;
     }
 
@@ -437,7 +455,7 @@ const Turning = (function () {
       for (let i = 0; i < N; i++) {
         let h = height[i] + (wants[i] - height[i]) * share; if (h < needs[i]) h = needs[i];
         const q = 3 * i;
-        if (h > 0 && needs[i] === 0) {     // a corner of the orb outside the bar, lifted: is it lifted into the bar?
+        if (h > 0 && needs[i] === 0) {     // a corner the bar asks nothing of, lifted by the skin: is it lifted into the bar? (a way out that only grazes the bar is not asked)
           const x = rest[q] + out[q] * h, y = rest[q + 1] + out[q + 1] * h, z = rest[q + 2] + out[q + 2] * h, o = outside(x, y, z);
           if (o < CLEAR) h += leaves(x, y, z, out[q], out[q + 1], out[q + 2], o);
         }
@@ -589,11 +607,13 @@ const Turning = (function () {
   const canvas = document.getElementById('egg');
   const asks = new URLSearchParams(location.search);
   // the form as it stands: the sliders' numbers, where the bar is, the finish
-  const numbers = { orb: OPENS.orb, bar: OPENS.bar, size: OPENS.size, front: OPENS.leans[0], right: OPENS.leans[1], tight: OPENS.tight, weight: OPENS.weight, push: OPENS.push };
+  const numbers = { orb: OPENS.orb, orbSize: OPENS.orbSize, bar: OPENS.bar, barSize: OPENS.barSize, wide: OPENS.measures[0], long: OPENS.measures[1], deep: OPENS.measures[2],
+    front: OPENS.leans[0], right: OPENS.leans[1], tight: OPENS.tight, weight: OPENS.weight, push: OPENS.push };
   let finish = OPENS.finish, place = OPENS.at.slice();
   const reach = () => REACH[0] * Math.pow(REACH[1] / REACH[0], numbers.tight / 100);
-  const giveBar = () => Form.setBar(numbers.bar / 100, numbers.size / 100, [numbers.front, numbers.right], place);
-  Form.orb(numbers.orb / 100); giveBar(); Form.asked(); Form.settle(reach()); Form.follow(1);
+  const giveBar = () => Form.setBar(numbers.bar / 100, numbers.barSize / 100, [numbers.front, numbers.right], place, [numbers.wide, numbers.long, numbers.deep]);
+  const giveOrb = () => Form.orb(numbers.orb / 100, numbers.orbSize / 100);
+  giveOrb(); giveBar(); Form.asked(); Form.settle(reach()); Form.follow(1);
   // the corners' lasting numbers, as the drawing wants them: where each lies at rest (in mm on the screen, for the grain), its facing at rest, its place on the pictures
   const scale = ON_SCREEN / ORB[0];
   function lasting() {
@@ -695,16 +715,16 @@ const Turning = (function () {
   // and round it the skin as far as it stands out near there.
   const coarse = 642;                     // the first corners of the ball: spread evenly, enough to ask how far the skin stands out near a place
   function onObject(x, y) {
-    const m = turning.matrix(), wx = (x - W / 2) / (perMm * close), wy = -(y - H / 2) / (perMm * close);
+    const m = turning.matrix(), big = numbers.orbSize / 100, wx = (x - W / 2) / (perMm * close) / big, wy = -(y - H / 2) / (perMm * close) / big;   // measured in the drawing's orb
     const egg = numbers.orb <= 50 ? ORB[2] * numbers.orb / 50 : ORB[2] + (ORB_MORE[0] - ORB[2]) * (numbers.orb - 50) / 50, lop = Math.max(0, (numbers.orb - 50) / 50);
-    for (let t = -44; t <= 44; t += 1) {
+    for (let t = -80; t <= 80; t += 1) {
       const px = m[0] * wx + m[3] * wy + m[6] * t, py = m[1] * wx + m[4] * wy + m[7] * t, pz = m[2] * wx + m[5] * wy + m[8] * t;
       const uy = py / (ORB[0] / 2), up = (Math.max(-1, Math.min(1, uy)) + 1) / 2, lean = lop * ORB_MORE[3] * up * up, lx = px - lean * Math.cos(ORB_MORE[4]), lz = pz - lean * Math.sin(ORB_MORE[4]);
       const r = ORB[1] / 2 * ORB[0] / Math.sqrt(ORB[0] * ORB[0] + 8 * egg * py + 4 * egg * egg) * (1 + lop * ORB_MORE[1] * Math.cos(Math.atan2(lz, lx) - ORB_MORE[2]) * Math.sin(Math.PI * up));
-      const ux = lx / r, uz = lz / r, far = Math.hypot(ux, uy, uz); if (far < 1) return true; if (far > 1.5) continue;
+      const ux = lx / r, uz = lz / r, far = Math.hypot(ux, uy, uz); if (far < 1) return true; if (far > 2.6) continue;
       let best = -2, near = 0;
       for (let i = 0; i < coarse; i++) { const d = (Form.ball[3 * i] * ux + Form.ball[3 * i + 1] * uy + Form.ball[3 * i + 2] * uz) / far; if (d > best) { best = d; near = i; } }
-      if (Math.hypot(px, py, pz) * (1 - 1 / far) < Form.height[near] + 1.2) return true;
+      if (Math.hypot(px, py, pz) * (1 - 1 / far) * big < Form.height[near] + 1.2) return true;
     }
     return false;
   }
@@ -760,7 +780,7 @@ const Turning = (function () {
 
   // ---------- Turning by hand ----------
   // The viewer turns the object any way round; it never moves by itself.
-  const turning = Turning.start(canvas, { radius: () => ORB[1] / 2 * perMm * close });
+  const turning = Turning.start(canvas, { radius: () => ORB[1] / 2 * numbers.orbSize / 100 * perMm * close });
   const pose = view => { const d = Math.PI / 180, about = Turning.about, times = Turning.times;
     return times(about([0, 0, view[2] * d]), times(about([view[0] * d, 0, 0]), about([0, view[1] * d, 0]))); };
   turning.set(pose(OPENS.view));
@@ -769,12 +789,16 @@ const Turning = (function () {
   // With ?sliders in the address: the sliders of the form, a switch between the two finishes, and the numbers as one line
   // that can be copied. A row: the name shown, which number it moves, from, to, in steps of.
   const ROWS = [
-    ['Orb shape', 'orb', 0, 100, 1], ['Bar shape', 'bar', 0, 100, 1], ['Bar size', 'size', BAR_SIZES[0] * 100, BAR_SIZES[1] * 100, 1],
+    ['Orb shape', 'orb', 0, 100, 1], ['Orb size', 'orbSize', SIZES[0], SIZES[1], 1],
+    ['Bar shape', 'bar', 0, 100, 1], ['Bar size', 'barSize', SIZES[0], SIZES[1], 1],
+    ['Bar width', 'wide', BAR_ENDS[0][0], BAR_ENDS[0][1], 1], ['Bar length', 'long', BAR_ENDS[1][0], BAR_ENDS[1][1], 1], ['Bar depth', 'deep', BAR_ENDS[2][0], BAR_ENDS[2][1], 1],
     ['Lean to front', 'front', -45, 45, 1], ['Lean to right', 'right', -45, 45, 1],
-    ['Skin tightness', 'tight', 0, 100, 1], ['Skin weight', 'weight', 0, 100, 1], ['Deepest push', 'push', 0, 10, 0.1]
+    ['Skin tightness', 'tight', 0, 100, 1], ['Skin weight', 'weight', 0, 100, 1], ['Deepest push', 'push', 0, 25, 0.1]
   ];
   // the form in words that can be pasted anywhere
-  const written = () => document.title + ': orb ' + numbers.orb + ', bar ' + numbers.bar + ', size ' + numbers.size + ', lean ' + numbers.front + ' ' + numbers.right + ', tight ' + numbers.tight
+  const short = v => String(+v.toFixed(2));
+  const written = () => document.title + ': orb ' + numbers.orb + ' size ' + numbers.orbSize + ', bar ' + numbers.bar + ' size ' + numbers.barSize + ' measures ' + short(numbers.wide) + ' ' + short(numbers.long) + ' ' + short(numbers.deep)
+    + ', lean ' + short(numbers.front) + ' ' + short(numbers.right) + ', tight ' + numbers.tight
     + ', weight ' + numbers.weight + ', push ' + numbers.push.toFixed(1) + ', finish ' + finish + ', at ' + place.map(v => v.toFixed(2)).join(' ')
     + ', view ' + Turning.asFour(turning.matrix()).map(v => v.toFixed(3)).join(' ');
   // one number of the form read, or changed
@@ -782,7 +806,7 @@ const Turning = (function () {
     if (to === undefined) return numbers[key];
     if (numbers[key] === to) return to;
     numbers[key] = to;
-    if (key === 'orb') { Form.orb(to / 100); giveBar(); Form.asked(); hand(true); }
+    if (key === 'orb' || key === 'orbSize') { giveOrb(); giveBar(); Form.asked(); hand(true); }
     else if (key !== 'tight' && key !== 'weight' && key !== 'push') { giveBar(); Form.asked(); }
     if (key !== 'weight' && key !== 'push') skinStale = true;
     return to;
@@ -796,12 +820,12 @@ const Turning = (function () {
         user-select: none; -webkit-user-select: none; touch-action: none; }
       .sliders-head { display: flex; align-items: center; gap: 8px; height: 34px; }
       .sliders-press { padding: 7px 10px; border: 1px solid rgba(255, 255, 255, 0.32); border-radius: 6px; background: rgba(18, 20, 24, 0.4); cursor: pointer; }
-      .sliders-row { display: flex; align-items: center; height: 28px; }
+      .sliders-row { display: flex; align-items: center; height: 26px; }
       .sliders-name { flex: none; width: 104px; }
       .sliders-number { flex: none; width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
-      .sliders-track { flex: 1; position: relative; height: 28px; touch-action: none; cursor: pointer; }
-      .sliders-track::before { content: ''; position: absolute; left: 0; right: 0; top: 13px; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.35); }
-      .sliders-knob { position: absolute; top: ${14 - KNOB / 2}px; width: ${KNOB}px; height: ${KNOB}px; margin-left: ${-KNOB / 2}px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 0 3px rgba(0, 0, 0, 0.5); pointer-events: none; }
+      .sliders-track { flex: 1; position: relative; height: 26px; touch-action: none; cursor: pointer; }
+      .sliders-track::before { content: ''; position: absolute; left: 0; right: 0; top: 12px; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.35); }
+      .sliders-knob { position: absolute; top: ${13 - KNOB / 2}px; width: ${KNOB}px; height: ${KNOB}px; margin-left: ${-KNOB / 2}px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 0 3px rgba(0, 0, 0, 0.5); pointer-events: none; }
       .sliders-said { padding: 4px 0 6px; line-height: 1.35; user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
       .sliders-said[hidden] { display: none; }
       .sliders.folded { width: auto; background: none; color: rgba(0, 0, 0, 0.75); }
