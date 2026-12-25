@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>0033</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas { position: fixed; left: 0; top: 0; width: 100%; height: calc(100% - var(--under, 0px)); display: block; -webkit-tap-highlight-color: transparent; }   /* --under: how much of the foot of the page the open sliders take */
+</style>
+</head>
+<body>
+<canvas id="egg"></canvas>
+<script>
+// Turning by hand.
+// One finger, or the mouse held down, turns an object any way round, with no limit: the thing under the finger
+// follows it, as if held. Let go while moving and it drifts on and settles. It keeps the pose it is left in.
+// This file knows nothing of what is turned. It listens on one element and hands out a turning; the piece uses
+// that turning as it likes. Two fingers are left alone, for whatever a piece wants them for.
+//
+//   const turning = Turning.start(element, { radius: () => pixels });
+//   each picture:  if (turning.step(now)) ...the pose changed...;  turning.matrix()
+//
+// matrix() gives nine numbers, three rows of three: where a direction fixed on the object now points for the
+// viewer (right, up, toward the viewer). Read by columns it is the same turning undone.
+const Turning = (function () {
+  // ---------- Settings ----------
+  const FOLLOW_S     = 0.05;   // how closely the object follows the finger: it closes two thirds of the gap in this many seconds
+  const DRIFT_S      = 0.60;   // after letting go, the drift loses two thirds of its speed in this many seconds
+  const BRAKE        = 0.40;   // and a steady braking besides (radians a second, each second), so the drift comes to rest and does not creep
+  const FASTEST      = 10.5;   // the fastest drift, in radians a second: a hard flick carries a little under one whole turn
+  const FLICK        = [0.8, 3.0];   // letting go slower than the first leaves no drift, so the object stays where it is put; from the second on, the whole drift
+  const JUDGED_MS    = 100;    // the speed at letting go is judged over the last this many thousandths of a second
+  const STILL_MS     = 80;     // a finger that has rested this long before lifting leaves no drift
+  const ROUND_SHARE  = 0.30;   // with no radius given, the object is taken to reach this share of the element's short side from its middle
+  // ------------------------------
+
+  // The turning about a line (given as a direction whose length is the angle), as three rows of three
+  function about(v) {
+    const a = Math.hypot(v[0], v[1], v[2]);
+    if (a < 1e-9) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const x = v[0] / a, y = v[1] / a, z = v[2] / a, c = Math.cos(a), s = Math.sin(a), t = 1 - c;
+    return [t * x * x + c, t * x * y - s * z, t * x * z + s * y,
+            t * x * y + s * z, t * y * y + c, t * y * z - s * x,
+            t * x * z - s * y, t * y * z + s * x, t * z * z + c];
+  }
+  function times(a, b) {
+    const m = [];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]);
+    return m;
+  }
+  // Small errors gather over thousands of turns; this makes the three rows square to each other again
+  function squared(m) {
+    const unit = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const x = unit([m[0], m[1], m[2]]), z = unit(cross(x, [m[3], m[4], m[5]])), y = cross(z, x);
+    return [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
+  }
+
+  // A turning written down as four numbers, the shortest way that loses nothing, and read back from them
+  function asFour(m) {
+    const sum = m[0] + m[4] + m[8];
+    if (sum > 0) { const s = 0.5 / Math.sqrt(sum + 1); return [(m[7] - m[5]) * s, (m[2] - m[6]) * s, (m[3] - m[1]) * s, 0.25 / s]; }
+    if (m[0] > m[4] && m[0] > m[8]) { const s = 2 * Math.sqrt(1 + m[0] - m[4] - m[8]); return [0.25 * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s]; }
+    if (m[4] > m[8]) { const s = 2 * Math.sqrt(1 + m[4] - m[0] - m[8]); return [(m[1] + m[3]) / s, 0.25 * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s]; }
+    const s = 2 * Math.sqrt(1 + m[8] - m[0] - m[4]);
+    return [(m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25 * s, (m[3] - m[1]) / s];
+  }
+  function fromFour(four) {
+    const l = Math.hypot(four[0], four[1], four[2], four[3]);
+    if (!(l > 0)) return [1, 0, 0, 0, 1, 0, 0, 0, 1];   // four numbers that are no turning: unturned
+    const x = four[0] / l, y = four[1] / l, z = four[2] / l, w = four[3] / l;
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+  }
+
+  function start(element, options) {
+    options = options || {};
+    const radius = () => Math.max(1, options.radius ? options.radius() : ROUND_SHARE * Math.min(element.clientWidth, element.clientHeight));
+    let pose = [1, 0, 0, 0, 1, 0, 0, 0, 1];   // the object's turning so far
+    let owed = [0, 0];        // turning the finger has asked for and the object has not yet made: about the level line, about the upright line
+    let spin = [0, 0];        // the drift after letting go, in radians a second
+    let held = null;          // the finger or mouse button that holds it
+    let down = 0;             // how many are down in all
+    let at = [0, 0], moves = [], last = 0, steps = 0;
+
+    function let_go(drift) {
+      if (drift && moves.length) {
+        const now = performance.now(), recent = moves.filter(m => now - m.t <= JUDGED_MS);
+        if (recent.length && now - recent[recent.length - 1].t <= STILL_MS) {
+          const over = Math.max(now - recent[0].t, 40) / 1000;
+          spin = [recent.reduce((s, m) => s + m.v[0], 0) / over, recent.reduce((s, m) => s + m.v[1], 0) / over];
+          const fast = Math.hypot(spin[0], spin[1]);
+          const u = Math.max(0, Math.min(1, (fast - FLICK[0]) / (FLICK[1] - FLICK[0]))), keep = fast > 0 ? u * u * (3 - 2 * u) * Math.min(fast, FASTEST) / fast : 0;
+          spin = [spin[0] * keep, spin[1] * keep];
+        }
+      }
+      held = null; moves = [];
+    }
+    function pressed(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      down++;
+      if (down > 1) { if (held !== null) let_go(false); return; }   // a second finger: the turning lets go, and leaves the two to the piece
+      held = e.pointerId; at = [e.clientX, e.clientY]; moves = []; spin = [0, 0];   // taking hold stops any drift
+      if (element.setPointerCapture) try { element.setPointerCapture(e.pointerId); } catch (error) {}
+      e.preventDefault();
+    }
+    function moved(e) {
+      if (e.pointerId !== held) return;
+      const r = radius(), v = [(e.clientY - at[1]) / r, (e.clientX - at[0]) / r];   // down tips the near side down; right carries it right
+      at = [e.clientX, e.clientY];
+      owed[0] += v[0]; owed[1] += v[1];
+      moves.push({ t: performance.now(), v });
+      if (moves.length > 40) moves.shift();
+      e.preventDefault();
+    }
+    function lifted(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      down = Math.max(0, down - 1);
+      if (e.pointerId === held) let_go(e.type === 'pointerup');
+    }
+    const heard = [['pointerdown', pressed], ['pointermove', moved], ['pointerup', lifted], ['pointercancel', lifted]];
+    for (const [name, fn] of heard) element.addEventListener(name, fn);
+    // the page must not scroll, zoom or select while a finger turns the object
+    const before = { touchAction: element.style.touchAction, userSelect: element.style.userSelect, webkitUserSelect: element.style.webkitUserSelect, webkitTouchCallout: element.style.webkitTouchCallout };
+    element.style.touchAction = 'none'; element.style.userSelect = 'none'; element.style.webkitUserSelect = 'none'; element.style.webkitTouchCallout = 'none';
+
+    function turn(v) {
+      pose = times(about([v[0], v[1], 0]), pose);
+      if (++steps % 200 === 0) pose = squared(pose);
+    }
+    return {
+      // Call once for each picture, with the time in thousandths of a second. Says whether the pose changed.
+      step(now) {
+        const passed = last ? Math.max(0, (now - last) / 1000) : 0; last = now;
+        let changed = false;
+        if (Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6) {
+          const share = passed > 0 ? 1 - Math.exp(-passed / FOLLOW_S) : 0, v = [owed[0] * share, owed[1] * share];
+          owed = [owed[0] - v[0], owed[1] - v[1]];
+          if (Math.abs(owed[0]) + Math.abs(owed[1]) < 2e-4) { v[0] += owed[0]; v[1] += owed[1]; owed = [0, 0]; }
+          if (v[0] || v[1]) { turn(v); changed = true; }
+        }
+        const fast = Math.hypot(spin[0], spin[1]);
+        if (held === null && fast > 0) {
+          // the drift over the time passed, worked out whole, so a slow device ends where a quick one does
+          const drag = BRAKE * DRIFT_S, rest = DRIFT_S * Math.log((fast + drag) / drag), t = Math.min(passed, rest);
+          const far = (fast + drag) * DRIFT_S * (1 - Math.exp(-t / DRIFT_S)) - drag * t;
+          const now_ = passed >= rest ? 0 : (fast + drag) * Math.exp(-t / DRIFT_S) - drag;
+          if (far > 0) { turn([spin[0] / fast * far, spin[1] / fast * far]); changed = true; }
+          spin = [spin[0] / fast * now_, spin[1] / fast * now_];
+        }
+        return changed;
+      },
+      matrix() { return pose; },
+      held() { return held !== null; },
+      // What it is doing now: 'drag' while a finger holds it, 'drift' while it still moves after one, 'idle' at rest
+      doing() { return held !== null ? 'drag' : Math.hypot(spin[0], spin[1]) > 0 || Math.abs(owed[0]) + Math.abs(owed[1]) > 1e-6 ? 'drift' : 'idle'; },
+      // Turns it at once: down by one angle, then right by another (in radians). For a piece that sets a pose.
+      turnBy(down_, right) { pose = times(about([0, right, 0]), times(about([down_, 0, 0]), pose)); },
+      // Sets the pose outright, from nine numbers as matrix() gives them
+      set(m) { pose = squared(m); owed = [0, 0]; spin = [0, 0]; },
+      stop() {
+        for (const [name, fn] of heard) element.removeEventListener(name, fn);
+        Object.assign(element.style, before);
+      }
+    };
+  }
+
+  return { start: start, about: about, times: times, asFour: asFour, fromFour: fromFour };
+})();
+
+(function () {
+  // ---------- Settings ----------
+  const PAGE       = [1, 1, 1];          // the page behind the object: plain white
+  // The two forms, in mm at the object's printing size.
+  const ORB        = [73.67, 57.15, 3.73];   // the orb: how long, how wide, and how far below the middle it is widest (the egg of the drawing)
+  const ORB_MORE   = [8.7, 0.07, 2.2, 5.0, 0.6];   // past the egg of the drawing, at the far end of its slider: how far below the middle it is widest;
+                                         // how much fuller one flank is, and which (an angle about the long axis); how far the pointed end leans aside (mm), and which way
+  const ORB_SCALE  = 1.332;              // how many times the series egg (0019) the orb is, at its printing size
+  const BAR        = [38.1, 57.15, 44.45];   // the bar: how wide, how long (along the orb), how deep
+  const BAR_ROUND  = [1.5, 8.0];         // how round its edges are: as a crisp brick, and as the soap of the drawing (a soft pebble is as round as it can be)
+  const BAR_SIZES  = [0.5, 1.1];         // the ends of the bar's size slider (1 is the bar of the drawing)
+  // The form the piece opens in. Each line is a slider of the hidden panel; "at" is where the bar's middle is (mm from the orb's
+  // middle: right, up, toward the viewer, as the orb is first seen), "view" the pose the orb is first seen in (degrees).
+  const OPENS = {
+    orb: 50,                             // the orb's shape: 0 an even oval, 50 the egg of the drawing, 100 more pointed and lopsided
+    bar: 50,                             // the bar's shape: 0 a crisp brick, 50 the soap of the drawing, 100 a soft pebble
+    size: 100,                           // the bar's size, in hundredths of the drawing's
+    leans: [14.1, 14.1],                 // how far the bar's top leans toward the viewer, and to the right (degrees): together the drawing's 20
+    tight: 50,                           // the skin: 0 slack (it clings to the two forms), 100 drum-tight (it runs far and flat)
+    weight: 50,                          // the skin's weight: 0 it is where it belongs at once, 100 it takes its time
+    push: 5.6,                           // the deepest the bar may push the skin out (mm at printing size)
+    finish: 'silver',
+    at: [0, -3.73, 0],
+    view: [10, 24, -4]
+  };
+  const ON_SCREEN  = 55;                 // how long the orb is on a phone's screen, in mm (as the series egg)
+  const ROOM       = 8;                  // room kept round it for what the bar pushes out (mm on the screen)
+  const PACE       = [3.0, 0.4];         // a finger beside the object draws the bar toward it at this pace (mm a second), reached after this many seconds
+  const REACH      = [1.5, 25];          // how far the skin runs on from where the bar holds it up, slack and drum-tight (mm)
+  const WEIGHT_S   = 1.5;                // at the far end of its slider, the skin closes two thirds of the way to its place in this many seconds
+  const SKIN_HOLD  = 1.5;                // working numbers of the skin (see "the form"): how the reach is counted,
+  const SKIN_PASSES = [30, 30, 30, 20, 12, 8];   // how many times it is gone over at each fineness, coarsest first,
+  const SKIN_OVER  = 1.6;                // and how far each going-over oversteps, so it settles sooner
+  const SKIN_RATE  = 30;                 // while the skin moves it is worked out anew this many times a second, at most
+  const AT_REST    = 0.004;              // nearer than this to where it belongs (mm), the skin is put there and rests
+  // The finishes. For each: the colour of the shell; the shell in full shade and what the light adds; the colour and strength
+  // of its sheen and how tightly it gathers; the light caught at the edge; how rough the fine grain is; how much the sheen
+  // glitters; and whether it carries the marks of clay (1) or the pits of an eggshell (0).
+  const FINISHES = {
+    silver: { shell: [0.80, 0.80, 0.805], shade: [0.40, 0.50], sheen: [0.30, 0.30, 0.30], tight: 5.5, rim: [0.03, 0.03, 0.03], rough: 1.0, glitter: 0.7, clay: 0 },   // 0019's soft silver
+    clay:   { shell: [0.745, 0.70, 0.645], shade: [0.47, 0.50], sheen: [0.045, 0.043, 0.04], tight: 2.2, rim: [0.0, 0.0, 0.0], rough: 0.55, glitter: 0.0, clay: 1 }     // studio modelling clay: matte, a warm grey
+  };
+  const FINISH_NAMES = { silver: 'soft silver', clay: 'clay' };
+  // The marks of a hand in the clay: faint strokes where it was smoothed (how many; how long, how wide, how deep, each from .. to, in mm
+  // on the series egg; how much they slant away from running round), shallow flats (how many; how deep, from .. to), and how much darker a mark sits.
+  const CLAY = { strokes: 54, long: [7, 20], wide: [0.42, 0.85], deep: [0.012, 0.034], slant: 1.3, flats: 38, flat: [0.04, 0.13], shade: 0.015 };
+  const FADE_MS    = 500;                // one finish passes into the other over this long
+  const LAMP       = [-0.38, 0.80, 0.46]; // where the soft light comes from (right, up, toward the viewer)
+  const CLOSEST    = 2.0;                // two fingers bring the object up to this many times its size
+  const BACK_EASE  = 0.25;               // let go, and it closes two thirds of the way back in this many seconds
+  const WARM       = [1.0, 0.985, 0.965], COOL = [0.985, 0.995, 1.0];   // a breath warmer in the shade, cooler in the light
+  const UNEVEN     = [13.0, 0.55, 6.0, 0.22];   // broad, shallow unevenness: two sizes (mm) and their depths (mm), on the series egg
+  const GRAIN      = [0.30, 0.10];       // the shell's fine grain: its size (mm on the screen) and how far it tips the surface
+  const GRAIN_READ = 0.68;               // the square of chance values is read this much finer, so its grain comes out at that size
+  const MOTTLE     = [9.0, 0.045, 2.2, 0.03];   // faint clouding of the tone: two sizes (mm) and strengths
+  const PIT_SHADE  = 0.10;               // how much darker a pit sits
+  const VIEW_MM    = 300;                // viewing distance for perspective, in mm
+  const MM_TOUCH   = 6.04;               // screen points per mm on a phone (iPhone 16 Pro)
+  const MM_DESK    = 3.78;               // screen points per mm on a desktop (96 per inch)
+  const SHARPEST   = 2;                  // picture points per screen point, at most
+  const MAP        = [2048, 1024];       // the pictures of marks laid over the shape
+
+  // ---------- The shell's marks ----------
+  // The pits and the grain are the series egg's own (0019), laid on the orb by how far round and how far along a place lies.
+  // Its outline from tip to tip (height, radius in mm):
+  const PROFILE = [-27.650,0.000, -27.617,1.171, -27.517,2.338, -27.351,3.497, -27.119,4.645, -26.821,5.778, -26.459,6.891, -26.034,7.982, -25.545,9.048, -24.995,10.084, -24.385,11.088, -23.716,12.057, -22.990,12.988, -22.209,13.879, -21.374,14.728, -20.487,15.532, -19.552,16.289, -18.569,16.998, -17.541,17.658, -16.471,18.267, -15.361,18.823, -14.215,19.328, -13.034,19.779, -11.822,20.176, -10.581,20.519, -9.315,20.808, -8.026,21.043, -6.718,21.225, -5.394,21.353, -4.057,21.427, -2.710,21.450, -1.357,21.421, 0.000,21.341, 1.357,21.211, 2.710,21.032, 4.057,20.806, 5.394,20.533, 6.718,20.215, 8.026,19.852, 9.315,19.447, 10.581,19.001, 11.822,18.515, 13.034,17.990, 14.215,17.429, 15.361,16.832, 16.471,16.201, 17.541,15.538, 18.569,14.845, 19.552,14.122, 20.487,13.373, 21.374,12.598, 22.209,11.798, 22.990,10.977, 23.716,10.135, 24.385,9.274, 24.995,8.395, 25.545,7.502, 26.034,6.594, 26.459,5.674, 26.821,4.745, 27.119,3.806, 27.351,2.861, 27.517,1.910, 27.617,0.956, 27.650,0.000];
+  // The pits: where each is (mm), how deep, how wide
+  const PITS = [10.458,13.439,14.408,0.046,0.187, 14.807,5.890,14.060,0.032,0.186, 10.802,0.611,18.345,0.059,0.189, 17.625,7.454,9.488,0.056,0.127, -14.654,-9.810,14.624,0.077,0.332, -15.312,-15.058,11.187,0.095,0.296, -12.884,-12.256,15.350,0.066,0.183, -18.436,-8.853,9.842,0.061,0.154, -5.649,18.869,-13.496,0.104,0.221, -8.709,15.172,-14.523,0.039,0.160, -8.374,20.395,-10.525,0.087,0.214, -5.341,9.064,-18.785,0.027,0.144, -1.022,21.543,-12.400,0.054,0.190, -8.805,19.823,-10.770,0.068,0.230, -4.180,8.929,-19.122,0.025,0.158, 14.945,-1.483,15.353,0.088,0.194, -13.462,-19.276,-9.536,0.111,0.189, 6.548,13.426,16.562,0.039,0.129, -3.036,-9.109,-20.627,0.055,0.226, -7.938,-12.443,18.336,0.035,0.180, -7.666,19.404,11.994,0.066,0.206];
+
+  // A smooth curve through the rings, walked at an even pace from the lower tip (0) to the upper (1)
+  const curve = (function () {
+    const n = PROFILE.length / 2, at = i => i < 0 ? [2 * PROFILE[0] - PROFILE[2], 2 * PROFILE[1] - PROFILE[3]]
+      : i >= n ? [2 * PROFILE[2 * n - 2] - PROFILE[2 * n - 4], 2 * PROFILE[2 * n - 1] - PROFILE[2 * n - 3]] : [PROFILE[2 * i], PROFILE[2 * i + 1]];
+    const ys = [], rs = [], far = [0];
+    for (let i = 0; i < n - 1; i++) {
+      const a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
+      for (let k = 0; k < 40; k++) {
+        const t = k / 40, t2 = t * t, t3 = t2 * t;
+        ys.push(0.5 * (2 * b[0] + (c[0] - a[0]) * t + (2 * a[0] - 5 * b[0] + 4 * c[0] - d[0]) * t2 + (3 * b[0] - a[0] - 3 * c[0] + d[0]) * t3));
+        rs.push(Math.max(0, 0.5 * (2 * b[1] + (c[1] - a[1]) * t + (2 * a[1] - 5 * b[1] + 4 * c[1] - d[1]) * t2 + (3 * b[1] - a[1] - 3 * c[1] + d[1]) * t3)));
+      }
+    }
+    ys.push(PROFILE[2 * n - 2]); rs.push(0); rs[0] = 0;
+    for (let i = 1; i < ys.length; i++) far.push(far[i - 1] + Math.hypot(ys[i] - ys[i - 1], rs[i] - rs[i - 1]));
+    const whole = far[far.length - 1];
+    let j = 0;
+    // s must not go backward between calls by much: the search starts where the last one ended
+    return function (s) {
+      const want = Math.min(1, Math.max(0, s)) * whole;
+      while (j > 0 && far[j] > want) j--;
+      while (j < far.length - 2 && far[j + 1] < want) j++;
+      const t = (want - far[j]) / (far[j + 1] - far[j] || 1), dy = ys[j + 1] - ys[j], dr = rs[j + 1] - rs[j], l = Math.hypot(dy, dr) || 1;
+      return { y: ys[j] + dy * t, r: rs[j] + dr * t, out: dy / l, up: -dr / l };   // out, up: the smooth shell's facing, away from the axis and along it
+    };
+  })();
+
+  // A cloudy pattern in space: the same value at the same place, every time
+  function hash(x, y, z, seed) {
+    let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483647) + Math.imul(seed, 1274126177)) >>> 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0; n = (n ^ (n >>> 16)) >>> 0;
+    return (n & 0xFFFFFF) / 0x1000000;
+  }
+  function cloudy(x, y, z, size, seed) {
+    x /= size; y /= size; z /= size;
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    let fx = x - ix, fy = y - iy, fz = z - iz;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    const c = (a, b, d) => hash(ix + a, iy + b, iz + d, seed);
+    const x00 = c(0, 0, 0) * (1 - fx) + c(1, 0, 0) * fx, x10 = c(0, 1, 0) * (1 - fx) + c(1, 1, 0) * fx;
+    const x01 = c(0, 0, 1) * (1 - fx) + c(1, 0, 1) * fx, x11 = c(0, 1, 1) * (1 - fx) + c(1, 1, 1) * fx;
+    return (x00 * (1 - fy) + x10 * fy) * (1 - fz) + (x01 * (1 - fy) + x11 * fy) * fz;
+  }
+  // The broad unevenness at a place on the smooth shell, in mm outward. It dies away at the two tips, where the shell closes.
+  function uneven(x, y, z) {
+    const calm = Math.min(1, Math.hypot(x, z) / 2), k = calm * calm * (3 - 2 * calm);
+    return k * ((cloudy(x, y, z, UNEVEN[0], 1) - 0.5) * UNEVEN[1] + (cloudy(x, y, z, UNEVEN[2], 2) - 0.5) * UNEVEN[3]);
+  }
+
+  // ---------- The form ----------
+  // Everything here is measured in mm at the object's printing size. Nothing here knows of the page or of drawing.
+  // The orb is a round ball of corners (every triangle nearly alike, no pole) laid on the orb's shape. The bar is a box with
+  // rounded edges, held inside it. The skin is the orb's own surface, each corner pushed out along the orb's facing by a height:
+  // never less than it takes to stay outside the bar, and pulled smooth the way a stretched skin pulls itself.
+  const Form = (function () {
+    const LONG = ORB[0], WIDE = ORB[1], FINEST = 6, COARSEST = 1;
+    // --- the ball of corners: twenty triangles, each cut in four, six times over ---
+    const ball = (function () {
+      const g = (1 + Math.sqrt(5)) / 2, first = [-1,g,0, 1,g,0, -1,-g,0, 1,-g,0, 0,-1,g, 0,1,g, 0,-1,-g, 0,1,-g, g,0,-1, g,0,1, -g,0,-1, -g,0,1];
+      let at = []; for (let i = 0; i < 36; i += 3) { const l = Math.hypot(first[i], first[i + 1], first[i + 2]); at.push(first[i] / l, first[i + 1] / l, first[i + 2] / l); }
+      let tris = [0,11,5, 0,5,1, 0,1,7, 0,7,10, 0,10,11, 1,5,9, 5,11,4, 11,10,2, 10,7,6, 7,1,8, 3,9,4, 3,4,2, 3,2,6, 3,6,8, 3,8,9, 4,9,5, 2,4,11, 6,2,10, 8,6,7, 9,8,1];
+      const from = [[], []], counts = [12], cut = [tris];              // from: the two corners a new corner was set between
+      for (let i = 0; i < 12; i++) { from[0].push(-1); from[1].push(-1); }
+      for (let level = 1; level <= FINEST; level++) {
+        const between = new Map(), next = [], n0 = at.length / 3;
+        const mid = (a, b) => {
+          const key = a < b ? a * 65536 + b : b * 65536 + a; let m = between.get(key);
+          if (m === undefined) { m = at.length / 3; const x = at[3 * a] + at[3 * b], y = at[3 * a + 1] + at[3 * b + 1], z = at[3 * a + 2] + at[3 * b + 2], l = Math.hypot(x, y, z);
+            at.push(x / l, y / l, z / l); from[0].push(a); from[1].push(b); between.set(key, m); }
+          return m;
+        };
+        for (let i = 0; i < tris.length; i += 3) { const a = tris[i], b = tris[i + 1], c = tris[i + 2], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+          next.push(a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca); }
+        tris = next; counts.push(at.length / 3); cut.push(tris);
+      }
+      // for each fineness the skin is worked out at: every corner's neighbours, one after another
+      const near = [];
+      for (let level = COARSEST; level <= FINEST; level++) {
+        const n = counts[level], t = cut[level], sets = []; for (let i = 0; i < n; i++) sets.push([]);
+        const pair = (a, b) => { if (sets[a].indexOf(b) < 0) sets[a].push(b); if (sets[b].indexOf(a) < 0) sets[b].push(a); };
+        for (let i = 0; i < t.length; i += 3) { pair(t[i], t[i + 1]); pair(t[i + 1], t[i + 2]); pair(t[i + 2], t[i]); }
+        const begins = new Int32Array(n + 1); let all = 0; for (let i = 0; i < n; i++) { begins[i] = all; all += sets[i].length; } begins[n] = all;
+        const list = new Int32Array(all); for (let i = 0; i < n; i++) list.set(sets[i], begins[i]);
+        near.push({ n, begins, list, pull: new Float32Array(all), sum: new Float32Array(n) });
+      }
+      return { n: at.length / 3, at: new Float64Array(at), order: new Uint16Array(tris), from: [new Int32Array(from[0]), new Int32Array(from[1])], counts, near };
+    })();
+    const N = ball.n;
+    const rest = new Float64Array(N * 3), out = new Float64Array(N * 3), lies = new Float32Array(N * 3);   // the orb at rest, its facing, and where each corner lies on the shell's pictures
+    const needs = new Float32Array(N), wants = new Float32Array(N), height = new Float32Array(N);        // the height the bar asks for; the skin at rest over it; the skin now
+    const shown = new Float32Array(N * 6);                                                                // each corner as drawn: where it is, how it faces
+    const summed = new Float32Array(N * 3);
+    let bar = null, deepest = 0, deepestAt = -1;
+
+    // facing of every corner of a surface given by its corners (out: three numbers each)
+    function facings(where, step, to, toStep, toFrom) {
+      const t = ball.order, sum = summed; sum.fill(0);
+      for (let i = 0; i < t.length; i += 3) {
+        const a = t[i] * step, b = t[i + 1] * step, c = t[i + 2] * step;
+        const ux = where[b] - where[a], uy = where[b + 1] - where[a + 1], uz = where[b + 2] - where[a + 2], vx = where[c] - where[a], vy = where[c + 1] - where[a + 1], vz = where[c + 2] - where[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const p = t[i] * 3, q = t[i + 1] * 3, r = t[i + 2] * 3;
+        sum[p] += nx; sum[p + 1] += ny; sum[p + 2] += nz; sum[q] += nx; sum[q + 1] += ny; sum[q + 2] += nz; sum[r] += nx; sum[r + 1] += ny; sum[r + 2] += nz;
+      }
+      for (let i = 0; i < N; i++) { const q = i * 3, l = Math.hypot(sum[q], sum[q + 1], sum[q + 2]) || 1, o = i * toStep + toFrom; to[o] = sum[q] / l; to[o + 1] = sum[q + 1] / l; to[o + 2] = sum[q + 2] / l; }
+    }
+
+    // --- the orb: from an even oval (0), through the egg of the drawing (0.5), to more pointed and lopsided (1) ---
+    function orb(shape) {
+      const egg = shape <= 0.5 ? ORB[2] * shape / 0.5 : ORB[2] + (ORB_MORE[0] - ORB[2]) * (shape - 0.5) / 0.5, lop = Math.max(0, (shape - 0.5) / 0.5);
+      const smooth = new Float64Array(N * 3);
+      for (let i = 0; i < N; i++) {
+        const ux = ball.at[3 * i], uy = ball.at[3 * i + 1], uz = ball.at[3 * i + 2], y = LONG / 2 * uy, t = (uy + 1) / 2;
+        let r = WIDE / 2 * LONG / Math.sqrt(LONG * LONG + 8 * egg * y + 4 * egg * egg);
+        r *= 1 + lop * ORB_MORE[1] * Math.cos(Math.atan2(uz, ux) - ORB_MORE[2]) * Math.sin(Math.PI * t);      // one flank fuller
+        const lean = lop * ORB_MORE[3] * t * t;                                                               // the pointed end leaning aside
+        smooth[3 * i] = r * ux + lean * Math.cos(ORB_MORE[4]); smooth[3 * i + 1] = y; smooth[3 * i + 2] = r * uz + lean * Math.sin(ORB_MORE[4]);
+      }
+      facings(smooth, 3, out, 3, 0);
+      // how far along the outline each corner lies, from the lower tip (0) to the upper (1): the shell's pictures are laid by it
+      const far = [0], steps = 512; let px = 0, py = -LONG / 2;
+      for (let k = 1; k <= steps; k++) { const a = Math.PI * k / steps, y = -LONG / 2 * Math.cos(a), r = WIDE / 2 * LONG / Math.sqrt(LONG * LONG + 8 * egg * y + 4 * egg * egg) * Math.sin(a);
+        far.push(far[k - 1] + Math.hypot(r - px, y - py)); px = r; py = y; }
+      for (let i = 0; i < N; i++) {
+        const q = 3 * i, h = uneven(smooth[q] / ORB_SCALE, smooth[q + 1] / ORB_SCALE, smooth[q + 2] / ORB_SCALE) * ORB_SCALE;
+        rest[q] = smooth[q] + out[q] * h; rest[q + 1] = smooth[q + 1] + out[q + 1] * h; rest[q + 2] = smooth[q + 2] + out[q + 2] * h;
+        const a = Math.acos(Math.max(-1, Math.min(1, -ball.at[q + 1]))) / Math.PI * steps, k = Math.min(steps - 1, Math.floor(a));
+        lies[q] = ball.at[q]; lies[q + 1] = ball.at[q + 2]; lies[q + 2] = (far[k] + (far[k + 1] - far[k]) * (a - k)) / far[steps];
+      }
+      // how strongly each corner is held to each neighbour: by how near they lie
+      for (const level of ball.near) for (let i = 0; i < level.n; i++) { let sum = 0;
+        for (let e = level.begins[i]; e < level.begins[i + 1]; e++) { const j = level.list[e], dx = rest[3 * j] - rest[3 * i], dy = rest[3 * j + 1] - rest[3 * i + 1], dz = rest[3 * j + 2] - rest[3 * i + 2];
+          sum += level.pull[e] = 1 / (dx * dx + dy * dy + dz * dz); }
+        level.sum[i] = sum; }
+    }
+
+    // --- the bar: a box with rounded edges, from a crisp brick (0), through the soap of the drawing (0.5), to a soft pebble (1) ---
+    // place: its middle, in the orb's own frame. leans: how far its top leans toward the viewer and to the right (degrees), as the orb is first seen.
+    function setBar(shape, size, leans, place) {
+      const half = BAR.map(v => v / 2 * size), least = Math.min(half[0], half[1], half[2]);
+      const round = Math.min(least, size * (shape <= 0.5 ? BAR_ROUND[0] + (BAR_ROUND[1] - BAR_ROUND[0]) * shape / 0.5 : BAR_ROUND[1] + (BAR[0] / 2 - BAR_ROUND[1]) * (shape - 0.5) / 0.5));
+      const angle = Math.hypot(leans[0], leans[1]) * Math.PI / 180, dx = angle ? leans[1] / Math.hypot(leans[0], leans[1]) : 0, dz = angle ? leans[0] / Math.hypot(leans[0], leans[1]) : 0;
+      const ax = dz, az = -dx, c = Math.cos(angle), s = Math.sin(angle), k = 1 - c;      // turned about the level line across the way it leans
+      const turn = [c + ax * ax * k, -az * s, ax * az * k,   az * s, c, -ax * s,   az * ax * k, ax * s, c + az * az * k];   // rows: the bar's own directions into the orb's frame
+      bar = { inner: [half[0] - round, half[1] - round, half[2] - round], round, turn, place: place.slice(), shape, size, leans: leans.slice() };
+      [t0, t1, t2, t3, t4, t5, t6, t7, t8] = turn; [bx, by, bz] = place; [ix, iy, iz] = bar.inner; rd = round;
+    }
+    // how far a place (in the orb's frame) is outside the bar; less than nothing inside it
+    let t0 = 1, t1 = 0, t2 = 0, t3 = 0, t4 = 1, t5 = 0, t6 = 0, t7 = 0, t8 = 1, bx = 0, by = 0, bz = 0, ix = 1, iy = 1, iz = 1, rd = 0;
+    function outside(x, y, z) {
+      const px = x - bx, py = y - by, pz = z - bz;
+      let qx = t0 * px + t3 * py + t6 * pz, qy = t1 * px + t4 * py + t7 * pz, qz = t2 * px + t5 * py + t8 * pz;
+      qx = (qx < 0 ? -qx : qx) - ix; qy = (qy < 0 ? -qy : qy) - iy; qz = (qz < 0 ? -qz : qz) - iz;
+      const m = qx > qy ? (qx > qz ? qx : qz) : (qy > qz ? qy : qz);
+      if (m < 0) return m - rd;
+      if (qx < 0) qx = 0; if (qy < 0) qy = 0; if (qz < 0) qz = 0;
+      return Math.sqrt(qx * qx + qy * qy + qz * qz) - rd;
+    }
+    // from a place inside the bar (by so much), how far along a direction until it is left. A step as long as the place is deep
+    // can never leave the bar, so such steps close in on its surface from inside; the last hair is then stepped over, and
+    // a hair more (CLEAR), so that no rounding of a corner's numbers can set it back inside.
+    const CLEAR = 2e-5;
+    function leaves(x, y, z, dx, dy, dz, inside) {
+      let t = 0, o = inside, n = 0;
+      while (o < -0.002 && n++ < 40) { t -= o; o = outside(x + dx * t, y + dy * t, z + dz * t); }
+      n = 0; while (o < CLEAR && n++ < 40) { t += 0.002 - o; o = outside(x + dx * t, y + dy * t, z + dz * t); }
+      return t;
+    }
+    // the height the bar asks of every corner of the orb; says the deepest push
+    function asked() {
+      deepest = 0; deepestAt = -1;
+      for (let i = 0; i < N; i++) { const q = 3 * i, x = rest[q], y = rest[q + 1], z = rest[q + 2], o = outside(x, y, z);
+        if (o < CLEAR) { const h = leaves(x, y, z, out[q], out[q + 1], out[q + 2], o); needs[i] = h; if (h > deepest) { deepest = h; deepestAt = i; } } else needs[i] = 0; }
+      return deepest;
+    }
+
+    // --- the skin at rest over the bar: tight, it runs far and flat from each place the bar holds it up; slack, it clings ---
+    // Worked out coarse first and then finer, each time from the coarser answer.
+    function settle(reach) {
+      const hold = SKIN_HOLD / (reach * reach);
+      for (let l = 0; l < ball.near.length; l++) {
+        const level = ball.near[l], n = level.n, begins = level.begins, list = level.list, pull = level.pull, sum = level.sum;
+        if (l === 0) for (let i = 0; i < n; i++) wants[i] = needs[i];
+        else for (let i = ball.near[l - 1].n; i < n; i++) { const v = (wants[ball.from[0][i]] + wants[ball.from[1][i]]) / 2; wants[i] = v > needs[i] ? v : needs[i]; }
+        for (let pass = 0; pass < SKIN_PASSES[l]; pass++) {
+          const back = pass & 1;
+          for (let k = 0; k < n; k++) { const i = back ? n - 1 - k : k; let s = 0;
+            for (let e = begins[i]; e < begins[i + 1]; e++) s += pull[e] * wants[list[e]];
+            const v = wants[i] + SKIN_OVER * (s / (sum[i] + hold) - wants[i]); wants[i] = v > needs[i] ? v : needs[i]; }
+        }
+      }
+    }
+    // the skin now moves toward the skin at rest by a share; it is never left inside the bar. Says how far it still is from rest.
+    function follow(share) {
+      let far = 0;
+      for (let i = 0; i < N; i++) {
+        let h = height[i] + (wants[i] - height[i]) * share; if (h < needs[i]) h = needs[i];
+        const q = 3 * i;
+        if (h > 0 && needs[i] === 0) {     // a corner of the orb outside the bar, lifted: is it lifted into the bar?
+          const x = rest[q] + out[q] * h, y = rest[q + 1] + out[q + 1] * h, z = rest[q + 2] + out[q + 2] * h, o = outside(x, y, z);
+          if (o < CLEAR) h += leaves(x, y, z, out[q], out[q + 1], out[q + 2], o);
+        }
+        const gap = Math.abs(wants[i] - h); if (gap > far) far = gap;
+        height[i] = h;
+        shown[6 * i] = rest[q] + out[q] * h; shown[6 * i + 1] = rest[q + 1] + out[q + 1] * h; shown[6 * i + 2] = rest[q + 2] + out[q + 2] * h;
+      }
+      facings(shown, 6, shown, 6, 3);
+      return far;
+    }
+    return { n: N, order: ball.order, ball: ball.at, rest, out, lies, needs, wants, height, shown, orb, setBar, outside, asked, settle, follow,
+      get bar() { return bar; }, get deepest() { return deepest; }, get deepestAt() { return deepestAt; } };
+  })();
+  // ---------- end of the form ----------
+
+  // A picture of marks in the shell: for every place on it, how the marks tip its facing (red, green, blue)
+  // and how much darker the place sits (the fourth), with the faint clouding of the tone. Each mark: where it is
+  // (three numbers), how deep, how wide, and its kind: 0 a soft pit, 1 a flat, as if a little were sliced away.
+  // shade: how much darker a mark sits at its deepest.
+  function shellPicture(marks, shade) {
+    const [W, H] = MAP, depth = new Float32Array(W * H), reached = new Uint8Array(W * H), out = new Uint8Array(W * H * 4);
+    const R = new Float32Array(H), calm = new Float32Array(H), rowY = new Float32Array(H), rowOut = new Float32Array(H), rowUp = new Float32Array(H);
+    for (let j = 0; j < H; j++) {
+      const c = curve(j / (H - 1)); rowY[j] = c.y; R[j] = c.r; rowOut[j] = c.out; rowUp[j] = c.up;
+      const q = Math.min(1, c.r / 2); calm[j] = q * q * (3 - 2 * q);
+    }
+    // the broad unevenness and the clouding of the tone are smooth: worked out on coarser grids and read between
+    const grid = (w, h, value) => {
+      const g = new Float32Array(w * h);
+      for (let j = 0; j < h; j++) { const c = curve(j / (h - 1));
+        for (let i = 0; i < w; i++) { const f = i / (w - 1) * Math.PI * 2; g[j * w + i] = value(c.r * Math.cos(f), c.y, c.r * Math.sin(f)); } }
+      return (i, j) => {
+        const u = i / W * (w - 1), v = j / (H - 1) * (h - 1), iu = Math.min(w - 2, Math.floor(u)), iv = Math.min(h - 2, Math.floor(v)), fu = u - iu, fv = v - iv, q = iv * w + iu;
+        return (g[q] * (1 - fu) + g[q + 1] * fu) * (1 - fv) + (g[q + w] * (1 - fu) + g[q + w + 1] * fu) * fv;
+      };
+    };
+    const broad = grid(257, 129, uneven);
+    const clouded = grid(513, 257, (x, y, z) => 1 + MOTTLE[1] * (cloudy(x, y, z, MOTTLE[0], 8) - 0.5) + MOTTLE[3] * (cloudy(x, y, z, MOTTLE[2], 9) - 0.5));
+    // each pit, only where it reaches. Twice over: the second time each place is measured where the dented shell really lies.
+    for (let pass = 0; pass < 2; pass++) {
+      const next = new Float32Array(W * H);
+      for (let p = 0; p < marks.length; p += 6) {
+        const cx = marks[p], cy = marks[p + 1], cz = marks[p + 2], deep = marks[p + 3], wide = marks[p + 4], flat = marks[p + 5], reach = flat ? wide : 3.4 * wide + 0.6;
+        const cf = Math.atan2(cz, cx);
+        for (let j = 0; j < H; j++) {
+          if (Math.abs(rowY[j] - cy) > reach) continue;
+          const span = R[j] > 0.05 ? Math.min(Math.PI, reach / R[j]) : Math.PI, i0 = Math.floor((cf - span) / (2 * Math.PI) * W), i1 = Math.ceil((cf + span) / (2 * Math.PI) * W);
+          for (let ii = i0; ii <= i1; ii++) {
+            const i = ((ii % W) + W) % W, f = i / W * Math.PI * 2, q = j * W + i;
+            const shift = pass ? (broad(i, j) - depth[q]) * calm[j] : 0, r = R[j] + shift;
+            const dx = r * Math.cos(f) - cx, dy = rowY[j] - cy, dz = r * Math.sin(f) - cz;
+            const far = dx * dx + dy * dy + dz * dz;
+            next[q] += flat ? (far < wide * wide ? deep * Math.pow(1 - far / (wide * wide), 1.3) : 0) : deep * Math.exp(-far / (2 * wide * wide));
+            reached[q] = 1;
+          }
+        }
+      }
+      depth.set(next);
+    }
+    // where the shell lies with its pits, and where it would lie without: the difference in facing is what the picture keeps
+    const lies = (i, j, withPits) => {
+      i = (i + W) % W; const f = i / W * Math.PI * 2, q = j * W + i, r = R[j] + (broad(i, j) - (withPits ? depth[q] : 0)) * calm[j];
+      return [r * Math.cos(f), rowY[j], r * Math.sin(f)];
+    };
+    const facing = (i, j, withPits) => {
+      const f = i / W * Math.PI * 2, a = lies(i, j - 1, withPits), b = lies(i, j + 1, withPits), c = lies(i - 1, j, withPits), d = lies(i + 1, j, withPits);
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - c[0], vy = d[1] - c[1], vz = d[2] - c[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
+      const side = (nx * Math.cos(f) * rowOut[j] + ny * rowUp[j] + nz * Math.sin(f) * rowOut[j]) < 0 ? -1 : 1;
+      return [side * nx / l, side * ny / l, side * nz / l];
+    };
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const q = j * W + i;
+      let tip = [0, 0, 0];
+      if (reached[q] && j > 0 && j < H - 1 && R[j] >= 0.3) { const a = facing(i, j, true), b = facing(i, j, false); tip = [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+      for (let k = 0; k < 3; k++) out[q * 4 + k] = Math.max(0, Math.min(255, Math.round(tip[k] * 1.2 * 255 + 128)));
+      out[q * 4 + 3] = Math.max(0, Math.min(255, Math.round(clouded(i, j) * (1 - Math.max(0, Math.min(1, depth[q] / 0.2)) * shade) / 1.25 * 255)));
+    }
+    return out;
+  }
+
+  // The marks of a hand in clay, as a list for the picture above: the same marks every time
+  function clayMarks() {
+    let n = 330033; const chance = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
+    const marks = [], pick = pair => pair[0] + (pair[1] - pair[0]) * chance();
+    for (let k = 0; k < CLAY.strokes; k++) {
+      let s = 0.05 + 0.9 * chance(), f = chance() * Math.PI * 2, slant = (chance() - 0.5) * CLAY.slant;
+      const long = pick(CLAY.long), wide = pick(CLAY.wide), deep = pick(CLAY.deep) * (chance() < 0.3 ? -0.6 : 1), step = wide * 0.7, steps = Math.ceil(long / step);
+      for (let i = 0; i < steps; i++) {
+        const c = curve(s); if (c.r < 2.5) break;
+        marks.push(c.r * Math.cos(f), c.y, c.r * Math.sin(f), deep * Math.sqrt(Math.sin(Math.PI * (i + 0.5) / steps)), wide, 0);
+        f += step * Math.cos(slant) / c.r; s += step * Math.sin(slant) / 77; slant += (chance() - 0.5) * 0.10;
+      }
+    }
+    for (let k = 0; k < CLAY.flats; k++) {
+      const c = curve(0.08 + 0.84 * chance()), f = chance() * Math.PI * 2, deep = pick(CLAY.flat);
+      marks.push(c.r * Math.cos(f), c.y, c.r * Math.sin(f), deep, Math.sqrt(2 * 21 * deep), 1);
+    }
+    return marks;
+  }
+
+  // The grain: a small square of chance values that repeats, read at the size of the shell's grain
+  function grainPicture() {
+    const out = new Uint8Array(128 * 128 * 4);
+    let n = 20190019;
+    for (let i = 0; i < out.length; i++) { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; out[i] = n >>> 24; }
+    return out;
+  }
+
+  // ---------- Drawing ----------
+  const CORNER = `#version 300 es
+    in vec3 place; in vec3 facing; in vec3 own_; in vec3 rested; in vec3 lies;
+    uniform mat3 turned; uniform vec2 half_; uniform float perMm;
+    out vec3 own; out vec3 faces; out vec3 rests; out vec3 where; out vec3 seen;
+    void main() {
+      vec3 w = turned * place; float away = ${VIEW_MM.toFixed(1)} - w.z;
+      gl_Position = vec4(w.x * perMm * ${VIEW_MM.toFixed(1)} / half_.x, w.y * perMm * ${VIEW_MM.toFixed(1)} / half_.y, -w.z / 90.0 * away, away);
+      own = own_; faces = facing; rests = rested; where = lies; seen = w;
+    }`;
+  const three = v => 'vec3(' + v.map(x => x.toFixed(4)).join(', ') + ')';
+  const POINT = `#version 300 es
+    precision highp float;
+    in vec3 own; in vec3 faces; in vec3 rests; in vec3 where; in vec3 seen;
+    uniform mat3 turned; uniform sampler2D pits; uniform sampler2D grain; uniform sampler2D marks;
+    uniform vec3 lampAt; uniform vec3 shell; uniform vec2 shade; uniform vec3 sheenOf; uniform float tight; uniform vec3 rimOf; uniform float rough; uniform float glitter; uniform float clay;
+    out vec4 colour;
+    void main() {
+      vec3 smooth_ = normalize(faces);
+      // where this place lies on the shell's pictures: how far round, how far along. Round is counted two ways, each with its
+      // jump at another place, and the way without a jump here is taken.
+      float round1 = atan(where.y, where.x + 1e-9) / 6.2831853, round2 = fract(round1);
+      vec2 at = vec2(fwidth(round1) <= fwidth(round2) ? round1 : round2, where.z);
+      vec4 pit = mix(texture(pits, at), texture(marks, at), clay);
+      vec3 n = smooth_ + (pit.rgb - 128.0 / 255.0) / 1.2;
+      // the fine grain, read on the three flat sides and blended by which way the shell faced before the bar pushed it
+      vec3 q = own / (${(GRAIN[0] * GRAIN_READ).toFixed(3)} * 128.0), share = pow(abs(normalize(rests)), vec3(8.0)); share /= share.x + share.y + share.z;
+      vec4 g = texture(grain, q.yz) * share.x + texture(grain, q.zx) * share.y + texture(grain, q.xy) * share.z;
+      n = normalize(n + ${GRAIN[1].toFixed(3)} * 0.92 * rough * (g.rgb - 0.5));
+      vec3 nw = turned * n, lamp = normalize(lampAt), ray = normalize(seen - vec3(0.0, 0.0, ${VIEW_MM.toFixed(1)}));
+      float lit = pow(clamp(dot(nw, lamp) * 0.5 + 0.5, 0.0, 1.0), 1.25);            // soft, wrapped light: no hard shadow edge
+      float sheen = pow(clamp(dot(reflect(ray, nw), lamp) * 0.5 + 0.5, 0.0, 1.0), tight);   // broad satin sheen: no lamp shape
+      float rim = pow(1.0 - clamp(-dot(ray, nw), 0.0, 1.0), 3.0);
+      float tone = (shade.x + shade.y * lit) * pit.a * 1.25 * (1.0 + 0.02 * (g.g - 0.5));
+      vec3 tint = mix(${three(WARM)}, ${three(COOL)}, lit);
+      vec3 c = shell * tint * tone + sheenOf * sheen * (0.85 + glitter * (g.a - 0.5)) + rimOf * rim;
+      colour = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`;
+
+  const canvas = document.getElementById('egg');
+  const asks = new URLSearchParams(location.search);
+  // the form as it stands: the sliders' numbers, where the bar is, the finish
+  const numbers = { orb: OPENS.orb, bar: OPENS.bar, size: OPENS.size, front: OPENS.leans[0], right: OPENS.leans[1], tight: OPENS.tight, weight: OPENS.weight, push: OPENS.push };
+  let finish = OPENS.finish, place = OPENS.at.slice();
+  const reach = () => REACH[0] * Math.pow(REACH[1] / REACH[0], numbers.tight / 100);
+  const giveBar = () => Form.setBar(numbers.bar / 100, numbers.size / 100, [numbers.front, numbers.right], place);
+  Form.orb(numbers.orb / 100); giveBar(); Form.asked(); Form.settle(reach()); Form.follow(1);
+  // the corners' lasting numbers, as the drawing wants them: where each lies at rest (in mm on the screen, for the grain), its facing at rest, its place on the pictures
+  const scale = ON_SCREEN / ORB[0];
+  function lasting() {
+    const a = new Float32Array(Form.n * 9);
+    for (let i = 0; i < Form.n; i++) for (let k = 0; k < 3; k++) { a[9 * i + k] = Form.rest[3 * i + k] * scale; a[9 * i + 3 + k] = Form.out[3 * i + k]; a[9 * i + 6 + k] = Form.lies[3 * i + k]; }
+    return a;
+  }
+  const made = { lasting: lasting(), pits: shellPicture(PITS.reduce((all, v, i) => { all.push(v); if (i % 5 === 4) all.push(0); return all; }, []), PIT_SHADE), clay: FINISHES[finish].clay ? shellPicture(clayMarks(), CLAY.shade) : null, grain: grainPicture() };   // kept, so the drawing can be set up again if the device drops it
+  let gl = null, parts = null, W = 0, H = 0, perMm = MM_DESK * scale, fresh = true;
+
+  function setUp() {
+    gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
+    if (!gl) return false;
+    const part = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const program = gl.createProgram();
+    gl.attachShader(program, part(gl.VERTEX_SHADER, CORNER)); gl.attachShader(program, part(gl.FRAGMENT_SHADER, POINT)); gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const list = gl.createVertexArray(); gl.bindVertexArray(list);
+    const given = (data, kind, names, stride) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, kind);
+      names.forEach((name, i) => { const at = gl.getAttribLocation(program, name); if (at < 0) return; gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 3, gl.FLOAT, false, stride, 12 * i); }); return b; };
+    const moving = given(Form.shown, gl.DYNAMIC_DRAW, ['place', 'facing'], 24), still = given(made.lasting, gl.STATIC_DRAW, ['own_', 'rested', 'lies'], 36);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Form.order, gl.STATIC_DRAW);
+    const picture = (unit, w, h, data, wrapDown) => {
+      gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapDown);
+    };
+    picture(0, MAP[0], MAP[1], made.pits, gl.CLAMP_TO_EDGE); picture(1, 128, 128, made.grain, gl.REPEAT);
+    // the clay's marks are made the first time clay is asked for; until then one plain point stands in their place
+    if (made.clay) picture(2, MAP[0], MAP[1], made.clay, gl.CLAMP_TO_EDGE); else picture(2, 1, 1, new Uint8Array([128, 128, 128, 204]), gl.CLAMP_TO_EDGE);
+    gl.uniform1i(gl.getUniformLocation(program, 'pits'), 0); gl.uniform1i(gl.getUniformLocation(program, 'grain'), 1); gl.uniform1i(gl.getUniformLocation(program, 'marks'), 2);
+    parts = { program, list, moving, still, picture };
+    for (const name of ['turned', 'half_', 'perMm', 'lampAt', 'shell', 'shade', 'sheenOf', 'tight', 'rimOf', 'rough', 'glitter', 'clay']) parts[name] = gl.getUniformLocation(program, name);
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+    gl.clearColor(PAGE[0], PAGE[1], PAGE[2], 1);
+    fresh = true;
+    return true;
+  }
+  // the corners as they are now, handed to the drawing; and their lasting numbers, when the orb itself has changed
+  function hand(all) {
+    if (!gl || lost) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, parts.moving); gl.bufferSubData(gl.ARRAY_BUFFER, 0, Form.shown);
+    if (all) { made.lasting = lasting(); gl.bindBuffer(gl.ARRAY_BUFFER, parts.still); gl.bufferSubData(gl.ARRAY_BUFFER, 0, made.lasting); }
+    fresh = true;
+  }
+
+  function fit() {
+    const sharp = Math.min(window.devicePixelRatio || 1, SHARPEST);
+    W = canvas.clientWidth || window.innerWidth; H = canvas.clientHeight || window.innerHeight;
+    canvas.width = Math.round(W * sharp); canvas.height = Math.round(H * sharp);
+    // as long on the screen as the series egg, never larger than the screen allows with room for what the bar pushes out
+    perMm = Math.min(matchMedia('(pointer: coarse)').matches ? MM_TOUCH : MM_DESK, 0.95 * H / (ON_SCREEN + ROOM), 0.95 * W / (ON_SCREEN + ROOM)) * scale;
+    fresh = true;
+  }
+
+  function draw() {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(parts.program); gl.bindVertexArray(parts.list);
+    gl.uniformMatrix3fv(parts.turned, true, turning.matrix());
+    gl.uniform2f(parts.half_, W / 2, H / 2); gl.uniform1f(parts.perMm, perMm * close);
+    gl.uniform3fv(parts.lampAt, LAMP);
+    const f = finishNow();
+    gl.uniform3fv(parts.shell, f.shell); gl.uniform2fv(parts.shade, f.shade); gl.uniform3fv(parts.sheenOf, f.sheen); gl.uniform1f(parts.tight, f.tight);
+    gl.uniform3fv(parts.rimOf, f.rim); gl.uniform1f(parts.rough, f.rough); gl.uniform1f(parts.glitter, f.glitter); gl.uniform1f(parts.clay, f.clay);
+    gl.drawElements(gl.TRIANGLES, Form.order.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // ---------- The finish ----------
+  let fadeFrom = null, fadeAt = 0;
+  const mix = (a, b, t) => Array.isArray(a) ? a.map((v, i) => v + (b[i] - v) * t) : a + (b - a) * t;
+  function finishNow() {
+    const to = FINISHES[finish];
+    if (!fadeFrom) return to;
+    const t = Math.min(1, (performance.now() - fadeAt) / FADE_MS), e = t * t * (3 - 2 * t), now = {};
+    for (const key in to) now[key] = mix(fadeFrom[key], to[key], e);
+    if (t >= 1) fadeFrom = null;
+    return now;
+  }
+  function setFinish(name) {
+    if (name === finish || !FINISHES[name]) return;
+    if (name === 'clay' && !made.clay) { made.clay = shellPicture(clayMarks(), CLAY.shade); if (gl && !lost) { parts.picture(2, MAP[0], MAP[1], made.clay, gl.CLAMP_TO_EDGE); gl.activeTexture(gl.TEXTURE0); } }
+    fadeFrom = finishNow(); fadeAt = performance.now(); finish = name; fresh = true;
+  }
+
+  // ---------- The touches ----------
+  // A finger on the object turns it. A finger on the page beside it draws the bar toward that finger, for as long as it is
+  // down; lifted, the bar stays where it is. Two fingers bring the object closer. These listen before the turning does, so a
+  // finger that is not turning the object can be kept from it.
+  let close = 1, pinch = null;            // how many times its size it is seen at; the pinch under way
+  const fingers = new Map();              // each finger down: where it is, whether the turning is kept from it
+  let drawing = null;                     // the finger that draws the bar, and since when
+  let skinStale = false, skinMoving = false, skinAt = 0;
+
+  // Is this place on the screen on the object? A straight look through it in its present pose: the orb as it lies at rest,
+  // and round it the skin as far as it stands out near there.
+  const coarse = 642;                     // the first corners of the ball: spread evenly, enough to ask how far the skin stands out near a place
+  function onObject(x, y) {
+    const m = turning.matrix(), wx = (x - W / 2) / (perMm * close), wy = -(y - H / 2) / (perMm * close);
+    const egg = numbers.orb <= 50 ? ORB[2] * numbers.orb / 50 : ORB[2] + (ORB_MORE[0] - ORB[2]) * (numbers.orb - 50) / 50, lop = Math.max(0, (numbers.orb - 50) / 50);
+    for (let t = -44; t <= 44; t += 1) {
+      const px = m[0] * wx + m[3] * wy + m[6] * t, py = m[1] * wx + m[4] * wy + m[7] * t, pz = m[2] * wx + m[5] * wy + m[8] * t;
+      const uy = py / (ORB[0] / 2), up = (Math.max(-1, Math.min(1, uy)) + 1) / 2, lean = lop * ORB_MORE[3] * up * up, lx = px - lean * Math.cos(ORB_MORE[4]), lz = pz - lean * Math.sin(ORB_MORE[4]);
+      const r = ORB[1] / 2 * ORB[0] / Math.sqrt(ORB[0] * ORB[0] + 8 * egg * py + 4 * egg * egg) * (1 + lop * ORB_MORE[1] * Math.cos(Math.atan2(lz, lx) - ORB_MORE[2]) * Math.sin(Math.PI * up));
+      const ux = lx / r, uz = lz / r, far = Math.hypot(ux, uy, uz); if (far < 1) return true; if (far > 1.5) continue;
+      let best = -2, near = 0;
+      for (let i = 0; i < coarse; i++) { const d = (Form.ball[3 * i] * ux + Form.ball[3 * i + 1] * uy + Form.ball[3 * i + 2] * uz) / far; if (d > best) { best = d; near = i; } }
+      if (Math.hypot(px, py, pz) * (1 - 1 / far) < Form.height[near] + 1.2) return true;
+    }
+    return false;
+  }
+  const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  function fingerDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const on = onObject(e.clientX, e.clientY);
+    const kept = fingers.size === 0 ? !on : [...fingers.values()].some(f => f.kept);   // once one finger is kept from the turning, so are those that join it
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, kept, on });
+    if (kept) { e.stopImmediatePropagation(); e.preventDefault(); if (canvas.setPointerCapture) try { canvas.setPointerCapture(e.pointerId); } catch (error) {} }
+    if (fingers.size === 1) drawing = on ? null : { id: e.pointerId, since: performance.now() };
+    else { drawing = null; if (fingers.size === 2) pinch = { spread: spread(), close }; }
+  }
+  function fingerMoved(e) {
+    const f = fingers.get(e.pointerId); if (!f) return;
+    f.x = e.clientX; f.y = e.clientY;
+    if (f.kept) { e.stopImmediatePropagation(); e.preventDefault(); }
+    if (fingers.size === 2 && pinch) { close = Math.min(CLOSEST, Math.max(1, pinch.close * spread() / pinch.spread)); fresh = true; }
+  }
+  function fingerUp(e) {
+    const f = fingers.get(e.pointerId); if (!f) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (f.kept) { e.stopImmediatePropagation(); e.preventDefault(); }
+    fingers.delete(e.pointerId);
+    if (drawing && drawing.id === e.pointerId) drawing = null;
+    if (fingers.size < 2) pinch = null;
+  }
+  canvas.addEventListener('pointerdown', fingerDown); canvas.addEventListener('pointermove', fingerMoved);
+  canvas.addEventListener('pointerup', fingerUp); canvas.addEventListener('pointercancel', fingerUp);
+
+  // The bar is drawn toward the finger: across the view, never nearer or further. The skin holds it in: where a step would
+  // push the skin out deeper than it may be pushed, the bar is set back from the skin there, so it slides along inside it.
+  // (Where the sliders have already pushed deeper than that, a finger can draw the bar only where it pushes no deeper still.)
+  function drawBar(seconds) {
+    const f = fingers.get(drawing.id), m = turning.matrix();
+    const fx = (f.x - W / 2) / (perMm * close), fy = -(f.y - H / 2) / (perMm * close);
+    const bx = m[0] * place[0] + m[1] * place[1] + m[2] * place[2], by = m[3] * place[0] + m[4] * place[1] + m[5] * place[2];
+    const far = Math.hypot(fx - bx, fy - by); if (far < 0.5) return false;
+    const eased = Math.min(1, (performance.now() - drawing.since) / 1000 / PACE[1]), go = Math.min(far, PACE[0] * eased * (2 - eased) * seconds);
+    const sx = (fx - bx) / far * go, sy = (fy - by) / far * go;
+    const step = [m[0] * sx + m[3] * sy, m[1] * sx + m[4] * sy, m[2] * sx + m[5] * sy];
+    const was = place.slice(), may = Math.max(numbers.push, Form.deepest);
+    place = [was[0] + step[0], was[1] + step[1], was[2] + step[2]]; giveBar();
+    let deep = Form.asked();
+    for (let n = 0; n < 4 && deep > may; n++) {
+      const q = 3 * Form.deepestAt, back = deep - may + 0.002;      // set back a hair further than it must be, so the steps cannot creep past
+      place = [place[0] - Form.out[q] * back, place[1] - Form.out[q + 1] * back, place[2] - Form.out[q + 2] * back]; giveBar(); deep = Form.asked();
+    }
+    const gone = [place[0] - was[0], place[1] - was[1], place[2] - was[2]], toward = gone[0] * step[0] + gone[1] * step[1] + gone[2] * step[2];
+    if (deep > may || toward <= 1e-9 || Math.hypot(gone[0], gone[1], gone[2]) < 1e-4) { place = was; giveBar(); Form.asked(); return false; }
+    return true;
+  }
+
+  // ---------- Turning by hand ----------
+  // The viewer turns the object any way round; it never moves by itself.
+  const turning = Turning.start(canvas, { radius: () => ORB[1] / 2 * perMm * close });
+  const pose = view => { const d = Math.PI / 180, about = Turning.about, times = Turning.times;
+    return times(about([0, 0, view[2] * d]), times(about([view[0] * d, 0, 0]), about([0, view[1] * d, 0]))); };
+  turning.set(pose(OPENS.view));
+
+  // ---------- The hidden panel ----------
+  // With ?sliders in the address: the sliders of the form, a switch between the two finishes, and the numbers as one line
+  // that can be copied. A row: the name shown, which number it moves, from, to, in steps of.
+  const ROWS = [
+    ['Orb shape', 'orb', 0, 100, 1], ['Bar shape', 'bar', 0, 100, 1], ['Bar size', 'size', BAR_SIZES[0] * 100, BAR_SIZES[1] * 100, 1],
+    ['Lean to front', 'front', -45, 45, 1], ['Lean to right', 'right', -45, 45, 1],
+    ['Skin tightness', 'tight', 0, 100, 1], ['Skin weight', 'weight', 0, 100, 1], ['Deepest push', 'push', 0, 10, 0.1]
+  ];
+  // the form in words that can be pasted anywhere
+  const written = () => document.title + ': orb ' + numbers.orb + ', bar ' + numbers.bar + ', size ' + numbers.size + ', lean ' + numbers.front + ' ' + numbers.right + ', tight ' + numbers.tight
+    + ', weight ' + numbers.weight + ', push ' + numbers.push.toFixed(1) + ', finish ' + finish + ', at ' + place.map(v => v.toFixed(2)).join(' ')
+    + ', view ' + Turning.asFour(turning.matrix()).map(v => v.toFixed(3)).join(' ');
+  // one number of the form read, or changed
+  function look(key, to) {
+    if (to === undefined) return numbers[key];
+    if (numbers[key] === to) return to;
+    numbers[key] = to;
+    if (key === 'orb') { Form.orb(to / 100); giveBar(); Form.asked(); hand(true); }
+    else if (key !== 'tight' && key !== 'weight' && key !== 'push') { giveBar(); Form.asked(); }
+    if (key !== 'weight' && key !== 'push') skinStale = true;
+    return to;
+  }
+  if (asks.get('sliders') !== null) (function () {
+    const KNOB = 16;
+    const LOOKS = `
+      .sliders { position: fixed; left: 0; bottom: 0; z-index: 3; box-sizing: border-box; width: min(100%, 430px);
+        padding: 4px calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+        font: 12px/1 system-ui, -apple-system, sans-serif; color: rgba(255, 255, 255, 0.92); background: rgba(18, 20, 24, 0.62);
+        user-select: none; -webkit-user-select: none; touch-action: none; }
+      .sliders-head { display: flex; align-items: center; gap: 8px; height: 34px; }
+      .sliders-press { padding: 7px 10px; border: 1px solid rgba(255, 255, 255, 0.32); border-radius: 6px; background: rgba(18, 20, 24, 0.4); cursor: pointer; }
+      .sliders-row { display: flex; align-items: center; height: 28px; }
+      .sliders-name { flex: none; width: 104px; }
+      .sliders-number { flex: none; width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+      .sliders-track { flex: 1; position: relative; height: 28px; touch-action: none; cursor: pointer; }
+      .sliders-track::before { content: ''; position: absolute; left: 0; right: 0; top: 13px; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.35); }
+      .sliders-knob { position: absolute; top: ${14 - KNOB / 2}px; width: ${KNOB}px; height: ${KNOB}px; margin-left: ${-KNOB / 2}px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 0 3px rgba(0, 0, 0, 0.5); pointer-events: none; }
+      .sliders-said { padding: 4px 0 6px; line-height: 1.35; user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+      .sliders-said[hidden] { display: none; }
+      .sliders.folded { width: auto; background: none; color: rgba(0, 0, 0, 0.75); }
+      .sliders.folded .sliders-press { border-color: rgba(0, 0, 0, 0.3); background: rgba(255, 255, 255, 0.6); }
+      .sliders.folded .sliders-row, .sliders.folded .sliders-copy, .sliders.folded .sliders-finish, .sliders.folded .sliders-said { display: none; }`;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const make = (kind, name, text) => { const e = document.createElement(kind); e.className = name; if (text) e.textContent = text; return e; };
+    const looks = make('style'); looks.textContent = LOOKS; document.head.appendChild(looks);
+    const panel = make('div', 'sliders'), head = make('div', 'sliders-head'), said = make('div', 'sliders-said');
+    const fold = make('div', 'sliders-press', 'hide sliders'), copy = make('div', 'sliders-press sliders-copy', 'copy numbers'), other = make('div', 'sliders-press sliders-finish', FINISH_NAMES[finish]);
+    said.hidden = true;
+    head.append(fold, copy, other); panel.append(head, said);
+    for (const [name, key, from, to_, step] of ROWS) {
+      const row = make('div', 'sliders-row'), track = make('div', 'sliders-track'), knob = make('div', 'sliders-knob'), number = make('div', 'sliders-number');
+      const show = () => { const v = clamp((look(key) - from) / (to_ - from), 0, 1); knob.style.left = 'calc(' + KNOB / 2 + 'px + ' + v + ' * (100% - ' + KNOB + 'px))'; number.textContent = step < 1 ? look(key).toFixed(1) : Math.round(look(key)); };
+      // the finger sets the number by where it is along the track, and keeps hold of the track wherever it goes
+      const to = e => {
+        const box = track.getBoundingClientRect(), share = clamp((e.clientX - box.left - KNOB / 2) / Math.max(box.width - KNOB, 1), 0, 1);
+        look(key, Math.round((from + share * (to_ - from)) / step) * step);
+        show();
+        if (!said.hidden) said.textContent = written();
+      };
+      let held = null;
+      track.addEventListener('pointerdown', e => { e.preventDefault(); held = e.pointerId; try { track.setPointerCapture(held); } catch (x) {} to(e); });
+      track.addEventListener('pointermove', e => { if (e.pointerId === held) to(e); });
+      for (const over of ['pointerup', 'pointercancel', 'lostpointercapture']) track.addEventListener(over, e => { if (e.pointerId === held) held = null; });
+      track.appendChild(knob);
+      row.append(make('div', 'sliders-name', name), track, number);
+      panel.appendChild(row);
+      show();
+    }
+    document.body.appendChild(panel);
+    // On a narrow screen the open sliders lie across the whole foot of the page. The page is told how much of it they
+    // take (as --under), so the object stays clear of them.
+    const under = () => { document.documentElement.style.setProperty('--under', !panel.classList.contains('folded') && panel.offsetWidth >= innerWidth - 1 ? panel.offsetHeight + 'px' : '0px'); fit(); };
+    fold.addEventListener('click', () => { fold.textContent = panel.classList.toggle('folded') ? 'sliders' : 'hide sliders'; under(); });
+    other.addEventListener('click', () => { setFinish(finish === 'silver' ? 'clay' : 'silver'); other.textContent = FINISH_NAMES[finish]; if (!said.hidden) said.textContent = written(); });
+    addEventListener('resize', under);
+    const say = (text, back) => { copy.textContent = text; clearTimeout(copy.timer); copy.timer = setTimeout(() => { copy.textContent = back; }, 4000); };
+    copy.addEventListener('click', () => {
+      // if the browser will not take the text directly: it is shown and selected, and copied the older way; failing that too, it stands selected to be copied by hand
+      const failed = () => {
+        said.textContent = written(); said.hidden = false; under(); getSelection().selectAllChildren(said);
+        let done = false; try { done = document.execCommand('copy'); } catch (e) {}
+        say(done ? 'copied' : 'copy it below', 'copy numbers');
+      };
+      // copied directly, the text need not be shown: if it was showing from an earlier try, it is put away again
+      const copied = () => { said.hidden = true; under(); say('copied', 'copy numbers'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(written()).then(copied, failed); else failed();
+    });
+    under();
+  })();
+
+  // ---------- The readout ----------
+  // With ?readout in the address, a few lines at the top say what the form is doing and how fast pictures are drawn.
+  const readout = /[?&]readout\b/.test(location.search) ? document.body.appendChild(document.createElement('pre')) : null;
+  if (readout) Object.assign(readout.style, { position: 'fixed', left: '8px', top: 'calc(env(safe-area-inset-top, 0px) + 8px)', margin: '0', padding: '4px 6px',
+    font: '11px/1.4 ui-monospace, Menlo, monospace', color: '#000', background: 'rgba(255, 255, 255, 0.8)', pointerEvents: 'none', whiteSpace: 'pre' });
+  let drawn = [], told = 0, losses = 0, worked = 0;
+  function tell(now) {
+    while (drawn.length && now - drawn[0] > 1000) drawn.shift();
+    if (!readout || now - told < 500) return;
+    told = now;
+    let longest = 0; for (let i = 1; i < drawn.length; i++) longest = Math.max(longest, drawn[i] - drawn[i - 1]);
+    readout.textContent = [
+      'finish   ' + FINISH_NAMES[finish],
+      'bar      at ' + place.map(v => v.toFixed(2)).join(' ') + ' mm',
+      'push     deepest ' + Form.deepest.toFixed(2) + ' mm, may be ' + numbers.push.toFixed(1),
+      'skin     ' + (skinMoving || skinStale ? 'moving' : 'at rest') + ', last worked out in ' + worked.toFixed(0) + ' ms',
+      'drawing  ' + drawn.length + ' a second, longest wait ' + Math.round(longest) + ' ms',
+      'picture  ' + canvas.width + ' x ' + canvas.height,
+      'lost     ' + (losses ? 'the drawing was lost ' + losses + (losses === 1 ? ' time' : ' times') + (lost ? ', and is not back' : ', and came back') : 'never')
+    ].join('\n');
+  }
+
+  // ---------- The loop ----------
+  // A picture is drawn only when something has changed (the object turned or brought closer, the bar drawn, the skin still on
+  // its way, a slider moved, a finish passing into the other, the page resized): at rest nothing is drawn. While the skin
+  // moves it is worked out anew at most thirty times a second; the turning is drawn as often as the screen allows.
+  let lost = false;
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; losses++; });
+  canvas.addEventListener('webglcontextrestored', () => { lost = false; setUp(); });
+  window.addEventListener('resize', fit);
+  let before = 0;
+  function frame(now) {
+    const passed = before ? Math.min(0.1, (now - before) / 1000) : 0; before = now;
+    let changed = turning.step(now);
+    if (fingers.size === 0 && close > 1) { close = close - 1 < 2e-3 ? 1 : 1 + (close - 1) * Math.exp(-passed / BACK_EASE); changed = true; }
+    if (fadeFrom) changed = true;
+    if ((drawing || skinStale || skinMoving) && now - skinAt >= 1000 / SKIN_RATE - 4) {
+      const since = skinAt ? Math.min(0.1, (now - skinAt) / 1000) : 1 / SKIN_RATE, began = performance.now(); skinAt = now;
+      if (drawing && fingers.size === 1 && drawBar(since)) skinStale = true;
+      if (skinStale || skinMoving) {
+        if (skinStale) { Form.settle(reach()); skinStale = false; }
+        const slow = WEIGHT_S * Math.pow(numbers.weight / 100, 2);
+        let far = Form.follow(slow > 0 ? 1 - Math.exp(-since / slow) : 1);
+        if (far < AT_REST) { if (far > 0) Form.follow(1); far = 0; }
+        skinMoving = far > 0;
+        hand(false); worked = performance.now() - began;
+      }
+    }
+    if (!drawing && !skinStale && !skinMoving) skinAt = 0;
+    if (!lost && gl && (changed || fresh)) { fresh = false; drawn.push(now); draw(); }
+    tell(now);
+    requestAnimationFrame(frame);
+  }
+  fit();
+  if (setUp()) requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
